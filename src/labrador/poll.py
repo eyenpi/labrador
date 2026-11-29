@@ -34,6 +34,8 @@ class Result:
     found: list[Found] = field(default_factory=list)
     # Keys the poll listed that were stored before. The channel gets a sighting of each.
     seen: list[str] = field(default_factory=list)
+    # Those of them that this channel first listed on its first poll.
+    seen_on_first_poll: list[str] = field(default_factory=list)
     # A failed poll counts against its channel. It may still have found things.
     failed: bool = False
     error: str | None = None
