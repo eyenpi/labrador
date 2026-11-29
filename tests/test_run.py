@@ -101,7 +101,7 @@ def test_one_request_at_a_time_goes_to_any_host(db, dsn):
 
 
 def made_up_connector(poll_function):
-    return SimpleNamespace(HOSTS=("api.github.example",), ROBOTS=False, poll=poll_function)
+    return SimpleNamespace(HOSTS=("api.github.example",), ROBOTS=False, KEY="MADE_UP_KEY", poll=poll_function)
 
 
 def test_a_connector_that_breaks_fails_its_own_poll_and_the_run_goes_on(db, dsn, monkeypatch):
@@ -140,10 +140,11 @@ def test_text_that_the_database_can_not_hold_is_cleaned_and_stored(db, dsn, monk
 
 def test_a_refused_key_pauses_the_whole_connector_and_opens_one_problem(db, dsn, monkeypatch):
     def keyed(poll):
-        poll.get("https://api.github.example/" + poll.channel["address"], bearer="made-up-key")
+        poll.get("https://api.github.example/" + poll.channel["address"], bearer=poll.key)
         return Result()
 
     monkeypatch.setitem(CONNECTORS, "github", made_up_connector(keyed))
+    monkeypatch.setenv("MADE_UP_KEY", "made-up-key")
     repos = [add_channel(db, "github", f"org/lab-{n}") for n in range(3)]
     web = add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
@@ -159,6 +160,9 @@ def test_a_refused_key_pauses_the_whole_connector_and_opens_one_problem(db, dsn,
 
     # The first 401 stops the connector. The other connector goes on.
     assert asked_api() == ["https://api.github.example/org/lab-0"]
+    # The connector was given its key from the environment, and a web page was sent none.
+    assert net.sent_key["https://api.github.example/org/lab-0"] == "Bearer made-up-key"
+    assert net.sent_key[FEED] is None
     polls = [(p["channel_id"], p["status"]) for p in db.execute('SELECT * FROM "fetch" ORDER BY channel_id')]
     assert polls == [(repos[0], "refused"), (web, "ok")]
     problem = one(db, "SELECT * FROM problem")
@@ -198,3 +202,31 @@ def test_a_401_on_a_request_with_no_key_is_a_failure_like_any_other(db, dsn):
     assert one(db, 'SELECT status FROM "fetch"')["status"] == "failed"
     assert one(db, "SELECT failures FROM channel")["failures"] == 1
     assert count(db, "problem") == 0
+
+
+def test_a_connector_can_ask_for_a_pause_between_its_requests_to_a_host(db, dsn, monkeypatch):
+    def polite(poll):
+        for paper in ("1", "2", "3"):
+            poll.get("https://api.github.example/paper/" + paper, pause=3)
+        return Result()
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(polite))
+    add_channel(db, "github", "org/lab-one")
+    net, clock = Net(), Clock(NOON)
+    for paper in ("1", "2", "3"):
+        net.put("https://api.github.example/paper/" + paper, "{}", type="application/json")
+
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # No wait before the first request to the host, three seconds before each one after.
+    assert clock.sleeps == [3, 3]
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_what_a_poll_cost_is_written_on_its_row(db, dsn, monkeypatch):
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(lambda poll: Result(cost=0.25)))
+    add_channel(db, "github", "org/lab-one")
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    assert float(one(db, 'SELECT cost FROM "fetch"')["cost"]) == 0.25

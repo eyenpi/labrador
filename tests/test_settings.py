@@ -63,3 +63,10 @@ def test_a_misspelt_setting_is_refused(tmp_path):
     f.write_text("first_pol_days = 7\n")
     with pytest.raises(ValueError):
         load(f)
+
+
+def test_a_connector_that_does_not_exist_can_not_be_switched_on(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text('connectors_on = ["web", "gopher"]\n')
+    with pytest.raises(ValueError):
+        load(f)

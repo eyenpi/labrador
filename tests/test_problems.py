@@ -4,9 +4,7 @@ from datetime import timedelta
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import FEED, NOON, Clock, Net, add_web_channel, answer, count, lab, one, post
-
-ONE_TRY = Settings(retry_waits_seconds=[])
+from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_web_channel, count, lab, one, post
 
 
 def hourly_runs(dsn, net, clock, hours, settings=ONE_TRY):

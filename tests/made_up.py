@@ -7,6 +7,8 @@ from xml.sax.saxutils import escape
 
 import httpx
 
+from labrador.settings import Settings
+
 UTC = timezone.utc
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 
@@ -17,15 +19,16 @@ class Net:
     def __init__(self):
         self.answers = {}
         self.requests = []
+        # What each address was last sent as its Authorization header.
+        self.sent_key = {}
         self._lock = threading.Lock()
 
-    def put(self, address, body="", *, status=200, type="text/html; charset=utf-8", headers=None):
-        """One answer, or a list of answers given in turn. The last one repeats."""
-        self.answers[address] = httpx.Response(
-            status, content=body, headers={"content-type": type, **(headers or {})}
-        )
+    def put(self, address, body="", **how):
+        """One answer for the address, every time it is asked."""
+        self.answers[address] = answer(body, **how)
 
     def put_all(self, address, answers):
+        """A list of answers given in turn. The last one repeats."""
         self.answers[address] = list(answers)
 
     def asked(self, address):
@@ -35,6 +38,7 @@ class Net:
         address = str(request.url)
         with self._lock:
             self.requests.append(address)
+            self.sent_key[address] = request.headers.get("authorization")
             answer = self.answers.get(address, httpx.Response(404))
             if isinstance(answer, list):
                 answer = answer.pop(0) if len(answer) > 1 else answer[0]
@@ -141,7 +145,7 @@ def count(db, table):
 
 
 def lab(net, *entries):
-    """Lab One's feed with these entries, and one article page for each."""
+    """Lab One's feed with these entries. post() makes an entry and its article page."""
     net.put(FEED, rss(*entries), type="application/rss+xml")
 
 
@@ -169,3 +173,16 @@ def atom_entry(link, title, published=None, updated=None):
         + (f"<updated>{updated}</updated>" if updated else "")
         + "<summary>Short summary.</summary></entry>"
     )
+
+
+# No tries inside a run, so each poll asks for an address once.
+ONE_TRY = Settings(retry_waits_seconds=[])
+
+
+def keys(db):
+    return sorted(r["key"] for r in db.execute("SELECT key FROM item"))
+
+
+def polls(db):
+    """Each poll's status and new items, in the order they ran."""
+    return [(p["status"], p["new_items"]) for p in db.execute('SELECT status, new_items FROM "fetch" ORDER BY id')]

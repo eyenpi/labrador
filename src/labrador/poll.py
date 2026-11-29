@@ -14,12 +14,16 @@ class Found:
 
     key: str
     address: str
+    # The source's own record, as it came.
     record: dict
     title: str | None = None
     text: str | None = None
+    # From the source only, in UTC. None when the source gives none.
     published_at: datetime | None = None
+    # The source gave a date with no time.
     published_date_only: bool = False
     raw_page: bytes | None = None
+    # Why the text is missing, or is only a summary.
     error: str | None = None
     # Whether it counts as found on a first poll. None means as the poll itself.
     first_poll: bool | None = None
@@ -28,7 +32,7 @@ class Found:
 @dataclass
 class Result:
     found: list[Found] = field(default_factory=list)
-    # Keys the poll listed that were stored before.
+    # Keys the poll listed that were stored before. The channel gets a sighting of each.
     seen: list[str] = field(default_factory=list)
     # A failed poll counts against its channel. It may still have found things.
     failed: bool = False
@@ -37,6 +41,8 @@ class Result:
     kept_page: bytes | None = None
     # What the channel remembers for its next poll. None leaves it as it was.
     memory: dict | None = None
+    # What the poll cost, in dollars.
+    cost: float = 0
 
 
 class NothingFound(Exception):
@@ -49,15 +55,16 @@ class NothingFound(Exception):
 
 @dataclass
 class Poll:
+    # The channel's row. channel["memory"] is what it remembered from its last poll.
     channel: dict
     settings: Settings
-    now: datetime
     # How far back a first poll reaches.
     since: datetime
     # Whether the channel has had no poll that worked yet.
     first: bool
-    # What the channel remembered from its last poll.
-    memory: dict
+    # The connector's key, from the environment. None when it has none.
+    key: str | None
+    # get(address, *, bearer=None, pause=0) reads one address under the request rules.
     get: Callable[..., Page]
-    # Which of these keys are stored already.
+    # known(keys) says which of these keys are stored already.
     known: Callable[[list[str]], set[str]]

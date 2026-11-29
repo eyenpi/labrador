@@ -1,9 +1,12 @@
-"""Reading an article page: its text, its title and the date it gives."""
+"""Reading article pages: the text, the title and the date a page gives, and the tries."""
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import trafilatura
+
+from labrador.http import Failed, HostLeft, Skipped
+from labrador.poll import Found, Poll, Result
 
 
 @dataclass
@@ -29,3 +32,76 @@ def read_article(body: bytes, address: str) -> Article:
     if doc.date:
         published = datetime.strptime(doc.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     return Article(doc.title, doc.text or None, published)
+
+
+@dataclass
+class Listed:
+    """One article as the listing gives it, before its page is read."""
+
+    address: str
+    # The listing's own record of it, as it came.
+    record: dict
+    title: str | None = None
+    # The listing's own text for it, which stands in when the page can't be had.
+    summary: str | None = None
+    published: datetime | None = None
+    date_only: bool = False
+
+
+def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
+    """Read the page of each listed article that is not stored yet.
+
+    An article that can't be fetched is not written, and the next poll tries again.
+    After the tries it is stored with the listing's own title and summary.
+    """
+    known = poll.known(list(listed))
+    new = {key: one for key, one in listed.items() if key not in known}
+    # The articles that failed before, with a count for each.
+    failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
+    result = Result(seen=sorted(known))
+    worked, failures = 0, []
+    for key, one in new.items():
+        before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
+        page, article, error = None, Article(None, None, None), None
+        try:
+            page = poll.get(one.address)
+            article = read_article(page.body, one.address)
+            if not article.text:
+                raise Failed(f"no text found in {one.address}")
+            worked += 1
+        except Skipped as skipped:
+            error = str(skipped)
+        except HostLeft as left:
+            # The articles not read yet wait for the next run, with no try used up.
+            result.failed, result.error = True, str(left)
+            break
+        except Failed as failure:
+            failures.append(str(failure))
+            tries = before["tries"] + 1
+            if tries < poll.settings.article_tries:
+                failed[key] = {"tries": tries, "first_poll": before["first_poll"]}
+                continue
+            error = f"{failure}, on try {tries} of this article"
+        failed.pop(key, None)
+        result.found.append(
+            Found(
+                key=key,
+                address=one.address,
+                record=one.record,
+                title=one.title or article.title,
+                # Without the page's text, the listing's own summary stands in for it.
+                text=one.summary if error else article.text,
+                published_at=one.published or article.published,
+                # A page's date never has a time.
+                published_date_only=one.date_only if one.published else bool(article.published),
+                raw_page=page.body if page else None,
+                error=error,
+                first_poll=before["first_poll"],
+            )
+        )
+    if failures and not result.failed:
+        # A failed article counts against the channel only when every article failed.
+        result.failed = not worked
+        result.error = f"{len(failures)} of {len(failures) + worked} articles failed, the first: {failures[0]}"
+    result.memory = {"failed": failed} if failed else {}
+    return result

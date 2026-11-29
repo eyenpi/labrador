@@ -302,3 +302,14 @@ def test_a_web_channel_read_another_way_is_not_read_as_a_feed(db, dsn):
     poll = one(db, 'SELECT * FROM "fetch"')
     assert poll["status"] == "failed" and "sitemap" in poll["error"] and "not built" in poll["error"]
     assert net.requests == []
+
+
+def test_a_3xx_that_names_no_other_address_is_a_failure(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    net.put(FEED, status=300)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT status, error FROM "fetch"')
+    assert poll["status"] == "failed" and f"300 from {FEED}" in poll["error"]

@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -26,7 +26,7 @@ class Failed(FetchError):
         self.status = status
 
 
-class HostLeft(Failed):
+class HostLeft(FetchError):
     """A 429 with a long wait. The host is left alone for the rest of the run."""
 
 
@@ -42,7 +42,6 @@ class Skipped(FetchError):
 class Page:
     address: str
     body: bytes
-    type: str
 
 
 class Fetcher:
@@ -60,9 +59,23 @@ class Fetcher:
         self._locks: dict[str, threading.Lock] = {}
         self._left: set[str] = set()
         self._robots: dict[str, RobotFileParser | Failed] = {}
+        self._last_asked: dict[str, datetime] = {}
 
-    def get(self, address: str, *, hosts: set[str], robots: bool = False, bearer: str | None = None) -> Page:
-        """Read one address. hosts are the only hosts the request may go to. bearer is the source's key."""
+    def get(
+        self,
+        address: str,
+        *,
+        hosts: set[str],
+        robots: bool = False,
+        bearer: str | None = None,
+        pause: float = 0,
+    ) -> Page:
+        """Read one address.
+
+        hosts are the only hosts the request may go to. robots says whether the site's
+        robots rules apply. bearer is the source's key. pause is the least time, in
+        seconds, between two requests to the host.
+        """
         for _ in range(self.settings.redirects + 1):
             host = urlsplit(address).hostname or ""
             if not any(_same_host(host, allowed) for allowed in hosts):
@@ -70,11 +83,15 @@ class Fetcher:
             if robots and not self._robots_for(address, hosts).can_fetch(AGENT, address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
             with self._one_at_a_time(host):
-                response, body = self._ask(address, host, bearer)
-            if not response.is_redirect:
-                return Page(address, body, response.headers.get("content-type", ""))
-            address = urljoin(address, response.headers["location"])
+                response, body = self._ask(address, host, bearer, pause)
+            if not response.has_redirect_location:
+                return Page(address, body)
+            address = str(response.next_request.url)
         raise Failed(f"more than {self.settings.redirects} redirects, the last to {address}")
+
+    def _one_at_a_time(self, name: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(name, threading.Lock())
 
     def _robots_for(self, address: str, hosts: set[str]) -> RobotFileParser:
         """The robots rules of the address's site, read once in a run."""
@@ -83,7 +100,8 @@ class Fetcher:
             if site not in self._robots:
                 rules = RobotFileParser()
                 try:
-                    rules.parse(self.get(site + "/robots.txt", hosts=hosts).body.decode("utf-8", "replace").splitlines())
+                    page = self.get(site + "/robots.txt", hosts=hosts)
+                    rules.parse(page.body.decode("utf-8", "replace").splitlines())
                 except FetchError as error:
                     # A 401 or 403 closes the site, another 4xx means it has no rules.
                     # Anything else and the rules are not known, which is a failure.
@@ -97,21 +115,18 @@ class Fetcher:
                 self._robots[site] = rules
             rules = self._robots[site]
         if isinstance(rules, Failed):
-            raise rules
+            raise Failed(str(rules))
         return rules
 
-    def _one_at_a_time(self, host: str) -> threading.Lock:
-        with self._guard:
-            return self._locks.setdefault(host, threading.Lock())
-
-    def _ask(self, address: str, host: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
+    def _ask(self, address: str, host: str, bearer: str | None, pause: float) -> tuple[httpx.Response, bytes]:
         """One request with its tries. Raises when no try gave an answer to use."""
-        waits = list(self.settings.retry_waits_seconds)
-        tries = 0
-        while True:
+        for tries, wait in enumerate([*self.settings.retry_waits_seconds, None], start=1):
             if host in self._left:
                 raise HostLeft(f"429 earlier in this run, so {host} is left until the next run")
-            tries += 1
+            if pause and host in self._last_asked:
+                since_last = (self.clock.now() - self._last_asked[host]).total_seconds()
+                if since_last < pause:
+                    self.clock.sleep(pause - since_last)
             try:
                 response, body = self._once(address, bearer)
             except httpx.TimeoutException:
@@ -120,29 +135,30 @@ class Fetcher:
                 why = f"connection error ({type(error).__name__})"
             else:
                 status = response.status_code
-                if status == 429:
-                    wait = _retry_after(response, self.clock.now())
-                    if wait is not None and wait < self.settings.rate_limit_wait_seconds and waits:
-                        waits.pop(0)
-                        self.clock.sleep(wait)
-                        continue
-                    self._left.add(host)
-                    raise HostLeft(f"429 from {address}, so {host} is left until the next run")
-                if status < 400:
+                if status < 300 or response.has_redirect_location:
                     return response, body
-                if status == 401 and bearer:
+                if status == 429:
+                    asked = _retry_after(response, self.clock.now())
+                    # The last try, no wait given, or a wait of a minute or more: leave the host.
+                    if wait is None or asked is None or asked >= self.settings.rate_limit_wait_seconds:
+                        self._left.add(host)
+                        raise HostLeft(f"429 from {address}, so {host} is left until the next run")
+                    wait = asked
+                elif status == 401 and bearer:
                     raise KeyRefused(f"401 from {address}: the key is wrong or expired")
-                if status < 500:
+                elif status < 500:
                     raise Failed(f"{status} from {address}", status)
                 why = str(status)
-            if not waits:
+            finally:
+                self._last_asked[host] = self.clock.now()
+            if wait is None:
                 raise Failed(f"{why} from {address}, after {tries} tries")
-            self.clock.sleep(waits.pop(0))
-
+            self.clock.sleep(wait)
 
     def _once(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
         """One request, under the size cap and the time cap. Only a 2xx body is read."""
         cap = int(self.settings.largest_body_mb * 1024 * 1024)
+        over = Skipped(f"{address} is over {self.settings.largest_body_mb} MB")
         deadline = time.monotonic() + self.settings.request_seconds
         headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
         with self.client.stream("GET", address, headers=headers) as response:
@@ -151,18 +167,16 @@ class Fetcher:
             kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
             if not _known_type(kind):
                 raise Skipped(f"{address} is of an unknown type, {kind or 'none given'}")
-            body = b""
-            too_large = int(response.headers.get("content-length", "0") or 0) > cap
+            if int(response.headers.get("content-length", "0") or 0) > cap:
+                raise over
+            body = bytearray()
             for chunk in response.iter_bytes():
                 body += chunk
-                too_large = too_large or len(body) > cap
-                if too_large:
-                    break
+                if len(body) > cap:
+                    raise over
                 if time.monotonic() > deadline:
                     raise httpx.ReadTimeout(f"{address} took over {self.settings.request_seconds} seconds")
-            if too_large:
-                raise Skipped(f"{address} is over {self.settings.largest_body_mb} MB")
-            return response, body
+            return response, bytes(body)
 
 
 def _same_host(a: str, b: str) -> bool:

@@ -1,0 +1,86 @@
+"""A web channel read by its feed: which articles the feed lists."""
+
+from calendar import timegm
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from urllib.parse import urljoin
+
+import feedparser
+
+from labrador.article import Listed
+from labrador.keys import web_key
+from labrador.poll import NothingFound, Poll
+
+
+def listed(poll: Poll) -> dict[str, Listed]:
+    """The feed's entries inside the window, by key."""
+    listing = poll.get(poll.channel["address"])
+    entries = feedparser.parse(listing.body).entries
+    if not entries:
+        raise NothingFound(listing)
+    found = {}
+    for entry in entries:
+        # An entry with no address of its own has no key, so it is left out.
+        if not entry.get("link"):
+            continue
+        # The window goes by the published time. An entry that gives only its last change
+        # is dropped when even that is too old, because a change never comes before publication.
+        published = _time(entry, "published")
+        when = published or _time(entry, "updated")
+        if when and when < poll.since:
+            continue
+        address = urljoin(poll.channel["address"], entry["link"])
+        found.setdefault(
+            web_key(address),
+            Listed(
+                address=address,
+                record={"feed": _as_it_came(entry)},
+                title=entry.get("title"),
+                summary=_summary(entry),
+                published=published,
+                # A feed's date with no time has no colon in it.
+                date_only=":" not in entry.get("published", ""),
+            ),
+        )
+    return found
+
+
+def _time(entry, name) -> datetime | None:
+    # Asked with "in", because feedparser answers a missing updated time with the published one.
+    parsed = entry[name + "_parsed"] if name + "_parsed" in entry else None
+    return datetime.fromtimestamp(timegm(parsed), timezone.utc) if parsed else None
+
+
+def _as_it_came(entry) -> dict:
+    """The feed's entry without the dates feedparser worked out itself."""
+    return {name: value for name, value in entry.items() if not name.endswith("_parsed")}
+
+
+# Tags that sit inside a line of words. Any other tag ends a line.
+INLINE = {"a", "abbr", "b", "cite", "code", "em", "i", "mark", "q", "s", "small", "span", "strong", "sub", "sup", "u"}
+
+
+class _Words(HTMLParser):
+    """Collects the words of a piece of HTML, with a space where a tag ended a line."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in INLINE:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        self.handle_starttag(tag, [])
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def _summary(entry) -> str | None:
+    """The feed's own text for the entry, without its markup."""
+    content = entry.get("content")
+    parser = _Words()
+    parser.feed(content[0].get("value", "") if content else entry.get("summary", ""))
+    return " ".join("".join(parser.parts).split()) or None

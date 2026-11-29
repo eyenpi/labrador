@@ -6,10 +6,11 @@ Keys and passwords are not settings and are never in these files.
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-CONNECTORS = ("web", "page", "openalex", "github", "huggingface", "x")
+Connector = Literal["web", "page", "openalex", "github", "huggingface", "x"]
 
 
 class _Strict(BaseModel):
@@ -34,7 +35,7 @@ class Settings(_Strict):
     # How often the timer starts a run.
     run_every_hours: float = 1
     # X stays off until its one-dollar test is done.
-    connectors_on: list[str] = ["web", "page", "openalex", "github", "huggingface"]
+    connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30
     # Newest models read per Hugging Face organisation.
     huggingface_newest_models: int = 100

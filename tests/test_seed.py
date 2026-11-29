@@ -1,45 +1,14 @@
 import pytest
 
 from labrador.seed import SeedError, seed
-
-# Made-up rows in the shape of the real seed files.
-FILES = {
-    "orgs.csv": """name,kind,source,note
-Lab One,lab,made up,
-Check Co,evaluator,made up,"A note, with a comma"
-""",
-    "people.csv": """name,why,source,note
-Ada Example,leads,made up,
-Bo Sample,moved,made up,
-""",
-    "affiliations.csv": """person,org,from,until,source,note
-Ada Example,Lab One,,,from memory,
-Bo Sample,Lab One,2026-03,2026-11-03,the events list,
-Bo Sample,Check Co,2026-11-05,,the events list,
-""",
-    "channels.csv": """owner_kind,owner,connector,address,via,only,paused,checked,note
-org,Lab One,web,https://lab.example/feed.xml,feed,,no,"2026-11-28, answered 200",
-org,Lab One,web,https://lab.example/sitemap.xml,sitemap,/news/ /research/,no,,
-org,Lab One,github,org/lab-one,,,yes,,
-org,Lab One,x,LabOne,,,no,,
-person,Ada Example,openalex,A123,,,no,,
-""",
-}
-
-
-@pytest.fixture
-def folder(tmp_path):
-    for name, text in FILES.items():
-        (tmp_path / name).write_text(text)
-    return tmp_path
-
+from tests.made_up import count
 
 def rows(db, sql):
     return [tuple(r.values()) for r in db.execute(sql).fetchall()]
 
 
-def test_seed_fills_the_four_tables(db, dsn, folder):
-    seed(dsn, folder)
+def test_seed_fills_the_four_tables(db, dsn, seed_folder):
+    seed(dsn, seed_folder)
 
     assert rows(db, "SELECT name, kind FROM org ORDER BY id") == [
         ("Lab One", "lab"),
@@ -69,18 +38,16 @@ def test_seed_fills_the_four_tables(db, dsn, folder):
     ]
 
 
-def test_a_second_seed_is_refused_and_changes_nothing(db, dsn, folder):
-    seed(dsn, folder)
+def test_a_second_seed_is_refused_and_changes_nothing(db, dsn, seed_folder):
+    seed(dsn, seed_folder)
     with pytest.raises(SeedError):
-        seed(dsn, folder)
-    assert rows(db, "SELECT count(*) FROM channel") == [(5,)]
-    assert rows(db, "SELECT count(*) FROM org") == [(2,)]
+        seed(dsn, seed_folder)
+    assert (count(db, "channel"), count(db, "org")) == (5, 2)
 
 
-def test_a_row_with_an_unknown_owner_stops_the_seed_and_nothing_is_written(db, dsn, folder):
-    with open(folder / "channels.csv", "a") as f:
+def test_a_row_with_an_unknown_owner_stops_the_seed_and_nothing_is_written(db, dsn, seed_folder):
+    with open(seed_folder / "channels.csv", "a") as f:
         f.write("person,Nobody Known,github,user/nobody,,,no,,\n")
     with pytest.raises(SeedError, match="Nobody Known"):
-        seed(dsn, folder)
-    assert rows(db, "SELECT count(*) FROM org") == [(0,)]
-    assert rows(db, "SELECT count(*) FROM channel") == [(0,)]
+        seed(dsn, seed_folder)
+    assert (count(db, "channel"), count(db, "org")) == (0, 0)

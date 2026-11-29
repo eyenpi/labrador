@@ -40,7 +40,7 @@ def test_status_lists_each_open_problem_with_what_where_since_when_how_often_and
     assert f"404 from {FEED}" in text
     assert "since 2026-11-29 12:00 UTC" in text
     assert "2 times" in text
-    assert "Try: Open the address in a browser." in text
+    assert "Try: Look at the address by hand." in text
 
     # A problem that cleared is not listed.
     lab(net, post(net, "/news/new-model"))

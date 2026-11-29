@@ -2,25 +2,36 @@
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import FEED, NOON, POST, Clock, Net, add_web_channel, answer, article, count, lab, one, post
+from tests.made_up import (
+    FEED,
+    NOON,
+    ONE_TRY,
+    POST,
+    Clock,
+    Net,
+    add_web_channel,
+    article,
+    count,
+    keys,
+    lab,
+    one,
+    polls,
+    post,
+)
 
 FINE = "https://lab.example/news/fine"
-# No tries inside a run, so each poll asks for an article once.
-ONE_TRY = Settings(retry_waits_seconds=[])
 
 
-def keys(db):
-    return sorted(r["key"] for r in db.execute("SELECT key FROM item"))
-
-
-def polls(db):
-    return [(p["status"], p["new_items"]) for p in db.execute('SELECT status, new_items FROM "fetch" ORDER BY id')]
-
-
-def test_an_article_that_can_not_be_fetched_is_not_written_and_the_next_poll_tries_again(db, dsn):
+def two_posts(db):
+    """A channel whose feed lists POST and FINE, both with a page that works."""
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    return net, clock
+
+
+def test_an_article_that_can_not_be_fetched_is_not_written_and_the_next_poll_tries_again(db, dsn):
+    net, clock = two_posts(db)
     net.put(POST, status=500)
 
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
@@ -41,9 +52,7 @@ def test_an_article_that_can_not_be_fetched_is_not_written_and_the_next_poll_tri
 
 
 def test_after_three_tries_an_article_is_stored_with_the_feeds_title_and_summary(db, dsn):
-    add_web_channel(db, FEED)
-    net, clock = Net(), Clock(NOON)
-    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net, clock = two_posts(db)
     net.put(POST, status=500)
 
     for day in range(2):
@@ -65,9 +74,7 @@ def test_after_three_tries_an_article_is_stored_with_the_feeds_title_and_summary
 
 
 def test_the_number_of_tries_is_a_setting(db, dsn):
-    add_web_channel(db, FEED)
-    net, clock = Net(), Clock(NOON)
-    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net, clock = two_posts(db)
     net.put(POST, status=500)
     two = Settings(retry_waits_seconds=[], article_tries=2)
 
@@ -79,9 +86,7 @@ def test_the_number_of_tries_is_a_setting(db, dsn):
 
 
 def test_a_page_with_no_text_counts_as_a_try_and_the_page_is_kept(db, dsn):
-    add_web_channel(db, FEED)
-    net, clock = Net(), Clock(NOON)
-    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net, clock = two_posts(db)
     empty = "<html><head><title>Loading</title></head><body><div id='app'></div></body></html>"
     net.put(POST, empty)
 
@@ -96,9 +101,7 @@ def test_a_page_with_no_text_counts_as_a_try_and_the_page_is_kept(db, dsn):
 
 
 def test_failed_articles_count_against_the_channel_only_when_every_article_failed(db, dsn):
-    add_web_channel(db, FEED)
-    net, clock = Net(), Clock(NOON)
-    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net, clock = two_posts(db)
     net.put(POST, status=500)
     net.put(FINE, status=404)
 
@@ -148,3 +151,15 @@ def test_a_429_on_an_article_ends_the_poll_and_keeps_what_it_read(db, dsn):
     assert keys(db) == [FINE, POST, "https://lab.example/news/third"]
     assert {r["first_poll"] for r in db.execute("SELECT first_poll FROM sighting")} == {True}
     assert {r["error"] for r in db.execute("SELECT error FROM item")} == {None}
+
+
+def test_the_feeds_summary_is_stored_as_words_with_its_markup_taken_out(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    summary = "<p>First paragraph.</p><p>Second, with a <a href='https://lab.example/x'>link</a>.</p>"
+    lab(net, post(net, "/news/new-model", summary=summary))
+    net.put(POST, b"%PDF-1.7 made-up bytes", type="application/pdf")
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT text FROM item")["text"] == "First paragraph. Second, with a link."

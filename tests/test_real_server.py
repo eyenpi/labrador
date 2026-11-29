@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,14 +67,9 @@ def site():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield SimpleSite(server.server_address[1], reached, release, asked)
+    yield SimpleNamespace(port=server.server_address[1], reached=reached, release=release, asked=asked)
     release.set()
     server.shutdown()
-
-
-class SimpleSite:
-    def __init__(self, port, reached, release, asked):
-        self.port, self.reached, self.release, self.asked = port, reached, release, asked
 
 
 def fetch_command(dsn, tmp_path):

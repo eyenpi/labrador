@@ -1,10 +1,8 @@
-import uuid
-
 import psycopg
 import pytest
 
 from labrador import db as labrador_db
-from tests.conftest import _admin, _dsn
+from tests.made_up import count
 
 TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem"}
 
@@ -16,16 +14,9 @@ def test_the_eight_tables_exist(db):
     assert {r["table_name"] for r in rows} - {"migration"} == TABLES
 
 
-def test_migrate_applies_each_file_once():
-    name = "blank_" + uuid.uuid4().hex[:8]
-    with _admin() as admin:
-        admin.execute(f'CREATE DATABASE "{name}"')
-    try:
-        assert labrador_db.migrate(_dsn(name)) == ["0001_tables.sql"]
-        assert labrador_db.migrate(_dsn(name)) == []
-    finally:
-        with _admin() as admin:
-            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+def test_migrate_applies_each_file_once(blank):
+    assert labrador_db.migrate(blank) == ["0001_tables.sql"]
+    assert labrador_db.migrate(blank) == []
 
 
 SETUP = """
@@ -84,4 +75,4 @@ def test_a_problem_can_open_again_after_it_cleared(db):
         "INSERT INTO problem (kind, channel_id, what, since, try)"
         " VALUES ('channel_failing', 1, 'again', now(), 'look')"
     )
-    assert db.execute("SELECT count(*) AS n FROM problem").fetchone()["n"] == 2
+    assert count(db, "problem") == 2
