@@ -32,20 +32,21 @@ def poll(poll: Poll) -> Result:
     listing = f"https://api.openalex.org/works?filter={FILTERS[owner[0]]}:{owner},from_publication_date:{_since(poll)}"
     works, page = {}, 1
     while True:
-        answer = json.loads(poll.get(f"{listing}&per_page={PAGE}&page={page}", bearer=poll.key).body)
-        for work in answer["results"]:
-            works.setdefault(_key(work)[0], work)
-        if not answer["results"] or page * PAGE >= answer["meta"]["count"]:
+        results = json.loads(poll.get(f"{listing}&per_page={PAGE}&page={page}", bearer=poll.key).body)["results"]
+        for work in results:
+            key, address = _key(work)
+            works.setdefault(key, (address, work))
+        if len(results) < PAGE:
             break
         page += 1
     # A work stored before is only seen again. Its abstract is not asked for again.
     known = poll.known(list(works))
     result = Result(seen=sorted(known))
-    for key, work in works.items():
+    for key, (address, work) in works.items():
         if key in known:
             continue
         try:
-            result.found.append(_found(poll, work))
+            result.found.append(_found(poll, key, address, work))
         except FetchError as error:
             # An item is never changed, so a paper whose abstract arXiv can't give now waits for the next poll.
             result.failed, result.error = True, str(error)
@@ -59,13 +60,12 @@ def _since(poll: Poll) -> date:
     again, and never further back than a first poll reaches.
     """
     settings = poll.settings
-    back = settings.first_poll_days if poll.first else min(settings.first_poll_days, settings.openalex_window_days)
-    # poll.since is first_poll_days before the poll started.
-    return (poll.since + timedelta(days=settings.first_poll_days - back)).date()
+    # poll.since is first_poll_days before the poll started. A shorter window starts later.
+    later = 0 if poll.first else max(0, settings.first_poll_days - settings.openalex_window_days)
+    return (poll.since + timedelta(days=later)).date()
 
 
-def _found(poll: Poll, work: dict) -> Found:
-    key, address = _key(work)
+def _found(poll: Poll, key: str, address: str, work: dict) -> Found:
     record = {"openalex": work}
     text = _abstract(work["abstract_inverted_index"])
     if text is None and key.startswith("arxiv:"):

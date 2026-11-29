@@ -27,8 +27,8 @@ def inverted(abstract):
 
 
 def work(n, title="A made-up paper", *, published="2026-11-20", arxiv=None, doi=None, abstract=ABSTRACT,
-         at=(LAB,), author=ADA):
-    """A made-up OpenAlex work, in the shape of the real one. at is the author's institution and its lineage."""
+         institution=LAB, parents=(), author=ADA):
+    """A made-up OpenAlex work, in the shape of the real one. parents are the institutions above the author's."""
     openalex = f"https://openalex.org/W{n}"
     ids = {"openalex": openalex}
     if doi:
@@ -51,12 +51,12 @@ def work(n, title="A made-up paper", *, published="2026-11-20", arxiv=None, doi=
                 "author": {"id": f"https://openalex.org/{author}", "display_name": "Ada Example", "orcid": None},
                 "institutions": [
                     {
-                        "id": f"https://openalex.org/{at[0]}",
+                        "id": f"https://openalex.org/{institution}",
                         "display_name": "Lab One",
                         "ror": None,
                         "country_code": "US",
                         "type": "company",
-                        "lineage": [f"https://openalex.org/{one}" for one in at],
+                        "lineage": [f"https://openalex.org/{one}" for one in (institution, *parents)],
                     }
                 ],
                 "countries": ["US"],
@@ -78,11 +78,11 @@ def _ids(urls):
     return {url.rsplit("/", 1)[1] for url in urls}
 
 
-# Which works each filter finds, and the kind of id it takes, as in the real API.
+# The owners of a work that each filter finds it by, as in the real API.
 OWNERS = {
-    "authorships.institutions.lineage": ("I", lambda w: _ids(
-        one for a in w["authorships"] for i in a["institutions"] for one in i["lineage"])),
-    "authorships.author.id": ("A", lambda w: _ids(a["author"]["id"] for a in w["authorships"])),
+    "authorships.institutions.lineage": lambda w: _ids(
+        one for a in w["authorships"] for i in a["institutions"] for one in i["lineage"]),
+    "authorships.author.id": lambda w: _ids(a["author"]["id"] for a in w["authorships"]),
 }
 
 
@@ -120,10 +120,7 @@ class OpenAlex:
         if len(filters) != 1 or next(iter(filters)) not in OWNERS:
             return httpx.Response(400, json={"error": "Invalid query parameters error."})
         (name, owner), = filters.items()
-        kind, owners_of = OWNERS[name]
-        if not owner.startswith(kind):
-            return httpx.Response(400, json={"error": "Invalid query parameters error."})
-        found = [w for w in self.works if owner in owners_of(w) and w["publication_date"] >= since]
+        found = [w for w in self.works if owner in OWNERS[name](w) and w["publication_date"] >= since]
         page, per_page = int(url.params.get("page", 1)), int(url.params.get("per_page", 25))
         meta = {
             "count": len(found),
@@ -184,8 +181,8 @@ def test_a_labs_papers_become_items_keyed_by_arxiv_id_then_doi_then_openalex_id(
     api.add(
         both,
         work(2, "In a journal", doi="10.5555/made-up.2", published="2026-11-02"),
-        work(3, "From a unit of the lab", published="2026-10-15", at=(UNIT, LAB)),
-        work(4, "From another lab", at=("I4299999999",)),
+        work(3, "From a unit of the lab", published="2026-10-15", institution=UNIT, parents=(LAB,)),
+        work(4, "From another lab", institution="I4299999999"),
     )
 
     run(dsn, Settings(), transport=api.transport, clock=Clock(NOON))
@@ -216,7 +213,7 @@ def test_a_paper_found_by_its_lab_and_by_its_author_is_one_item_with_two_sightin
     lab = add_channel(db, "openalex", LAB)
     ada = add_person_channel(db, ADA)
     api = OpenAlex(Net())
-    api.add(work(1, arxiv="2611.01234"), work(2, doi="10.5555/elsewhere", at=("I4299999999",)))
+    api.add(work(1, arxiv="2611.01234"), work(2, doi="10.5555/elsewhere", institution="I4299999999"))
 
     run(dsn, Settings(), transport=api.transport, clock=Clock(NOON))
 
@@ -227,11 +224,6 @@ def test_a_paper_found_by_its_lab_and_by_its_author_is_one_item_with_two_sightin
         # Ada's paper from her time at another place is found by her channel only.
         ("doi:10.5555/elsewhere", ada),
     ]
-
-
-def first_polls(db):
-    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
-    return {m["key"]: m["first_poll"] for m in marks}
 
 
 def test_a_first_poll_reaches_back_as_far_as_the_setting_says_and_a_later_poll_reads_the_window(db, dsn):
@@ -250,7 +242,8 @@ def test_a_first_poll_reaches_back_as_far_as_the_setting_says_and_a_later_poll_r
     run(dsn, settings, transport=api.transport, clock=clock)
 
     # 20 days before noon on 30 November is noon on 10 November.
-    assert first_polls(db) == {"openalex:W1": True, "openalex:W2": True, "openalex:W4": False}
+    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
+    assert {m["key"]: m["first_poll"] for m in marks} == {"openalex:W1": True, "openalex:W2": True, "openalex:W4": False}
 
 
 def test_a_later_poll_reaches_no_further_back_than_a_first_poll(db, dsn):
@@ -341,7 +334,7 @@ def test_the_key_goes_to_openalex_only_as_a_bearer_token_and_the_connector_works
     api = OpenAlex(net)
     api.add(
         work(1, arxiv="2611.00001", abstract=None),
-        work(2, arxiv="2611.00002", abstract=None, author="A5000000002", at=("I4299999999",)),
+        work(2, arxiv="2611.00002", abstract=None, author="A5000000002", institution="I4299999999"),
     )
     on_arxiv(net, "2611.00001", "One.")
     on_arxiv(net, "2611.00002", "Two.")
