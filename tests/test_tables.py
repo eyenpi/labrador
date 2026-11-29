@@ -4,10 +4,11 @@ import pytest
 from labrador import db as labrador_db
 from tests.made_up import count
 
-TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem"}
+# The eight tables of the page, and run, which records each run of fetch.
+TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run"}
 
 
-def test_the_eight_tables_exist(db):
+def test_the_tables_exist(db):
     rows = db.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
     ).fetchall()
@@ -15,7 +16,7 @@ def test_the_eight_tables_exist(db):
 
 
 def test_migrate_applies_each_file_once(blank):
-    assert labrador_db.migrate(blank) == ["0001_tables.sql"]
+    assert labrador_db.migrate(blank) == ["0001_tables.sql", "0002_run.sql"]
     assert labrador_db.migrate(blank) == []
 
 

@@ -23,7 +23,8 @@ def main(argv=None) -> int:
     commands.add_parser("migrate", help="apply the migration files that have not been applied")
     seeding = commands.add_parser("seed", help="fill org, person, affiliation and channel, once")
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
-    commands.add_parser("fetch", help="one run: poll every channel that is due")
+    fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
+    fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
     args = parser.parse_args(argv)
@@ -47,7 +48,13 @@ def main(argv=None) -> int:
             print(f"seed: {error}", file=sys.stderr)
             return 1
     elif args.command == "fetch":
-        if not run(dsn, settings.load(Path(os.environ["LABRADOR_SETTINGS"]))):
+        ran = run(
+            dsn,
+            settings.load(Path(os.environ["LABRADOR_SETTINGS"])),
+            started_by="timer" if args.timer else "person",
+            commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
+        )
+        if not ran:
             print("Another run holds the lock. Nothing done.")
     elif args.command == "status":
         print(

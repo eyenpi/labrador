@@ -28,6 +28,7 @@ terraform -chdir="$dir" init -input=false -reconfigure \
 command=$1
 shift
 case "$command" in
-    plan | apply | destroy | import | refresh) terraform -chdir="$dir" "$command" "${vars[@]}" "$@" ;;
+    # An empty list is written this way for the old bash on a Mac.
+    plan | apply | destroy | import | refresh) terraform -chdir="$dir" "$command" ${vars[@]+"${vars[@]}"} "$@" ;;
     *) terraform -chdir="$dir" "$command" "$@" ;;
 esac
