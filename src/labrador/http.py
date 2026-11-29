@@ -27,7 +27,15 @@ class Failed(FetchError):
 
 
 class HostLeft(FetchError):
-    """A 429 with a long wait. The host is left alone for the rest of the run."""
+    """A 429 with a long wait, or with none given. The host is left alone for the rest of the run.
+
+    asked says whether this request met the 429 itself. A request made after the host
+    was left is not sent at all.
+    """
+
+    def __init__(self, message: str, asked: bool):
+        super().__init__(message)
+        self.asked = asked
 
 
 class KeyRefused(FetchError):
@@ -124,7 +132,7 @@ class Fetcher:
         """One request with its tries. Raises when no try gave an answer to use."""
         for tries, wait in enumerate([*self.settings.retry_waits_seconds, None], start=1):
             if host in self._left:
-                raise HostLeft(f"429 earlier in this run, so {host} is left until the next run")
+                raise HostLeft(f"429 earlier in this run, so {host} is left until the next run", asked=False)
             if bearer in self._refused:
                 raise KeyRefused(f"the key was refused earlier in this run, so {address} was not asked")
             if pause and host in self._last_asked:
@@ -146,7 +154,7 @@ class Fetcher:
                     # The last try, no wait given, or a wait of a minute or more: leave the host.
                     if wait is None or asked is None or asked >= self.settings.rate_limit_wait_seconds:
                         self._left.add(host)
-                        raise HostLeft(f"429 from {address}, so {host} is left until the next run")
+                        raise HostLeft(f"429 from {address}, so {host} is left until the next run", asked=True)
                     wait = asked
                 elif status == 401 and bearer:
                     self._refused.add(bearer)
