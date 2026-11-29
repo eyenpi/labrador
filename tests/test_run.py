@@ -279,3 +279,24 @@ def test_a_refused_key_is_sent_once_even_with_eight_polls_at_once(db, dsn, monke
     assert len([a for a in net.requests if "api.github.example" in a]) == 1
     assert one(db, "SELECT times FROM problem")["times"] == 1
     assert count(db, "fetch") == 1
+
+
+def test_two_polls_that_store_the_same_new_things_in_another_order_both_work(db, dsn, monkeypatch):
+    barrier = threading.Barrier(2)
+
+    def both(poll):
+        names = ["a", "b", "c", "d"] if poll.channel["address"].endswith("one") else ["d", "c", "b", "a"]
+        barrier.wait(10)
+        return Result(found=[Found(key=f"gh:repo:shared/{n}", address=f"https://github.example/{n}", record={}) for n in names])
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(both))
+    add_channel(db, "github", "org/lab-one")
+    add_channel(db, "github", "org/lab-two")
+
+    for _ in range(5):
+        db.execute('TRUNCATE item, sighting, "fetch" RESTART IDENTITY CASCADE')
+        db.execute("UPDATE channel SET last_polled_at = NULL, last_ok_at = NULL, failures = 0")
+        barrier.reset()
+        run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+        assert [p["status"] for p in db.execute('SELECT status FROM "fetch"')] == ["ok", "ok"]
+    assert count(db, "item") == 4 and count(db, "sighting") == 8

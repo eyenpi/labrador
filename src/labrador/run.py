@@ -223,7 +223,9 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
     failures = channel["failures"] + 1 if result.failed else 0
     with conn.transaction():
         new = 0
-        for found in result.found:
+        # In the order of their keys, so two polls that store the same new things at
+        # the same time wait for each other in one order and can't lock each other out.
+        for found in sorted(result.found, key=lambda found: found.key):
             row = conn.execute(
                 "INSERT INTO item (key, address, title, text, published_at, published_date_only,"
                 " first_seen_at, record, raw_page, error)"
@@ -271,7 +273,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                 started,
                 channel["last_ok_at"] if result.failed else started,
                 failures,
-                Jsonb(channel["memory"] if result.memory is None else result.memory),
+                Jsonb(_clean(channel["memory"] if result.memory is None else result.memory)),
                 channel["id"],
             ),
         )

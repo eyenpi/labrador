@@ -28,7 +28,8 @@ fi
 
 # The script travels as base64, so its quotes and line ends arrive whole.
 packed=$(base64 < "$script" | tr -d '\n')
-command="echo $packed | base64 -d > /root/labrador-remote.sh && bash /root/labrador-remote.sh $*"
+# Each command has a file of its own on the server, so two that run at once can't swap scripts.
+command="f=\$(mktemp) && echo $packed | base64 -d > \$f && bash \$f $*; code=\$?; rm -f \$f; exit \$code"
 id=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
     --parameters "{\"commands\":[\"$command\"]}" --query Command.CommandId --output text)
 
