@@ -27,6 +27,9 @@ A system that follows the frontier AI labs and their key people, stores what the
 - `./check` runs the tests against a throwaway PostgreSQL in Docker. It is the only way to run them, and it needs Docker running.
 - `uv run labrador migrate`, `seed <folder>`, `fetch` and `status` are the program. They read `DATABASE_URL` and `LABRADOR_SETTINGS` from the environment.
 - The real seed files are in `~/.labrador/seed/`. They never go into the repository.
+- `./check dev` reads the dev environment and changes nothing in it. It needs the AWS sign-in of the profile `labrador`.
+- `infra/tf shared|dev|prod plan` shows what Terraform would change. `apply`, `infra/bootstrap`, `infra/put-keys` and `infra/put-seed` change AWS, so ask first.
+- `deploy/remote dev <script>` runs a script on the dev server through Session Manager. `deploy/on-server.sh` is the deploy itself, and GitHub runs it after a push to `main`.
 
 ## Writing
 

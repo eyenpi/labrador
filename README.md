@@ -6,22 +6,40 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the eight tables, the seed command, one run of fetch, the connector for web articles from a feed, and the status command.
+Built so far: the nine tables, the seed command, one run of fetch, five of the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face), the status command, and the dev environment on AWS.
 
 ## Commands
 
 `./check` runs the tests against a throwaway PostgreSQL in Docker. It needs Docker and [uv](https://docs.astral.sh/uv/). It exits with 0 when every test passed, and with an error code when a test failed or no test ran.
 
-The program is one command with four parts.
+`./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, or when a channel that is on has never been polled. It prints the open problems. It needs the AWS sign-in.
+
+The program is one command.
 
 | Command | What it does |
 |---|---|
-| `uv run labrador migrate` | Applies the migration files that have not been applied |
-| `uv run labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
-| `uv run labrador fetch` | One run. It polls every channel that is due |
-| `uv run labrador status` | Prints the version that is running and the open problems |
+| `labrador migrate` | Applies the migration files that have not been applied |
+| `labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
+| `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
+| `labrador status` | Prints the version that is running and the open problems |
+| `labrador check --commit <commit>` | What `./check dev` runs on the server |
+| `labrador timer` | Prints when the systemd timer starts a run, from the settings |
 
-They read two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file, which `fetch` and `status` need.
+It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store.
+
+## Dev
+
+A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The deploy fails unless the program on dev then says it runs that commit.
+
+| Script | What it does |
+|---|---|
+| `infra/bootstrap` | Creates the private bucket for Terraform's state, once |
+| `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments |
+| `infra/put-keys <env> NAME ...` | Copies source keys from the keys file on this machine into Parameter Store |
+| `infra/put-seed <env>` | Copies the seed rows from this machine into the environment's private bucket |
+| `deploy/remote <env> <script>` | Runs a script on the environment's server through Session Manager. The servers have no SSH |
+
+Everything under `infra/` except `plan` changes AWS, so ask first.
 
 ## Where things are
 
@@ -39,6 +57,10 @@ They read two names from the environment. `DATABASE_URL` is the address of the d
 | `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
+| `infra/` | Terraform for the servers, the databases, the keys and the roles |
+| `deploy/` | The scripts that run on a server, and the one that sends them there |
+| `.github/workflows/check.yml` | `check` on every push, and the deploy to dev after a push to `main` |
+| `Dockerfile` | The image the servers run |
 
 ## Rules
 
