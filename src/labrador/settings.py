@@ -77,6 +77,8 @@ class Settings(_Strict):
     redirects: int = 5
     # How fetch names itself to a site.
     client_name: str = "Mozilla/5.0 (compatible; labrador/1.0)"
+    # The evaluation counts each feed's entries of this many hours against those stored.
+    evaluate_feed_hours: float = 48
 
 
 def load(path: Path) -> Settings:

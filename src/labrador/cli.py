@@ -12,7 +12,7 @@ from pathlib import Path
 
 from datetime import datetime, timezone
 
-from labrador import db, settings
+from labrador import db, evaluate, settings
 from labrador import register
 from labrador.check import wrong
 from labrador.run import run
@@ -33,6 +33,7 @@ def main(argv=None) -> int:
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
     fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
+    commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
     commands.add_parser("setting", help="print one setting of this environment").add_argument("name")
     commands.add_parser("serve", help="serve the status page, behind the password in STATUS_PASSWORD")
@@ -129,6 +130,8 @@ def main(argv=None) -> int:
             port=loaded.status_port,
             now=lambda: datetime.now(timezone.utc),
         ).serve_forever()
+    elif args.command == "evaluate":
+        print(evaluate.report(dsn, settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
     elif args.command == "status":
         print(
             report(

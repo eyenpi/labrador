@@ -20,8 +20,10 @@ The program is one command.
 |---|---|
 | `labrador migrate` | Applies the migration files that have not been applied |
 | `labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
+| `labrador known <folder>` | Fills `known_item` from `known_items.csv`, in place of what it held. Only the evaluation reads it |
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador status` | Prints the version that is running and the open problems |
+| `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It reads each feed that is on now, and changes nothing in the database |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
 

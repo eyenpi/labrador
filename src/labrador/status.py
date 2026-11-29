@@ -25,12 +25,12 @@ def _when(time) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
     """Text from a source may hold control characters, which could drive a terminal. They become spaces."""
     return "".join(c if c.isprintable() else " " for c in text)
 
 
-def _count(n: int, word: str) -> str:
+def numbered(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
@@ -64,8 +64,8 @@ def read(dsn: str, settings, now) -> Status:
             f" A run is late after {settings.late_run_hours:g} hours."
         )
     counts = [
-        f"{_count(channels['total'], 'channel')}: {channels['is_on']} on, {channels['never']} never polled",
-        _count(items, "item"),
+        f"{numbered(channels['total'], 'channel')}: {channels['is_on']} on, {channels['never']} never polled",
+        numbered(items, "item"),
         f"Last poll {_when(last_poll)}" if last_poll else "No poll yet",
     ]
     if last_run:
@@ -75,10 +75,10 @@ def read(dsn: str, settings, now) -> Status:
         late=late,
         problems=[
             [
-                _plain(f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}"),
-                _plain(p["what"]),
-                f"since {_when(p['since'])}, {_count(p['times'], 'time')}",
-                _plain(f"Try: {p['try']}"),
+                plain(f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}"),
+                plain(p["what"]),
+                f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",
+                plain(f"Try: {p['try']}"),
             ]
             for p in problems
         ],
@@ -93,7 +93,7 @@ def report(dsn: str, settings, commit: str, now) -> str:
     if status.late:
         lines += [status.late, ""]
     if status.problems:
-        lines.append(_count(len(status.problems), "open problem"))
+        lines.append(numbered(len(status.problems), "open problem"))
         for where, *rest in status.problems:
             lines += ["", f"  {where}", *(f"    {line}" for line in rest)]
     else:
@@ -118,7 +118,7 @@ def page(dsn: str, settings, commit: str, now) -> str:
     if status.late:
         parts.append(f'<section class="red">{escape(status.late)}</section>')
     if status.problems:
-        parts.append(f'<section class="red"><h2>{_count(len(status.problems), "open problem")}</h2>')
+        parts.append(f'<section class="red"><h2>{numbered(len(status.problems), "open problem")}</h2>')
         for where, *rest in status.problems:
             parts.append(f"<article><h3>{escape(where)}</h3>" + "".join(f"<p>{escape(line)}</p>" for line in rest) + "</article>")
         parts.append("</section>")

@@ -59,6 +59,25 @@ def test_known_from_the_command_line_says_how_many_rows_it_loaded(server, seed_f
     assert "known_items.csv, line 5" in capsys.readouterr().err
 
 
+def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server, seed_folder, capsys):
+    # With no channel, evaluate reads no feed.
+    main(["migrate"])
+    main(["known", str(seed_folder)])
+    capsys.readouterr()
+
+    assert main(["evaluate"]) == 0
+
+    out = capsys.readouterr().out
+    assert [line for line in out.splitlines() if line and not line.startswith(" ")] == [
+        "Known events found: 0 of 3, 0 with the right published date",
+        "Feeds over the last 48 hours: 0 entries published, 0 stored",
+        "Items added by a second poll of the same window: 0",
+        "Gap from published to first seen, on live items",
+        "Polls that failed",
+        "Items with no text, and items with no published time",
+    ]
+
+
 def test_a_setting_can_be_read_from_the_command_line(server, capsys):
     # The server scripts ask the program for a number, so it is written in one place.
     assert main(["setting", "status_port"]) == 0
