@@ -1,0 +1,49 @@
+# check runs on every push. A push to main goes to dev by itself once check has passed.
+name: check
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: ./check
+
+  dev:
+    name: deploy to dev
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    # The servers are arm64, so the image is built on arm64.
+    runs-on: ubuntu-24.04-arm
+    # One deploy at a time, in the order of the pushes.
+    concurrency: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # GitHub signs in through a role it is allowed to use. No AWS key is stored in GitHub.
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.DEV_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Build the image of this commit, once
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          echo "IMAGE=$registry/labrador:$GITHUB_SHA" >> "$GITHUB_ENV"
+          if aws ecr describe-images --repository-name labrador --image-ids "imageTag=$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "The image of $GITHUB_SHA exists already."
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker build --build-arg "COMMIT=$GITHUB_SHA" --tag "$registry/labrador:$GITHUB_SHA" .
+          docker push "$registry/labrador:$GITHUB_SHA"
+      # The script fails unless the server then says it runs this commit.
+      - name: Make dev run this commit
+        run: deploy/remote dev deploy/on-server.sh dev "$IMAGE"

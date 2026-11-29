@@ -1,0 +1,52 @@
+# What dev and prod both use: the store of built images, and GitHub's way to sign in.
+
+terraform {
+  required_version = ">= 1.11"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+  }
+  # The bucket, the region and the key come from infra/tf.
+  backend "s3" {
+    use_lockfile = true
+    encrypt      = true
+  }
+}
+
+provider "aws" {
+  default_tags { tags = { project = "labrador" } }
+}
+
+variable "images_kept" {
+  description = "How many built images the store keeps. Going back needs the earlier ones."
+  type        = number
+  default     = 30
+}
+
+# One image for each commit. A tag is written once and never moved.
+resource "aws_ecr_repository" "labrador" {
+  name                 = "labrador"
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration { scan_on_push = true }
+}
+
+resource "aws_ecr_lifecycle_policy" "labrador" {
+  repository = aws_ecr_repository.labrador.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Keep the newest images"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = var.images_kept }
+      action       = { type = "expire" }
+    }]
+  })
+}
+
+# GitHub Actions signs in with a short-lived token, so no AWS key is stored in GitHub.
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+output "image_store" {
+  value = aws_ecr_repository.labrador.repository_url
+}

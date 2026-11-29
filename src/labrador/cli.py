@@ -14,6 +14,7 @@ from labrador import db, settings
 from labrador.run import run
 from labrador.seed import SeedError, seed
 from labrador.status import report
+from labrador.timer import calendar
 
 
 def main(argv=None) -> int:
@@ -24,11 +25,15 @@ def main(argv=None) -> int:
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
     commands.add_parser("fetch", help="one run: poll every channel that is due")
     commands.add_parser("status", help="the version that is running and the open problems")
+    commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     # httpx logs every request at INFO. The polls' own lines are enough.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if args.command == "timer":
+        print(calendar(settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
+        return 0
     dsn = os.environ["DATABASE_URL"]
 
     if args.command == "migrate":

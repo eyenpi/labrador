@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Runs Terraform for one part of the setup, with its state in the private bucket.
+#   infra/tf shared plan      the parts both environments use: the image store and GitHub's sign-in
+#   infra/tf dev plan         one environment, from the one definition in infra/env
+#   infra/tf prod apply
+# plan needs no asking. apply changes AWS and costs money, so ask first.
+set -euo pipefail
+cd "$(dirname "$0")"
+part=${1:?usage: infra/tf shared|dev|prod plan|apply|output ...}
+shift
+export AWS_PROFILE=${AWS_PROFILE:-labrador}
+region=$(aws configure get region)
+account=$(aws sts get-caller-identity --query Account --output text)
+
+case "$part" in
+    shared) dir=shared; vars=() ;;
+    dev | prod) dir=env; vars=(-var-file="../$part.tfvars") ;;
+    *) echo "unknown part: $part" >&2; exit 2 ;;
+esac
+
+# One folder of Terraform's own files for each part, so dev and prod never share a state.
+export TF_DATA_DIR="$PWD/.terraform-$part"
+terraform -chdir="$dir" init -input=false -reconfigure \
+    -backend-config="bucket=labrador-tfstate-$account" \
+    -backend-config="region=$region" \
+    -backend-config="key=$part.tfstate" >/dev/null
+
+command=$1
+shift
+case "$command" in
+    plan | apply | destroy | import | refresh) terraform -chdir="$dir" "$command" "${vars[@]}" "$@" ;;
+    *) terraform -chdir="$dir" "$command" "$@" ;;
+esac

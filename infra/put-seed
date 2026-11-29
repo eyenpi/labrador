@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Copies the seed rows from this machine into an environment's private bucket.
+# It changes AWS, so ask before running it.
+#   infra/put-seed <dev|prod>
+set -euo pipefail
+env=${1:?usage: infra/put-seed dev|prod}
+export AWS_PROFILE=${AWS_PROFILE:-labrador}
+folder=${LABRADOR_SEED:-$HOME/.labrador/seed}
+bucket=$("$(dirname "$0")/tf" "$env" output -raw bucket)
+aws s3 sync --only-show-errors --exclude "*" --include "*.csv" "$folder" "s3://$bucket/seed/"
+echo "The seed rows are in s3://$bucket/seed/"

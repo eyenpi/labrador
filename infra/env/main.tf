@@ -1,0 +1,352 @@
+# One environment: its own network, server, database, keys, bucket and logs.
+# dev and prod are both made from this definition. They share the code and nothing else.
+
+terraform {
+  required_version = ">= 1.11"
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 6.0" }
+    random = { source = "hashicorp/random", version = "~> 3.7" }
+  }
+  # The bucket, the region and the key come from infra/tf.
+  backend "s3" {
+    use_lockfile = true
+    encrypt      = true
+  }
+}
+
+provider "aws" {
+  default_tags { tags = { project = "labrador", env = var.env } }
+}
+
+data "aws_caller_identity" "me" {}
+data "aws_region" "here" {}
+data "aws_availability_zones" "up" { state = "available" }
+
+locals {
+  name    = "labrador-${var.env}"
+  account = data.aws_caller_identity.me.account_id
+  region  = data.aws_region.here.region
+  # Where this environment's keys live in Parameter Store.
+  keys = "arn:aws:ssm:${local.region}:${local.account}:parameter/labrador/${var.env}"
+}
+
+# ---------- Network ----------
+
+resource "aws_vpc" "net" {
+  cidr_block           = var.network
+  enable_dns_hostnames = true
+  tags                 = { Name = local.name }
+}
+
+resource "aws_internet_gateway" "out" {
+  vpc_id = aws_vpc.net.id
+}
+
+# The server's subnet has a way out to the internet. Nothing can come in: see the security group.
+resource "aws_subnet" "server" {
+  vpc_id                  = aws_vpc.net.id
+  cidr_block              = cidrsubnet(var.network, 8, 0)
+  availability_zone       = data.aws_availability_zones.up.names[0]
+  map_public_ip_on_launch = true
+  tags                    = { Name = "${local.name}-server" }
+}
+
+resource "aws_route_table" "out" {
+  vpc_id = aws_vpc.net.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.out.id
+  }
+}
+
+resource "aws_route_table_association" "server" {
+  subnet_id      = aws_subnet.server.id
+  route_table_id = aws_route_table.out.id
+}
+
+# The database's subnets have no way out and no way in from outside the network.
+resource "aws_subnet" "db" {
+  count             = 2
+  vpc_id            = aws_vpc.net.id
+  cidr_block        = cidrsubnet(var.network, 8, 10 + count.index)
+  availability_zone = data.aws_availability_zones.up.names[count.index]
+  tags              = { Name = "${local.name}-db-${count.index}" }
+}
+
+# No way in at all. A shell is opened through Session Manager, which the server calls out to.
+resource "aws_security_group" "server" {
+  name        = "${local.name}-server"
+  description = "The server. Nothing comes in."
+  vpc_id      = aws_vpc.net.id
+  egress {
+    description = "Out to the sources and to AWS"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+# The database accepts connections only from its own server.
+resource "aws_security_group" "db" {
+  name        = "${local.name}-db"
+  description = "The database. Only its own server comes in."
+  vpc_id      = aws_vpc.net.id
+  ingress {
+    description     = "PostgreSQL from the server"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.server.id]
+  }
+}
+
+# ---------- Database ----------
+
+resource "aws_db_subnet_group" "db" {
+  name       = local.name
+  subnet_ids = aws_subnet.db[*].id
+}
+
+# The password is made here and written straight to the database and to Parameter Store.
+# It is never in Terraform's state. Raise db_password_version to make a new one.
+ephemeral "random_password" "db" {
+  length  = 40
+  special = false
+}
+
+resource "aws_db_instance" "db" {
+  identifier                 = local.name
+  engine                     = "postgres"
+  engine_version             = var.db_version
+  auto_minor_version_upgrade = true
+  instance_class             = var.db_type
+  allocated_storage          = var.db_gb
+  storage_type               = "gp3"
+  storage_encrypted          = true
+  db_name                    = "labrador"
+  username                   = "labrador"
+  password_wo                = ephemeral.random_password.db.result
+  password_wo_version        = var.db_password_version
+  db_subnet_group_name       = aws_db_subnet_group.db.name
+  vpc_security_group_ids     = [aws_security_group.db.id]
+  publicly_accessible        = false
+  # Its own daily backups.
+  backup_retention_period   = var.backup_days
+  deletion_protection       = var.keep_data
+  skip_final_snapshot       = !var.keep_data
+  final_snapshot_identifier = var.keep_data ? "${local.name}-final" : null
+  apply_immediately         = true
+}
+
+resource "aws_ssm_parameter" "database_url" {
+  name             = "/labrador/${var.env}/DATABASE_URL"
+  description      = "Where the program finds its database"
+  type             = "SecureString"
+  value_wo         = "postgresql://labrador:${ephemeral.random_password.db.result}@${aws_db_instance.db.address}:5432/labrador?sslmode=require"
+  value_wo_version = var.db_password_version
+}
+
+# ---------- Bucket and logs ----------
+
+# Private. It holds the seed rows, which are never in the repository.
+resource "aws_s3_bucket" "private" {
+  bucket = "${local.name}-${local.account}"
+}
+
+resource "aws_s3_bucket_public_access_block" "private" {
+  bucket                  = aws_s3_bucket.private.id
+  block_public_acls       = true
+  ignore_public_acls      = true
+  block_public_policy     = true
+  restrict_public_buckets = true
+}
+
+resource "aws_cloudwatch_log_group" "program" {
+  name              = "/labrador/${var.env}"
+  retention_in_days = var.log_days
+}
+
+# ---------- Server ----------
+
+data "aws_ecr_repository" "images" {
+  name = "labrador"
+}
+
+data "aws_iam_policy_document" "server_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "server" {
+  name               = "${local.name}-server"
+  assume_role_policy = data.aws_iam_policy_document.server_trust.json
+}
+
+# Session Manager, in place of SSH.
+resource "aws_iam_role_policy_attachment" "session_manager" {
+  role       = aws_iam_role.server.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+data "aws_iam_policy_document" "server" {
+  statement {
+    sid       = "ReadItsOwnKeys"
+    actions   = ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter"]
+    resources = [local.keys, "${local.keys}/*"]
+  }
+  # The Session Manager policy above lets a server read every parameter in the account.
+  # This closes that: a server reads its own environment's keys and no other's.
+  statement {
+    sid           = "ReadNoOtherKeys"
+    effect        = "Deny"
+    actions       = ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter", "ssm:GetParameterHistory"]
+    not_resources = [local.keys, "${local.keys}/*"]
+  }
+  statement {
+    sid       = "SignInToTheImageStore"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "PullImages"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+    resources = [data.aws_ecr_repository.images.arn]
+  }
+  statement {
+    sid       = "ReadItsOwnBucket"
+    actions   = ["s3:GetObject", "s3:ListBucket"]
+    resources = [aws_s3_bucket.private.arn, "${aws_s3_bucket.private.arn}/*"]
+  }
+  statement {
+    sid       = "WriteItsOwnLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.program.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "server" {
+  name   = "labrador"
+  role   = aws_iam_role.server.id
+  policy = data.aws_iam_policy_document.server.json
+}
+
+resource "aws_iam_instance_profile" "server" {
+  name = "${local.name}-server"
+  role = aws_iam_role.server.name
+}
+
+data "aws_ssm_parameter" "ami" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+}
+
+resource "aws_instance" "server" {
+  ami                    = nonsensitive(data.aws_ssm_parameter.ami.value)
+  instance_type          = var.server_type
+  subnet_id              = aws_subnet.server.id
+  vpc_security_group_ids = [aws_security_group.server.id]
+  iam_instance_profile   = aws_iam_instance_profile.server.name
+  # No key pair, so no SSH. Docker is all the server needs before the first deploy.
+  user_data                   = file("${path.module}/server-setup.sh")
+  user_data_replace_on_change = true
+
+  metadata_options {
+    http_tokens = "required"
+    # One hop: the server reads its role, a container on it can't.
+    http_put_response_hop_limit = 1
+  }
+  root_block_device {
+    volume_size = var.server_disk_gb
+    volume_type = "gp3"
+    encrypted   = true
+  }
+  # No charge for bursts above the baseline.
+  credit_specification { cpu_credits = "standard" }
+
+  tags = { Name = local.name, "labrador-env" = var.env }
+  # A newer system image must not replace a running server by itself.
+  lifecycle { ignore_changes = [ami] }
+}
+
+# ---------- GitHub ----------
+
+data "aws_iam_openid_connect_provider" "github" {
+  url = "https://token.actions.githubusercontent.com"
+}
+
+# GitHub ships through this role. Only the named workflow runs of the repository can use it.
+data "aws_iam_policy_document" "github_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:${var.github_may_ship_from}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github" {
+  name               = "${local.name}-github"
+  assume_role_policy = data.aws_iam_policy_document.github_trust.json
+}
+
+data "aws_iam_policy_document" "github" {
+  statement {
+    sid       = "FindTheServer"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "RunACommandOnThisServerOnly"
+    actions   = ["ssm:SendCommand"]
+    resources = [aws_instance.server.arn, "arn:aws:ssm:${local.region}::document/AWS-RunShellScript"]
+  }
+  statement {
+    sid       = "ReadWhatTheCommandPrinted"
+    actions   = ["ssm:GetCommandInvocation"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "SignInToTheImageStore"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "SeeWhichImagesExist"
+    actions   = ["ecr:DescribeImages", "ecr:BatchGetImage"]
+    resources = [data.aws_ecr_repository.images.arn]
+  }
+  dynamic "statement" {
+    # Only the environment that builds images may add one. The other one uses what is there.
+    for_each = var.github_builds_images ? [1] : []
+    content {
+      sid = "AddAnImage"
+      actions = [
+        "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer",
+        "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
+      ]
+      resources = [data.aws_ecr_repository.images.arn]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github" {
+  name   = "ship"
+  role   = aws_iam_role.github.id
+  policy = data.aws_iam_policy_document.github.json
+}

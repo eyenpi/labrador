@@ -1,0 +1,78 @@
+# Every number of an environment is a variable. dev.tfvars and prod.tfvars set what differs.
+
+variable "env" {
+  description = "dev or prod"
+  type        = string
+  validation {
+    condition     = contains(["dev", "prod"], var.env)
+    error_message = "env is dev or prod."
+  }
+}
+
+variable "network" {
+  description = "The address range of the environment's own network"
+  type        = string
+}
+
+variable "server_type" {
+  type    = string
+  default = "t4g.small"
+}
+
+variable "server_disk_gb" {
+  type    = number
+  default = 16
+}
+
+variable "db_type" {
+  type    = string
+  default = "db.t4g.micro"
+}
+
+variable "db_version" {
+  description = "The major version of PostgreSQL. check uses the same one."
+  type        = string
+  default     = "17"
+}
+
+variable "db_gb" {
+  type    = number
+  default = 20
+}
+
+variable "backup_days" {
+  description = "How many daily backups the database keeps"
+  type        = number
+  default     = 7
+}
+
+variable "db_password_version" {
+  description = "Raise by one to make a new database password"
+  type        = number
+  default     = 1
+}
+
+variable "keep_data" {
+  description = "Guard the database against deletion, and take a last snapshot if it is deleted"
+  type        = bool
+}
+
+variable "log_days" {
+  type    = number
+  default = 30
+}
+
+variable "github_repository" {
+  description = "owner/name of the repository whose workflows may ship here"
+  type        = string
+}
+
+variable "github_may_ship_from" {
+  description = "Which workflow runs may ship here, as GitHub names them in its token"
+  type        = string
+}
+
+variable "github_builds_images" {
+  description = "Whether the workflow that ships here also builds the image"
+  type        = bool
+}
