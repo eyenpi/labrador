@@ -130,3 +130,16 @@ def test_a_second_poll_reads_only_the_article_the_page_added(db, dsn):
         "https://lab.example/blog/fine-post": True,
         "https://lab.example/blog/newest": False,
     }
+
+
+def test_a_link_that_can_not_be_read_as_an_address_is_left_out(db, dsn):
+    add_web_channel(db, "https://lab.example/blog", via="listing")
+    net = Net()
+    broken = '<a class="card" href="https://lab.example:{{port}}/blog/typo"><div>typo</div></a>'
+    net.put("https://lab.example/blog", listing(broken, card("new-model")))
+    pages(net, "new-model")
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["https://lab.example/blog/new-model"]
+    assert polls(db) == [("ok", 1)]

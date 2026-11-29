@@ -60,3 +60,19 @@ def test_it_is_wrong_when_a_channel_that_is_on_has_never_been_polled(db, dsn):
     reasons = wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON)
 
     assert len(reasons) == 1 and "1 channel" in reasons[0] and "https://lab.example/research/feed.xml" in reasons[0]
+
+
+def test_it_is_wrong_when_the_pushed_version_is_set_up_but_no_timer_run_of_it_has_finished(db, dsn):
+    healthy(db)   # its timer run finished an hour ago, on the commit before
+    new = "9d8c7b6"
+
+    reasons = wrong(dsn, Settings(), running=new, expected=new, now=NOON)
+
+    # The version is the one that was pushed, and nothing shows yet that it runs.
+    assert len(reasons) == 1 and new in reasons[0] and "timer" in reasons[0]
+
+    db.execute(
+        "INSERT INTO run (started_at, ended_at, started_by, commit) VALUES (%s, %s, 'timer', %s)",
+        (NOON - timedelta(minutes=5), NOON - timedelta(minutes=3), new),
+    )
+    assert wrong(dsn, Settings(), running=new, expected=new, now=NOON) == []

@@ -368,3 +368,62 @@ def test_a_429_after_the_listing_was_read_leaves_the_poll_fine_and_keeps_what_it
     clock.forward(days=1)
     run(dsn, WEEK, transport=net.transport, clock=clock)
     assert sorted(items(db)) == ["gh:repo:lab-one/first", "gh:repo:lab-one/second"]
+
+
+def test_what_a_first_poll_could_not_finish_still_counts_as_found_on_the_first_poll(db, dsn, token):
+    add_channel(db, "github", "org/lab-one")
+    net, clock = Net(), Clock(NOON)
+    repos(net, "orgs/lab-one", [repo("lab-one/fine", "2026-11-28T10:00:00Z"), repo("lab-one/flaky", "2026-11-27T10:00:00Z")])
+    put(net, f"{API}/repos/lab-one/fine/readme", readme("lab-one/fine", "# fine\n"))
+    releases(net, "lab-one/fine")
+    put(net, f"{API}/repos/lab-one/flaky/readme", {"message": "Server Error"}, status=500)
+    releases(net, "lab-one/flaky", [release("lab-one/flaky", "v1", "2026-11-27T15:00:00Z")])
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+    assert sorted(items(db)) == ["gh:repo:lab-one/fine"]
+
+    put(net, f"{API}/repos/lab-one/flaky/readme", readme("lab-one/flaky", "# flaky\n"))
+    clock.forward(days=1)
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
+    assert {m["key"]: m["first_poll"] for m in marks} == {
+        "gh:repo:lab-one/fine": True,
+        "gh:repo:lab-one/flaky": True,
+        "gh:release:lab-one/flaky@v1": True,
+    }
+
+
+def test_githubs_403_for_its_rate_limit_leaves_the_host_like_a_429(db, dsn, token):
+    add_channel(db, "github", "org/lab-one")
+    net, clock = Net(), Clock(NOON)
+    names = [f"lab-one/r{n}" for n in range(4)]
+    repos(net, "orgs/lab-one", [repo(name, "2026-11-28T10:00:00Z") for name in names])
+    put(net, f"{API}/repos/lab-one/r0/readme", readme("lab-one/r0", "# r0\n"))
+    releases(net, "lab-one/r0")
+    limited = {"message": "API rate limit exceeded"}
+    put(net, f"{API}/repos/lab-one/r1/readme", limited, status=403, headers={"x-ratelimit-remaining": "0"})
+
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    # Nothing more goes to GitHub in this run, and the poll keeps what it read.
+    assert [a for a in net.requests if "/r2/" in a or "/r3/" in a] == []
+    assert sorted(items(db)) == ["gh:repo:lab-one/r0"]
+    assert polls(db) == [("ok", 1)]
+
+
+def test_a_fault_in_one_repository_does_not_take_the_others_with_it(db, dsn, token):
+    add_channel(db, "github", "org/lab-one")
+    net = Net()
+    repos(net, "orgs/lab-one", [repo("lab-one/odd", "2026-11-28T10:00:00Z"), repo("lab-one/fine", "2026-11-27T10:00:00Z")])
+    for name in ("odd", "fine"):
+        put(net, f"{API}/repos/lab-one/{name}/readme", readme(f"lab-one/{name}", f"# {name}\n"))
+    releases(net, "lab-one/fine")
+    # A release with no published time, which the made-up shape never has and a real draft does.
+    draft = release("lab-one/odd", "v0", "2026-11-27T15:00:00Z")
+    draft["published_at"] = None
+    releases(net, "lab-one/odd", [draft])
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    assert "gh:repo:lab-one/fine" in items(db)
+    assert polls(db)[0][0] == "ok"

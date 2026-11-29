@@ -32,7 +32,12 @@ def listed(poll: Poll) -> dict[str, Listed]:
         changed = _time(fields.get("lastmod"))
         if changed and changed < poll.since:
             continue
-        found.setdefault(web_key(address), Listed(address=address, record={"sitemap": fields}))
+        try:
+            key = web_key(address)
+        except ValueError:
+            # An address that can't be read as one has no key.
+            continue
+        found.setdefault(key, Listed(address=address, record={"sitemap": fields}))
     return found
 
 

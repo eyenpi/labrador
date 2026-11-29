@@ -216,3 +216,24 @@ def test_a_429_on_a_card_leaves_the_poll_fine_and_keeps_what_it_read(db, dsn):
     clock.forward(days=1)
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
     assert one(db, "SELECT text FROM item WHERE key = %s", "hf:lab-one/second")["text"] == card("second")
+
+
+def test_a_model_made_public_late_is_found_though_it_was_created_before_the_window(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    week = Settings(first_poll_days=7, retry_waits_seconds=[])
+    for name in ("fresh", "old", "late"):
+        put_card(net, name)
+    # The first poll lists a fresh model and one created a month ago, which is older than its reach.
+    listing(net, model("fresh"), model("old", "2026-10-30T09:30:00.000Z"))
+    run(dsn, week, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/fresh"]
+
+    # A model created three weeks ago now appears in the list: it was private until today.
+    listing(net, model("fresh"), model("late", "2026-11-08T09:30:00.000Z"), model("old", "2026-10-30T09:30:00.000Z"))
+    clock.forward(days=1)
+    run(dsn, week, transport=net.transport, clock=clock)
+
+    # It is new. The old one the first poll left out is still not.
+    assert keys(db) == ["hf:lab-one/fresh", "hf:lab-one/late"]
+    assert one(db, "SELECT s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id WHERE i.key = 'hf:lab-one/late'")["first_poll"] is False

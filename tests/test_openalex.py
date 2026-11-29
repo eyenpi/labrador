@@ -394,3 +394,46 @@ def test_a_paper_whose_abstract_arxiv_can_not_give_waits_for_the_next_poll(db, d
 
     assert polls(db) == [("ok", 1), ("ok", 1)]
     assert one(db, "SELECT text FROM item WHERE key = 'arxiv:2611.00002'")["text"] == "An abstract from arXiv."
+
+
+def test_a_429_from_arxiv_holds_back_only_the_works_that_need_arxiv_and_they_are_still_found_later(db, dsn):
+    add_channel(db, "openalex", LAB)
+    net, clock = Net(), Clock(NOON)
+    api = OpenAlex(net)
+    # Both are older than the window of a later poll, and inside the reach of a first one.
+    api.add(
+        work(1, arxiv="2610.00001", abstract=None, published="2026-10-10"),
+        work(2, doi="10.5555/made-up.2", published="2026-10-15"),
+    )
+    net.put(ARXIV + "2610.00001", status=429)
+    settings = Settings(first_poll_days=60, openalex_window_days=20, retry_waits_seconds=[])
+
+    run(dsn, settings, transport=api.transport, clock=clock)
+
+    # The work that needs nothing from arXiv is stored. The other one waits, and the poll is fine.
+    assert keys(db) == ["doi:10.5555/made-up.2"]
+    assert polls(db) == [("ok", 1)]
+
+    # A later poll reads a shorter window, which no longer lists the work that waits.
+    on_arxiv(net, "2610.00001", "An abstract from arXiv.")
+    clock.forward(days=1)
+    run(dsn, settings, transport=api.transport, clock=clock)
+
+    stored = one(db, "SELECT i.text, s.first_poll FROM item i JOIN sighting s ON s.item_id = i.id WHERE i.key = 'arxiv:2610.00001'")
+    assert (stored["text"], stored["first_poll"]) == ("An abstract from arXiv.", True)
+
+
+def test_a_work_is_not_stored_again_when_openalex_later_gives_it_a_better_id(db, dsn):
+    add_channel(db, "openalex", LAB)
+    net, clock = Net(), Clock(NOON)
+    api = OpenAlex(net)
+    api.add(work(7))
+    run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+    assert keys(db) == ["openalex:W7"]
+
+    api.works[:] = [work(7, doi="10.5555/made-up.7")]
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+
+    assert keys(db) == ["openalex:W7"]
+    assert polls(db) == [("ok", 1), ("ok", 0)]
