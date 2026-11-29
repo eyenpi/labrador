@@ -279,3 +279,44 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
         "json-ld-with-time": (datetime(2026, 11, 19, 6, 5, tzinfo=UTC), False),
         "meta-with-date": (datetime(2026, 11, 18, tzinfo=UTC), True),
     }
+
+
+def test_a_feed_entry_with_an_address_that_can_not_be_joined_is_left_out(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, entry("http://[::1/broken", "A broken address", "Fri, 27 Nov 2026 09:30:00 +0100"), post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT key FROM item")["key"] == POST
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_a_link_with_no_host_is_read_from_where_the_feed_was_found(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    net.put(FEED, status=301, headers={"Location": "/blog/feed.xml"})
+    net.put("https://lab.example/blog/feed.xml", rss(entry("post-1", "A new model", "Fri, 27 Nov 2026 09:30:00 +0100")), type="application/rss+xml")
+    net.put("https://lab.example/blog/post-1", article())
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT key, error FROM item")
+    assert (item["key"], item["error"]) == ("https://lab.example/blog/post-1", None)
+
+
+def test_a_date_that_is_not_stated_as_the_published_one_is_not_taken_for_it(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # The page says when it was last changed, and its menu links to an older post by date.
+    changed = '<script type="application/ld+json">{"@type": "WebPage", "dateModified": "2026-11-25T10:00:00Z"}</script>'
+    lab(net, post(net, "/news/new-model", published=None, head=changed))
+    page = net.answers[POST].content.decode().replace(
+        "<nav>", '<nav><a href="/news/2025/09/22/older" title="2025-09-22">An older post</a> '
+    )
+    net.put(POST, page)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT published_at, published_date_only FROM item")
+    assert (item["published_at"], item["published_date_only"]) == (None, False)

@@ -13,11 +13,9 @@ def migrate(dsn: str) -> list[str]:
     )
     applied = []
     with psycopg.connect(dsn, autocommit=True) as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS migration"
-            " (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
-        )
-        done = {row[0] for row in conn.execute("SELECT name FROM migration")}
+        # The first file makes the table that keeps count. Before it, nothing has been applied.
+        counted = conn.execute("SELECT to_regclass('migration') IS NOT NULL").fetchone()[0]
+        done = {row[0] for row in conn.execute("SELECT name FROM migration")} if counted else set()
         for f in files:
             if f.name in done:
                 continue

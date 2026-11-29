@@ -46,7 +46,11 @@ class Net:
             answer = answer(request)
         if isinstance(answer, Exception):
             raise answer
-        return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+        try:
+            return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+        except httpx.ResponseNotRead:
+            # An answer made with a stream of its own, for a body that must reach the program as it is.
+            return answer
 
     @property
     def transport(self):

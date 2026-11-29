@@ -15,7 +15,17 @@ docker run --rm -d --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust \
     -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
 trap 'docker stop "$name" >/dev/null' EXIT
 port=$(docker port "$name" 5432/tcp | sed 's/.*://')
-until docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done
+# How long to wait for the throwaway PostgreSQL to start, in seconds.
+wait_for=${LABRADOR_CHECK_WAIT:-60}
+waited=0
+until docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres; do
+    if [ "$waited" -ge "$wait_for" ]; then
+        echo "check: PostgreSQL did not start in $wait_for seconds" >&2
+        exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
 
 # pytest exits with 5 when no test ran, so that fails too.
 LABRADOR_TEST_DSN="postgresql://postgres@127.0.0.1:$port/postgres" uv run pytest

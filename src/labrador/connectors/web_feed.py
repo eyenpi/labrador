@@ -29,8 +29,9 @@ def listed(poll: Poll) -> dict[str, Listed]:
         when = published or _time(entry, "updated")
         if when and when < poll.since:
             continue
-        address = urljoin(poll.channel["address"], entry["link"])
         try:
+            # A link with no host is read from where the feed was found, after any redirect.
+            address = urljoin(listing.address, entry["link"])
             key = web_key(address)
         except ValueError:
             # An address that can't be read as one has no key either.
