@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 import trafilatura
@@ -124,10 +124,16 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
     def without(key, one: Listed, error: str, cause: Exception) -> Found:
         return item(key, one, getattr(cause, "article", Article()), getattr(cause, "page", None), error)
 
-    return read_each(poll, listed, read, without, "articles")
+    def remember(one: Listed) -> dict:
+        return {**asdict(one), "published": one.published.isoformat() if one.published else None}
+
+    def recall(kept: dict) -> Listed:
+        return Listed(**{**kept, "published": kept["published"] and datetime.fromisoformat(kept["published"])})
+
+    return read_each(poll, listed, read, without, "articles", remember, recall)
 
 
-def read_each(poll: Poll, listed: dict, read, without, what: str) -> Result:
+def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None, recall=None) -> Result:
     """Read each listed thing that is not stored yet, one request after the other.
 
     listed is {key: thing}. read(key, thing) gives its Found. It may raise Skipped, when
@@ -136,11 +142,21 @@ def read_each(poll: Poll, listed: dict, read, without, what: str) -> Result:
     can't be had: at once when it was skipped, and after the tries when it failed.
     what names the things in the poll's error.
 
-    The channel remembers the things that failed, with a count for each.
+    The channel remembers the things that failed or wait, with a count for each. With
+    remember(thing) and recall(kept), it also keeps what it takes to read the thing later,
+    so a thing that waits is still found when the listing has stopped listing it.
     """
+    memory = poll.channel["memory"].get("failed", {})
+    if recall:
+        left_the_listing = {k: recall(b["kept"]) for k, b in memory.items() if k not in listed and "kept" in b}
+        listed = {**listed, **left_the_listing}
     known = poll.known(list(listed))
     new = {key: one for key, one in listed.items() if key not in known}
-    failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
+    failed = {key: before for key, before in memory.items() if key in new}
+
+    def waits(one, tries: int, first_poll: bool) -> dict:
+        return {"tries": tries, "first_poll": first_poll, **({"kept": remember(one)} if remember else {})}
+
     result = Result(seen=sorted(known))
     worked, failures, left = 0, [], None
     for position, (key, one) in enumerate(new.items()):
@@ -157,14 +173,14 @@ def read_each(poll: Poll, listed: dict, read, without, what: str) -> Result:
             # not read waits for the next poll: no try used up, and still found on this poll.
             waiting = list(new)[position:]
             for later in waiting:
-                failed.setdefault(later, {"tries": 0, "first_poll": poll.first})
+                failed.setdefault(later, waits(new[later], 0, poll.first))
             left = f"{host_left}, and {len(waiting)} {what} wait for the next poll"
             break
         except Failed as failure:
             failures.append(str(failure))
             tries = before["tries"] + 1
             if tries < poll.settings.article_tries:
-                failed[key] = {"tries": tries, "first_poll": before["first_poll"]}
+                failed[key] = waits(one, tries, before["first_poll"])
                 continue
             found = without(key, one, f"{failure}, on try {tries}", failure)
         failed.pop(key, None)
@@ -173,7 +189,8 @@ def read_each(poll: Poll, listed: dict, read, without, what: str) -> Result:
     notes = [left] if left else []
     if failures:
         # A thing that failed counts against the channel only when every one failed.
-        result.failed = not worked
+        # What a 429 cut off did not fail, so then not every one did.
+        result.failed = not worked and left is None
         notes.insert(0, f"{len(failures)} of {len(failures) + worked} {what} failed, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
     result.memory = {"failed": failed} if failed else {}

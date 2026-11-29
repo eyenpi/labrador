@@ -16,7 +16,8 @@ def test_the_tables_exist(db):
 
 
 def test_migrate_applies_each_file_once(blank):
-    assert labrador_db.migrate(blank) == ["0001_tables.sql", "0002_run.sql"]
+    # The table that keeps count of the files is itself made by the first file.
+    assert labrador_db.migrate(blank) == ["0000_migration.sql", "0001_tables.sql", "0002_run.sql"]
     assert labrador_db.migrate(blank) == []
 
 
