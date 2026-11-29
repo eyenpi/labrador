@@ -321,3 +321,15 @@ def test_with_no_key_the_connector_pauses_and_asks_nothing(db, dsn, monkeypatch)
     problem = db.execute("SELECT kind, connector, what FROM problem").fetchone()
     assert (problem["kind"], problem["connector"]) == ("key_refused", "github")
     assert "GITHUB_TOKEN" in problem["what"]
+
+
+def test_an_address_that_is_not_an_org_or_a_user_fails_and_asks_nothing(db, dsn):
+    add_channel(db, "github", "orgs/lab-one")
+    net = Net()
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    assert net.requests == []
+    poll = db.execute('SELECT status, error FROM "fetch"').fetchone()
+    assert poll["status"] == "failed"
+    assert "orgs/lab-one" in poll["error"] and "org/<name> or user/<login>" in poll["error"]

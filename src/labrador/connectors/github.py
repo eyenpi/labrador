@@ -24,6 +24,8 @@ def poll(poll: Poll) -> Result:
     if not poll.key:
         raise KeyRefused(f"{KEY} is not in the environment")
     kind, _, name = poll.channel["address"].partition("/")
+    if kind not in OWNERS or not name:
+        raise Failed(f"{poll.channel['address']} is not org/<name> or user/<login>")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
     known = poll.known([f"gh:repo:{repo['full_name']}" for repo in repos])
     found, failures = [], []
