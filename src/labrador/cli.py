@@ -65,8 +65,9 @@ def main(argv=None) -> int:
         loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
         running = os.environ.get("LABRADOR_COMMIT", "unknown")
         # The open problems are printed either way.
-        print(report(dsn, loaded, commit=running))
-        reasons = wrong(dsn, loaded, running=running, expected=args.commit, now=datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        print(report(dsn, loaded, commit=running, now=now))
+        reasons = wrong(dsn, loaded, running=running, expected=args.commit, now=now)
         for reason in reasons:
             print(f"check: {reason}")
         print("check: failed" if reasons else "check: passed")
@@ -77,6 +78,7 @@ def main(argv=None) -> int:
                 dsn,
                 settings.load(Path(os.environ["LABRADOR_SETTINGS"])),
                 commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
+                now=datetime.now(timezone.utc),
             )
         )
     return 0

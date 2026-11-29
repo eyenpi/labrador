@@ -1,4 +1,6 @@
-"""The status command: the version that is running, the open problems, and a few counts."""
+"""The status command: the version that is running, a late run, the open problems, and a few counts."""
+
+from datetime import timedelta
 
 import psycopg
 from psycopg.rows import dict_row
@@ -12,9 +14,12 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def report(dsn: str, settings, commit: str) -> str:
+def report(dsn: str, settings, commit: str, now) -> str:
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TIME ZONE 'UTC'")
+        last_run = conn.execute(
+            "SELECT ended_at, started_by FROM run WHERE ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1"
+        ).fetchone()
         problems = conn.execute(
             "SELECT p.*, c.connector AS channel_connector, c.address FROM problem p"
             " LEFT JOIN channel c ON c.id = p.channel_id WHERE p.cleared_at IS NULL ORDER BY p.since"
@@ -30,6 +35,15 @@ def report(dsn: str, settings, commit: str) -> str:
         last = conn.execute('SELECT max(started_at) AS at FROM "fetch"').fetchone()["at"]
 
     lines = [f"labrador {commit}", ""]
+    # No run has finished for the late-run limit: that stands first, before the problems.
+    if last_run is None:
+        lines += ["LATE: no run has finished yet.", ""]
+    elif now - last_run["ended_at"] > timedelta(hours=settings.late_run_hours):
+        lines += [
+            f"LATE: no run has finished since {_when(last_run['ended_at'])}."
+            f" A run is late after {settings.late_run_hours:g} hours.",
+            "",
+        ]
     if problems:
         lines.append(_count(len(problems), "open problem"))
         for p in problems:
@@ -49,4 +63,7 @@ def report(dsn: str, settings, commit: str) -> str:
         _count(items, "item"),
         f"Last poll {_when(last)}" if last else "No poll yet",
     ]
+    if last_run:
+        by = "the timer" if last_run["started_by"] == "timer" else "a person"
+        lines.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
     return "\n".join(lines)

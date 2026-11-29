@@ -1,5 +1,7 @@
 """The status command: the version that is running, and the open problems first."""
 
+from datetime import timedelta
+
 from labrador.run import run
 from labrador.settings import Settings
 from labrador.status import report
@@ -9,7 +11,7 @@ ONE_TRY = Settings(retry_waits_seconds=[], failures_before_problem=2)
 
 
 def test_status_shows_the_version_that_is_running(dsn):
-    assert report(dsn, Settings(), commit="3f2c1ab").splitlines()[0] == "labrador 3f2c1ab"
+    assert report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()[0] == "labrador 3f2c1ab"
 
 
 def test_status_says_so_when_no_problem_is_open(db, dsn):
@@ -18,7 +20,7 @@ def test_status_says_so_when_no_problem_is_open(db, dsn):
     lab(net, post(net, "/news/new-model"))
     run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
 
-    text = report(dsn, Settings(), commit="3f2c1ab")
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
 
     assert "No open problems." in text
     assert "1 item" in text
@@ -33,7 +35,7 @@ def test_status_lists_each_open_problem_with_what_where_since_when_how_often_and
         run(dsn, ONE_TRY, transport=net.transport, clock=clock)
         clock.forward(hours=1)
 
-    text = report(dsn, ONE_TRY, commit="3f2c1ab")
+    text = report(dsn, ONE_TRY, commit="3f2c1ab", now=clock.now())
 
     assert "1 open problem" in text
     assert f"web {FEED}" in text
@@ -46,7 +48,7 @@ def test_status_lists_each_open_problem_with_what_where_since_when_how_often_and
     lab(net, post(net, "/news/new-model"))
     clock.forward(hours=2)
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
-    assert "No open problems." in report(dsn, ONE_TRY, commit="3f2c1ab")
+    assert "No open problems." in report(dsn, ONE_TRY, commit="3f2c1ab", now=clock.now())
 
 
 def test_status_counts_the_channels_that_are_on_and_those_never_polled(db, dsn):
@@ -57,6 +59,40 @@ def test_status_counts_the_channels_that_are_on_and_those_never_polled(db, dsn):
     add_channel(db, "x", "LabOne")  # X is off in the settings
     db.execute("UPDATE channel SET last_polled_at = now() WHERE address = %s", (FEED,))
 
-    text = report(dsn, Settings(), commit="3f2c1ab")
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
 
     assert "4 channels: 2 on, 1 never polled" in text
+
+
+def a_run(db, ended, started_by="timer"):
+    db.execute(
+        "INSERT INTO run (started_at, ended_at, started_by, commit) VALUES (%s, %s, %s, %s)",
+        (NOON - timedelta(hours=9), ended, started_by, "3f2c1ab"),
+    )
+
+
+def test_status_shows_the_last_run_that_finished(db, dsn):
+    a_run(db, NOON - timedelta(hours=5))
+    a_run(db, NOON - timedelta(minutes=58))
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+
+    assert "Last run finished 2026-11-29 11:02 UTC, started by the timer" in text
+    assert "LATE" not in text
+
+
+def test_status_marks_the_last_run_when_no_run_has_finished_for_two_hours(db, dsn):
+    a_run(db, NOON - timedelta(hours=3), started_by="person")
+    a_run(db, None)   # one that never finished
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+
+    # It stands above everything else but the version.
+    assert text.splitlines()[2] == "LATE: no run has finished since 2026-11-29 09:00 UTC. A run is late after 2 hours."
+    # The limit is a setting.
+    assert "LATE" not in report(dsn, Settings(late_run_hours=4), commit="3f2c1ab", now=NOON)
+
+
+def test_status_marks_it_when_no_run_has_ever_finished(db, dsn):
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+    assert text.splitlines()[2] == "LATE: no run has finished yet."
