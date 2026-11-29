@@ -111,3 +111,11 @@ def test_pausing_a_channel_closes_its_open_problems(db, dsn):
     pause(dsn, channel)
 
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] is not None
+
+
+def test_an_x_channel_is_added_as_paused_like_the_seeded_ones(db, dsn):
+    add_org(dsn, "Lab One", "lab")
+
+    added = add_channel(dsn, "Lab One", "x", "LabOne")
+
+    assert one(db, "SELECT paused FROM channel WHERE id = %s", added)["paused"] is True

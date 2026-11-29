@@ -80,6 +80,7 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
         for first, purse in x_purses.items():
             if purse.ran_out:
                 _write_out_of_money(conn, first, purse, now)
+        problems.nobody_left(conn, settings, clock.now())
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 

@@ -16,6 +16,16 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
         raise ValueError("The status page does not start without a password.")
 
     class Handler(BaseHTTPRequestHandler):
+        # A connection that sends nothing is closed after the time cap of a request.
+        timeout = settings.request_seconds
+
+        def version_string(self):
+            # Not the name and version of the software behind the page.
+            return "labrador"
+
+        def do_HEAD(self):
+            self.do_GET()
+
         def do_GET(self):
             if not self._has_the_password():
                 self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})

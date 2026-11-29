@@ -51,8 +51,9 @@ next migrate
 # Numbers the units below need are settings, so the new version says what they are:
 # when the timer starts a run, the status page's port, and how long the page may take to start.
 calendar=$(next timer)
-port=$(next setting status_port)
-page_start=$(next setting status_start_seconds)
+# A version from before the status page knows no such settings. Going back to one takes the page down.
+port=$(next setting status_port 2>/dev/null || true)
+page_start=$(next setting status_start_seconds 2>/dev/null || true)
 
 # The switch.
 mv /etc/labrador/server.next /etc/labrador/server
@@ -85,7 +86,7 @@ AccuracySec=1s
 WantedBy=timers.target
 UNIT
 
-cat > /etc/systemd/system/labrador-status.service <<UNIT
+[ -z "$port" ] || cat > /etc/systemd/system/labrador-status.service <<UNIT
 [Unit]
 Description=The labrador status page
 Requires=docker.service
@@ -118,10 +119,14 @@ fi
 
 # The status page moves to the new version. Whatever still holds its port is from an
 # earlier version and must go, or the new page can't start.
-systemctl enable --quiet labrador-status.service
-systemctl stop labrador-status.service
-docker ps --quiet --filter "publish=$port" | xargs --no-run-if-empty docker rm --force >/dev/null
-systemctl start labrador-status.service
+if [ -n "$port" ]; then
+    systemctl enable --quiet labrador-status.service
+    systemctl stop labrador-status.service
+    docker ps --quiet --filter "publish=$port" | xargs --no-run-if-empty docker rm --force >/dev/null
+    systemctl start labrador-status.service
+else
+    systemctl disable --quiet --now labrador-status.service 2>/dev/null || true
+fi
 
 status=$(labrador status)
 echo "$status"
@@ -130,16 +135,20 @@ if [ "$running" != "labrador $commit" ]; then
     echo "The server runs '$running' and not $commit" >&2
     exit 1
 fi
-# The status page is a container of its own, so it is asked too. It needs a moment to start.
-serving=""
-for _ in $(seq "$page_start"); do
-    serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
-    [ "$serving" = "$image" ] && break
-    sleep 1
-done
-if [ "$serving" != "$image" ]; then
-    echo "The status page runs '$serving' and not $image" >&2
-    exit 1
+# The status page is a container of its own, so it is asked too: it must run this image,
+# and it must answer and ask for its password. It needs a moment to start.
+if [ -n "$port" ]; then
+    serving="" answer=""
+    for _ in $(seq "$page_start"); do
+        serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
+        answer=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time "$page_start" "http://localhost:$port/" || true)
+        [ "$serving" = "$image" ] && [ "$answer" = 401 ] && break
+        sleep 1
+    done
+    if [ "$serving" != "$image" ] || [ "$answer" != 401 ]; then
+        echo "The status page runs '$serving' and answers '$answer'. It should run $image and answer 401." >&2
+        exit 1
+    fi
 fi
 
 # Images of earlier versions fill the disk. The newest one before this stays, for going back.
