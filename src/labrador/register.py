@@ -62,6 +62,11 @@ def _set_paused(dsn, channel_id: int, paused: bool) -> None:
     with psycopg.connect(dsn) as conn:
         if not conn.execute("UPDATE channel SET paused = %s WHERE id = %s", (paused, channel_id)).rowcount:
             raise RegisterError(f"There is no channel {channel_id}.")
+        if paused:
+            # A paused channel is not polled, so nothing else would ever close its problems.
+            conn.execute(
+                "UPDATE problem SET cleared_at = now() WHERE channel_id = %s AND cleared_at IS NULL", (channel_id,)
+            )
 
 
 def pause(dsn, channel_id: int) -> None:
