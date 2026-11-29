@@ -1,0 +1,8 @@
+# Dev starts small. A setting that is not here has the default in src/labrador/settings.py.
+
+first_poll_days = 7
+
+# All but X.
+connectors_on = ["web", "page", "openalex", "github", "huggingface"]
+x_first_poll_budget_usd = 0
+x_daily_cap_usd = 0

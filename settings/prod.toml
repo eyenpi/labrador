@@ -1,0 +1,4 @@
+# Prod. A setting that is not here has the default in src/labrador/settings.py.
+
+# X stays off until its one-dollar test is done.
+connectors_on = ["web", "page", "openalex", "github", "huggingface"]

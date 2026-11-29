@@ -1,0 +1,26 @@
+import pytest
+
+from labrador.keys import web_key
+
+# The page address in one fixed form: https, lower-case host, no fragment,
+# no tracking parameters, one rule for the last slash.
+CASES = {
+    "http://lab.example/news/post": "https://lab.example/news/post",
+    "https://Lab.Example/News/Post": "https://lab.example/News/Post",
+    "https://lab.example/a#section": "https://lab.example/a",
+    "https://lab.example/a?utm_source=rss&utm_medium=feed": "https://lab.example/a",
+    "https://lab.example/a?id=7&utm_campaign=x&fbclid=abc": "https://lab.example/a?id=7",
+    "https://lab.example/a/": "https://lab.example/a",
+    "https://lab.example/a/?page=2": "https://lab.example/a?page=2",
+    "https://lab.example/": "https://lab.example/",
+    "https://lab.example": "https://lab.example/",
+    "http://lab.example:80/a": "https://lab.example/a",
+    "https://lab.example:443/a": "https://lab.example/a",
+    "http://lab.example:8080/a": "https://lab.example:8080/a",
+    "  https://lab.example/a \n": "https://lab.example/a",
+}
+
+
+@pytest.mark.parametrize("address", CASES)
+def test_one_fixed_form(address):
+    assert web_key(address) == CASES[address]

@@ -1,0 +1,25 @@
+[project]
+name = "labrador"
+version = "0.1.0"
+description = "Follows the frontier AI labs and stores what they publish."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx",
+    "feedparser",
+    "trafilatura",
+    "pydantic",
+    "psycopg[binary]",
+]
+
+[project.scripts]
+labrador = "labrador.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,87 @@
+import uuid
+
+import psycopg
+import pytest
+
+from labrador import db as labrador_db
+from tests.conftest import _admin, _dsn
+
+TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem"}
+
+
+def test_the_eight_tables_exist(db):
+    rows = db.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+    ).fetchall()
+    assert {r["table_name"] for r in rows} - {"migration"} == TABLES
+
+
+def test_migrate_applies_each_file_once():
+    name = "blank_" + uuid.uuid4().hex[:8]
+    with _admin() as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        assert labrador_db.migrate(_dsn(name)) == ["0001_tables.sql"]
+        assert labrador_db.migrate(_dsn(name)) == []
+    finally:
+        with _admin() as admin:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+SETUP = """
+INSERT INTO org (name, kind) VALUES ('Lab One', 'lab');
+INSERT INTO person (name) VALUES ('Ada Example');
+INSERT INTO channel (org_id, connector, address, via)
+    VALUES (1, 'web', 'https://lab.example/feed.xml', 'feed');
+INSERT INTO item (key, address, first_seen_at, record)
+    VALUES ('https://lab.example/a', 'https://lab.example/a', now(), '{}');
+INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (1, 1, now(), true);
+INSERT INTO problem (kind, channel_id, what, since, try)
+    VALUES ('channel_failing', 1, 'it broke', now(), 'look at it');
+"""
+
+REFUSED = {
+    "a second org of the same name": "INSERT INTO org (name, kind) VALUES ('Lab One', 'lab')",
+    "an org of an unknown kind": "INSERT INTO org (name, kind) VALUES ('Lab Two', 'shop')",
+    "a second person of the same name": "INSERT INTO person (name) VALUES ('Ada Example')",
+    "a channel with no owner": "INSERT INTO channel (connector, address) VALUES ('github', 'org/one')",
+    "a channel with two owners": "INSERT INTO channel (org_id, person_id, connector, address)"
+    " VALUES (1, 1, 'github', 'org/one')",
+    "a second channel for the same address": "INSERT INTO channel (person_id, connector, address, via)"
+    " VALUES (1, 'web', 'https://lab.example/feed.xml', 'feed')",
+    "a channel of an unknown connector": "INSERT INTO channel (org_id, connector, address)"
+    " VALUES (1, 'gopher', 'x')",
+    "a web channel that does not say how it is read": "INSERT INTO channel (org_id, connector, address)"
+    " VALUES (1, 'web', 'https://lab.example/blog')",
+    "a channel that is not web and says how it is read": "INSERT INTO channel (org_id, connector, address, via)"
+    " VALUES (1, 'github', 'org/one', 'feed')",
+    "a second copy of an item": "INSERT INTO item (key, address, first_seen_at, record)"
+    " VALUES ('https://lab.example/a', 'https://lab.example/a?x=1', now(), '{}')",
+    "a second sighting of an item by one channel": "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll)"
+    " VALUES (1, 1, now(), false)",
+    "a sighting of an item that does not exist": "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll)"
+    " VALUES (99, 1, now(), false)",
+    "a poll of a channel that does not exist": 'INSERT INTO "fetch" (channel_id, started_at, ended_at, status)'
+    " VALUES (99, now(), now(), 'ok')",
+    "a second open problem of one kind for one channel": "INSERT INTO problem (kind, channel_id, what, since, try)"
+    " VALUES ('channel_failing', 1, 'again', now(), 'look')",
+    "an affiliation with a date in another form": "INSERT INTO affiliation (person_id, org_id, from_date, source)"
+    " VALUES (1, 1, '5 Nov 2026', 'made up')",
+}
+
+
+@pytest.mark.parametrize("what", REFUSED)
+def test_the_database_refuses(db, what):
+    db.execute(SETUP)
+    with pytest.raises(psycopg.errors.IntegrityError):
+        db.execute(REFUSED[what])
+
+
+def test_a_problem_can_open_again_after_it_cleared(db):
+    db.execute(SETUP)
+    db.execute("UPDATE problem SET cleared_at = now()")
+    db.execute(
+        "INSERT INTO problem (kind, channel_id, what, since, try)"
+        " VALUES ('channel_failing', 1, 'again', now(), 'look')"
+    )
+    assert db.execute("SELECT count(*) AS n FROM problem").fetchone()["n"] == 2

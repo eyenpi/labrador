@@ -1,0 +1,209 @@
+from datetime import datetime
+
+from labrador.run import run
+from labrador.settings import Settings
+from tests.made_up import NOON, PARAGRAPHS, UTC, Clock, Net, add_web_channel, article, entry, rss
+
+FEED = "https://lab.example/feed.xml"
+POST = "https://lab.example/news/new-model"
+
+
+def one(db, sql, *args):
+    rows = db.execute(sql, args).fetchall()
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+def count(db, table):
+    return db.execute(f'SELECT count(*) AS n FROM "{table}"').fetchone()["n"]
+
+
+def test_a_feed_and_its_article_become_one_item(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net = Net()
+    listed = POST + "?utm_source=rss"
+    net.put(FEED, rss(entry(listed, "A new model", "Fri, 27 Nov 2026 09:30:00 +0100")), type="application/rss+xml")
+    net.put(listed, article())
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT * FROM item")
+    assert item["key"] == POST
+    assert item["address"] == listed
+    assert item["title"] == "A new model"
+    for paragraph in PARAGRAPHS:
+        assert paragraph in item["text"]
+    assert "Cookie settings" not in item["text"] and "Careers" not in item["text"]
+    assert item["published_at"] == datetime(2026, 11, 27, 8, 30, tzinfo=UTC)
+    assert item["published_date_only"] is False
+    assert item["first_seen_at"] == NOON
+    assert item["record"]["feed"]["title"] == "A new model"
+    assert item["record"]["feed"]["link"] == listed
+    assert bytes(item["raw_page"]) == article().encode()
+    assert item["error"] is None
+
+    sighting = one(db, "SELECT * FROM sighting")
+    assert (sighting["item_id"], sighting["channel_id"]) == (item["id"], channel)
+    assert sighting["seen_at"] == NOON
+    assert sighting["first_poll"] is True
+
+    poll = one(db, 'SELECT * FROM "fetch"')
+    assert (poll["channel_id"], poll["status"], poll["new_items"], poll["error"]) == (channel, "ok", 1, None)
+    assert poll["started_at"] == NOON
+
+    row = one(db, "SELECT * FROM channel")
+    assert (row["last_polled_at"], row["last_ok_at"], row["failures"]) == (NOON, NOON, 0)
+
+
+def lab(net, *entries):
+    """Lab One's feed with these entries, and one article page for each."""
+    net.put(FEED, rss(*entries), type="application/rss+xml")
+
+
+def post(net, path, title="A new model", published="Fri, 27 Nov 2026 09:30:00 +0100", head="", **kw):
+    address = "https://lab.example" + path
+    net.put(address, article(title, head=head))
+    return entry(address, title, published, **kw)
+
+
+def test_a_run_right_after_a_run_polls_nothing(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    asked = len(net.requests)
+
+    clock.forward(minutes=5)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    assert len(net.requests) == asked
+    assert count(db, "fetch") == 1
+
+
+def test_a_second_poll_of_the_same_window_adds_nothing(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/older", "An older post", "Mon, 23 Nov 2026 10:00:00 GMT"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    assert count(db, "item") == 2
+
+    clock.forward(days=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    assert count(db, "item") == 2
+    assert count(db, "sighting") == 2
+    polls = db.execute('SELECT status, new_items FROM "fetch" ORDER BY id').fetchall()
+    assert [(p["status"], p["new_items"]) for p in polls] == [("ok", 2), ("ok", 0)]
+    # The listing is read again. The articles are not.
+    assert net.asked(FEED) == 2
+    assert net.asked(POST) == 1
+
+
+def test_a_paused_channel_and_a_connector_that_is_off_are_not_polled(db, dsn):
+    paused = add_web_channel(db, "https://paused.example/feed.xml")
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (paused,))
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock())
+    assert [r["channel_id"] for r in db.execute('SELECT channel_id FROM "fetch"')] == [paused + 1]
+    assert not [a for a in net.requests if "paused.example" in a]
+
+    off = Settings(connectors_on=["github"])
+    clock = Clock()
+    clock.forward(days=2)
+    run(dsn, off, transport=net.transport, clock=clock)
+    assert count(db, "fetch") == 1
+
+
+def test_two_channels_that_find_one_article_make_one_item_and_two_sightings(db, dsn):
+    first = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # A second feed of the same lab lists the same page, with a tracking parameter.
+    second = add_web_channel(db, "https://lab.example/research/feed.xml")
+    net.put(
+        "https://lab.example/research/feed.xml",
+        rss(entry(POST + "/?utm_medium=feed", "A new model", "Fri, 27 Nov 2026 09:30:00 +0100")),
+        type="application/rss+xml",
+    )
+    clock.forward(hours=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    item = one(db, "SELECT id FROM item")
+    sightings = db.execute("SELECT item_id, channel_id FROM sighting ORDER BY channel_id").fetchall()
+    assert [(s["item_id"], s["channel_id"]) for s in sightings] == [(item["id"], first), (item["id"], second)]
+    assert one(db, 'SELECT new_items FROM "fetch" WHERE channel_id = %s', second)["new_items"] == 0
+    assert len([a for a in net.requests if a.startswith(POST)]) == 1
+
+
+def test_a_first_poll_reaches_back_as_far_as_the_setting_says(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(
+        net,
+        post(net, "/news/two-days", published="Fri, 27 Nov 2026 12:00:00 GMT"),
+        post(net, "/news/ten-days", published="Thu, 19 Nov 2026 12:00:00 GMT"),
+        post(net, "/news/hundred-days", published="Fri, 21 Aug 2026 12:00:00 GMT"),
+    )
+
+    run(dsn, Settings(first_poll_days=7), transport=net.transport, clock=Clock(NOON))
+    assert [r["key"] for r in db.execute("SELECT key FROM item")] == ["https://lab.example/news/two-days"]
+    assert net.asked("https://lab.example/news/ten-days") == 0
+
+
+def test_the_default_first_poll_reaches_back_90_days(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(
+        net,
+        post(net, "/news/ten-days", published="Thu, 19 Nov 2026 12:00:00 GMT"),
+        post(net, "/news/hundred-days", published="Fri, 21 Aug 2026 12:00:00 GMT"),
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+    assert [r["key"] for r in db.execute("SELECT key FROM item")] == ["https://lab.example/news/ten-days"]
+
+
+def test_only_what_a_first_poll_finds_is_marked_as_found_on_a_first_poll(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    old = post(net, "/news/old", published="Fri, 27 Nov 2026 12:00:00 GMT")
+    lab(net, old)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    clock.forward(days=1)
+    lab(net, post(net, "/news/fresh", published="Mon, 30 Nov 2026 09:00:00 GMT"), old)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
+    assert {m["key"]: m["first_poll"] for m in marks} == {
+        "https://lab.example/news/old": True,
+        "https://lab.example/news/fresh": False,
+    }
+
+
+def test_the_published_time_comes_only_from_the_source(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    meta = '<meta property="article:published_time" content="2026-11-18T14:05:00+00:00">'
+    lab(
+        net,
+        post(net, "/news/with-time", published="Fri, 27 Nov 2026 23:30:00 -0800"),
+        post(net, "/news/date-only", published="2026-11-20"),
+        post(net, "/news/no-date", published=None),
+        post(net, "/news/date-on-the-page", published=None, head=meta),
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    rows = db.execute("SELECT key, published_at, published_date_only FROM item").fetchall()
+    assert {r["key"].rsplit("/", 1)[1]: (r["published_at"], r["published_date_only"]) for r in rows} == {
+        "with-time": (datetime(2026, 11, 28, 7, 30, tzinfo=UTC), False),
+        "date-only": (datetime(2026, 11, 20, tzinfo=UTC), True),
+        "no-date": (None, False),
+        "date-on-the-page": (datetime(2026, 11, 18, tzinfo=UTC), True),
+    }

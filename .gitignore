@@ -1,0 +1,10 @@
+.DS_Store
+docs/
+.claude/worktrees/
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.terraform/
+*.tfstate*
+.env

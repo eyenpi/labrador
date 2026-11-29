@@ -1,0 +1,65 @@
+from pathlib import Path
+
+import pytest
+
+from labrador.settings import Settings, load
+
+ROOT = Path(__file__).parent.parent
+
+# The defaults, as the page "Step 1: fetch" lists them.
+PAGE_DEFAULTS = {
+    "first_poll_days": 90,
+    "read_every_days": {c: 1 for c in ("web", "page", "openalex", "github", "huggingface", "x")},
+    "run_every_hours": 1,
+    "connectors_on": ["web", "page", "openalex", "github", "huggingface"],
+    "openalex_window_days": 30,
+    "huggingface_newest_models": 100,
+    "polls_at_once": 8,
+    "arxiv_pause_seconds": 3,
+    "retry_waits_seconds": [2, 8, 30],
+    "longest_wait_hours": 6,
+    "article_tries": 3,
+    "largest_body_mb": 20,
+    "failures_before_problem": 3,
+    "quiet_factor": 3,
+    "late_run_hours": 2,
+    "x_first_poll_budget_usd": 50,
+    "x_daily_cap_usd": 2,
+    "rate_limit_wait_seconds": 60,
+}
+
+
+def test_the_defaults_are_the_numbers_on_the_page():
+    got = Settings().model_dump()
+    assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS
+
+
+def test_prod_runs_on_the_defaults():
+    assert load(ROOT / "settings/prod.toml") == Settings()
+
+
+def test_dev_starts_small():
+    dev, default = load(ROOT / "settings/dev.toml").model_dump(), Settings().model_dump()
+    changed = {name: dev[name] for name in dev if dev[name] != default[name]}
+    assert changed == {"first_poll_days": 7, "x_first_poll_budget_usd": 0, "x_daily_cap_usd": 0}
+
+
+def test_x_is_off_in_every_settings_file():
+    for name in ("dev", "prod"):
+        assert "x" not in load(ROOT / f"settings/{name}.toml").connectors_on
+
+
+def test_one_line_in_a_file_changes_one_setting(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text("[read_every_days]\ngithub = 0.5\n")
+    got = load(f).model_dump()
+    want = Settings().model_dump()
+    want["read_every_days"]["github"] = 0.5
+    assert got == want
+
+
+def test_a_misspelt_setting_is_refused(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text("first_pol_days = 7\n")
+    with pytest.raises(ValueError):
+        load(f)

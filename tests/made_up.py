@@ -1,0 +1,122 @@
+"""A made-up network, a made-up clock and made-up pages, in the shape of the real things."""
+
+import threading
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from xml.sax.saxutils import escape
+
+import httpx
+
+UTC = timezone.utc
+NOON = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+
+
+class Net:
+    """Answers by address and records every request. An address it does not know is a 404."""
+
+    def __init__(self):
+        self.answers = {}
+        self.requests = []
+        self._lock = threading.Lock()
+
+    def put(self, address, body="", *, status=200, type="text/html; charset=utf-8", headers=None):
+        """One answer, or a list of answers given in turn. The last one repeats."""
+        self.answers[address] = httpx.Response(
+            status, content=body, headers={"content-type": type, **(headers or {})}
+        )
+
+    def put_all(self, address, answers):
+        self.answers[address] = list(answers)
+
+    def asked(self, address):
+        return self.requests.count(address)
+
+    def _handle(self, request):
+        address = str(request.url)
+        with self._lock:
+            self.requests.append(address)
+            answer = self.answers.get(address, httpx.Response(404))
+            if isinstance(answer, list):
+                answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        if callable(answer):
+            answer = answer(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+
+    @property
+    def transport(self):
+        return httpx.MockTransport(self._handle)
+
+
+def answer(body="", *, status=200, type="text/html; charset=utf-8", headers=None):
+    return httpx.Response(status, content=body, headers={"content-type": type, **(headers or {})})
+
+
+class Clock:
+    def __init__(self, now=NOON):
+        self.time = now
+        self.sleeps = []
+        self._lock = threading.Lock()
+
+    def now(self):
+        return self.time
+
+    def sleep(self, seconds):
+        with self._lock:
+            self.sleeps.append(seconds)
+            self.time += timedelta(seconds=seconds)
+
+    def forward(self, **how_long):
+        self.time += timedelta(**how_long)
+
+
+def rss(*entries):
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel>'
+        "<title>Lab One news</title><link>https://lab.example/news</link>"
+        "<description>News from a made-up lab</description>"
+        + "".join(entries)
+        + "</channel></rss>"
+    )
+
+
+def entry(link, title, published=None, summary="<p>Short summary.</p>"):
+    """published is a datetime, or a string to put in pubDate as it is, or None for no date."""
+    if isinstance(published, datetime):
+        published = format_datetime(published)
+    date = f"<pubDate>{published}</pubDate>" if published else ""
+    return (
+        f"<item><title>{escape(title)}</title><link>{escape(link)}</link>{date}"
+        f"<description>{escape(summary)}</description></item>"
+    )
+
+
+PARAGRAPHS = (
+    "Lab One today released Model Seven, its largest model so far, to all paying customers.",
+    "The model scores 71 percent on the lab's own coding benchmark, up from 64 percent "
+    "for Model Six, and it costs the same to run.",
+    "A smaller version for phones will follow in January, the lab said in its announcement.",
+)
+
+
+def article(title="A new model", paragraphs=PARAGRAPHS, head=""):
+    body = "".join(f"<p>{escape(p)}</p>" for p in paragraphs)
+    return (
+        "<!doctype html><html><head><title>" + escape(title) + f" | Lab One</title>{head}</head><body>"
+        '<nav><a href="/">Home</a> <a href="/careers">Careers</a></nav>'
+        f"<main><article><h1>{escape(title)}</h1>{body}</article></main>"
+        "<footer>Cookie settings. Copyright Lab One.</footer></body></html>"
+    )
+
+
+def add_web_channel(db, address="https://lab.example/feed.xml", via="feed", org="Lab One"):
+    org_id = db.execute(
+        "INSERT INTO org (name, kind) VALUES (%s, 'lab') ON CONFLICT (name) DO UPDATE SET name = org.name"
+        " RETURNING id",
+        (org,),
+    ).fetchone()["id"]
+    return db.execute(
+        "INSERT INTO channel (org_id, connector, address, via) VALUES (%s, 'web', %s, %s) RETURNING id",
+        (org_id, address, via),
+    ).fetchone()["id"]

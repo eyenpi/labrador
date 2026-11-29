@@ -1,0 +1,70 @@
+"""Every number fetch uses, with its default.
+
+Each environment has a settings file that changes the defaults it needs to.
+Keys and passwords are not settings and are never in these files.
+"""
+
+import tomllib
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+CONNECTORS = ("web", "page", "openalex", "github", "huggingface", "x")
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ReadEvery(_Strict):
+    """How often each connector is read, in days."""
+
+    web: float = 1
+    page: float = 1
+    openalex: float = 1
+    github: float = 1
+    huggingface: float = 1
+    x: float = 1
+
+
+class Settings(_Strict):
+    # How far back a first poll reaches.
+    first_poll_days: float = 90
+    read_every_days: ReadEvery = ReadEvery()
+    # How often the timer starts a run.
+    run_every_hours: float = 1
+    # X stays off until its one-dollar test is done.
+    connectors_on: list[str] = ["web", "page", "openalex", "github", "huggingface"]
+    openalex_window_days: float = 30
+    # Newest models read per Hugging Face organisation.
+    huggingface_newest_models: int = 100
+    polls_at_once: int = 8
+    # The pause between requests that arXiv's terms ask for.
+    arxiv_pause_seconds: float = 3
+    # Waits between tries in a run, after a timeout, a connection error or a 5xx.
+    retry_waits_seconds: list[float] = [2, 8, 30]
+    # Longest wait before a channel that keeps failing is tried again.
+    longest_wait_hours: float = 6
+    # Tries before an article is stored without its text.
+    article_tries: int = 3
+    largest_body_mb: float = 20
+    # Failures in a row before a problem opens.
+    failures_before_problem: int = 3
+    # Quiet for this many times a site's usual gap before a problem opens.
+    quiet_factor: float = 3
+    late_run_hours: float = 2
+    x_first_poll_budget_usd: float = 50
+    x_daily_cap_usd: float = 2
+    # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
+    rate_limit_wait_seconds: float = 60
+    # The time cap of one request.
+    request_seconds: float = 30
+    # Redirects followed for one request.
+    redirects: int = 5
+    # How fetch names itself to a site.
+    client_name: str = "Mozilla/5.0 (compatible; labrador/1.0)"
+
+
+def load(path: Path) -> Settings:
+    with open(path, "rb") as f:
+        return Settings.model_validate(tomllib.load(f))
