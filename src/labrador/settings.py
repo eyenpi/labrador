@@ -56,6 +56,8 @@ class Settings(_Strict):
     # A channel's usual gap is known once it has found this many items with a published time.
     quiet_needs_items: int = 5
     late_run_hours: float = 2
+    # The port the status page listens on, on the server.
+    status_port: int = 8080
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.

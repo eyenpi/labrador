@@ -18,6 +18,7 @@ from labrador.check import wrong
 from labrador.run import run
 from labrador.seed import SeedError, seed
 from labrador.status import report
+from labrador.status_page import make_server
 from labrador.timer import calendar
 
 
@@ -31,6 +32,7 @@ def main(argv=None) -> int:
     fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
+    commands.add_parser("serve", help="serve the status page, behind the password in STATUS_PASSWORD")
     adding = commands.add_parser("add-org", help="add a lab or an evaluator")
     adding.add_argument("name")
     adding.add_argument("kind", help="lab or evaluator")
@@ -101,6 +103,16 @@ def main(argv=None) -> int:
             print(f"check: {reason}")
         print("check: failed" if reasons else "check: passed")
         return 1 if reasons else 0
+    elif args.command == "serve":
+        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+        make_server(
+            dsn,
+            loaded,
+            commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
+            password=os.environ.get("STATUS_PASSWORD", ""),
+            port=loaded.status_port,
+            now=lambda: datetime.now(timezone.utc),
+        ).serve_forever()
     elif args.command == "status":
         print(
             report(

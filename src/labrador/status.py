@@ -1,9 +1,24 @@
-"""The status command: the version that is running, a late run, the open problems, and a few counts."""
+"""Status: the version that is running, a late run, the open problems, and a few counts.
 
+The status command prints it as text and the status page shows the same list.
+"""
+
+from dataclasses import dataclass
 from datetime import timedelta
+from html import escape
 
 import psycopg
 from psycopg.rows import dict_row
+
+
+@dataclass
+class Status:
+    # The line that says no run has finished in time, or None.
+    late: str | None
+    # The open problems, oldest first, each as its lines: where, what, since when and how often, what to try.
+    problems: list[list[str]]
+    # Channels, items, the last poll and the last run.
+    counts: list[str]
 
 
 def _when(time) -> str:
@@ -14,7 +29,7 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def report(dsn: str, settings, commit: str, now) -> str:
+def read(dsn: str, settings, now) -> Status:
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TIME ZONE 'UTC'")
         last_run = conn.execute(
@@ -32,38 +47,77 @@ def report(dsn: str, settings, commit: str, now) -> str:
             (settings.connectors_on,),
         ).fetchone()
         items = conn.execute("SELECT count(*) AS n FROM item").fetchone()["n"]
-        last = conn.execute('SELECT max(started_at) AS at FROM "fetch"').fetchone()["at"]
+        last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch"').fetchone()["at"]
 
-    lines = [f"labrador {commit}", ""]
-    # No run has finished for the late-run limit: that stands first, before the problems.
+    # No run has finished for the late-run limit.
+    late = None
     if last_run is None:
-        lines += ["LATE: no run has finished yet.", ""]
+        late = "LATE: no run has finished yet."
     elif now - last_run["ended_at"] > timedelta(hours=settings.late_run_hours):
-        lines += [
+        late = (
             f"LATE: no run has finished since {_when(last_run['ended_at'])}."
-            f" A run is late after {settings.late_run_hours:g} hours.",
-            "",
-        ]
-    if problems:
-        lines.append(_count(len(problems), "open problem"))
-        for p in problems:
-            where = f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}"
-            lines += [
-                "",
-                f"  {where}",
-                f"    {p['what']}",
-                f"    since {_when(p['since'])}, {_count(p['times'], 'time')}",
-                f"    Try: {p['try']}",
-            ]
-    else:
-        lines.append("No open problems.")
-    lines += [
-        "",
+            f" A run is late after {settings.late_run_hours:g} hours."
+        )
+    counts = [
         f"{_count(channels['total'], 'channel')}: {channels['is_on']} on, {channels['never']} never polled",
         _count(items, "item"),
-        f"Last poll {_when(last)}" if last else "No poll yet",
+        f"Last poll {_when(last_poll)}" if last_poll else "No poll yet",
     ]
     if last_run:
         by = "the timer" if last_run["started_by"] == "timer" else "a person"
-        lines.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
-    return "\n".join(lines)
+        counts.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
+    return Status(
+        late=late,
+        problems=[
+            [
+                f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}",
+                p["what"],
+                f"since {_when(p['since'])}, {_count(p['times'], 'time')}",
+                f"Try: {p['try']}",
+            ]
+            for p in problems
+        ],
+        counts=counts,
+    )
+
+
+def report(dsn: str, settings, commit: str, now) -> str:
+    """The status as text. A late run stands first, then the open problems."""
+    status = read(dsn, settings, now)
+    lines = [f"labrador {commit}", ""]
+    if status.late:
+        lines += [status.late, ""]
+    if status.problems:
+        lines.append(_count(len(status.problems), "open problem"))
+        for where, *rest in status.problems:
+            lines += ["", f"  {where}", *(f"    {line}" for line in rest)]
+    else:
+        lines.append("No open problems.")
+    return "\n".join([*lines, "", *status.counts])
+
+
+STYLE = "body{font:16px/1.5 system-ui,sans-serif;max-width:50em;margin:2em auto;padding:0 1em}.red{color:#b00020}"
+
+
+def page(dsn: str, settings, commit: str, now) -> str:
+    """The status as a page. What is wrong is in red, at the top.
+
+    Every piece of text is escaped: an error may hold words that came from a source.
+    """
+    status = read(dsn, settings, now)
+    parts = [
+        "<!doctype html>",
+        f'<html lang="en"><head><meta charset="utf-8"><title>labrador status</title><style>{STYLE}</style></head><body>',
+        f"<h1>labrador {escape(commit)}</h1>",
+    ]
+    if status.late:
+        parts.append(f'<section class="red">{escape(status.late)}</section>')
+    if status.problems:
+        parts.append(f'<section class="red"><h2>{_count(len(status.problems), "open problem")}</h2>')
+        for where, *rest in status.problems:
+            parts.append(f"<article><h3>{escape(where)}</h3>" + "".join(f"<p>{escape(line)}</p>" for line in rest) + "</article>")
+        parts.append("</section>")
+    else:
+        parts.append("<p>No open problems.</p>")
+    parts.append("<ul>" + "".join(f"<li>{escape(line)}</li>" for line in status.counts) + "</ul>")
+    return "\n".join([*parts, "</body></html>"])
