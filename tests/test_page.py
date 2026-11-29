@@ -109,3 +109,93 @@ def test_a_change_in_the_text_is_a_new_item_that_holds_the_lines_added_and_remov
     clock.forward(days=1)
     run(dsn, Settings(), transport=net.transport, clock=clock)
     assert polls(db) == [("ok", 1), ("ok", 1), ("ok", 0)]
+
+
+MARKDOWN = """> ## Context
+> - Index: https://lab.example/llms.txt
+
+# Release notes
+
+This page documents updates to the Lab One API.
+
+## November 27, 2026  {% id="11-27-2026" %}
+
+*   **Model Seven (`model-seven`) generally available**: Released
+    [Model Seven](/docs/models/model-seven) to all paying customers.
+*   Send the model as `<model-id>` in the path.
+
+| Model | Input | Output |
+|---|---|---|
+| model-seven | $2.00 | $8.00 |
+"""
+
+
+def test_an_address_that_ends_in_md_is_read_as_text_and_not_as_html(db, dsn):
+    add_channel(db, "page", "https://lab.example/docs/changelog.md")
+    net = Net()
+    net.put("https://lab.example/docs/changelog.md", MARKDOWN, type="text/markdown; charset=utf-8")
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT title, text FROM item")
+    assert item["title"] == "Release notes"
+    assert item["text"] == (
+        "+ > ## Context\n"
+        "+ > - Index: https://lab.example/llms.txt\n"
+        "+ # Release notes\n"
+        "+ This page documents updates to the Lab One API.\n"
+        '+ ## November 27, 2026 {% id="11-27-2026" %}\n'
+        "+ * **Model Seven (`model-seven`) generally available**: Released\n"
+        "+ [Model Seven](/docs/models/model-seven) to all paying customers.\n"
+        "+ * Send the model as `<model-id>` in the path.\n"
+        "+ Model | Input | Output\n"
+        "+ ---|---|---\n"
+        "+ model-seven | $2.00 | $8.00"
+    )
+
+
+def test_a_page_with_no_main_is_read_from_its_whole_body(db, dsn):
+    add_channel(db, "page", "https://two.example/")
+    net = Net()
+    net.put(
+        "https://two.example/",
+        "<!doctype html><html><head><title>Lab Two</title><script>self.__id = 7</script></head>"
+        '<body><nav><a href="/">Lab Two</a></nav><div class="hero"><h1>Lab Two</h1>'
+        "<p>We build one thing.</p><p>Write to us at hello@two.example.</p></div>"
+        "<footer>Copyright Lab Two.</footer></body></html>",
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT key, title, text FROM item")
+    assert item["key"] == "https://two.example/#2026-11-29T12:00:00Z"
+    assert item["title"] == "Lab Two"
+    assert item["text"] == "+ Lab Two\n+ We build one thing.\n+ Write to us at hello@two.example."
+
+
+def test_a_page_with_no_text_is_a_failure_and_the_page_is_kept(db, dsn):
+    add_channel(db, "page", CHANGELOG)
+    net = Net()
+    shell = '<!doctype html><html><head><title>Lab One</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>'
+    net.put(CHANGELOG, shell)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT * FROM "fetch"')
+    assert (poll["status"], poll["new_items"]) == ("failed", 0)
+    assert "found nothing" in poll["error"]
+    assert bytes(poll["kept_page"]) == shell.encode()
+    assert count(db, "item") == 0
+
+
+def test_a_page_is_read_under_the_sites_robots_rules(db, dsn):
+    add_channel(db, "page", CHANGELOG)
+    net = Net()
+    net.put("https://lab.example/robots.txt", "User-agent: *\nDisallow: /docs/\n", type="text/plain")
+    net.put(CHANGELOG, docs_page())
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert net.asked(CHANGELOG) == 0
+    poll = one(db, 'SELECT * FROM "fetch"')
+    assert poll["status"] == "failed" and "robots.txt" in poll["error"]

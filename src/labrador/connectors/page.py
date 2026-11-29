@@ -8,6 +8,7 @@ import re
 from datetime import timedelta, timezone
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 from labrador.keys import web_key
 from labrador.poll import Found, NothingFound, Poll, Result
@@ -21,7 +22,7 @@ KEY = None
 def poll(poll: Poll) -> Result:
     address = poll.channel["address"]
     page = poll.get(address)
-    title, lines = read_html(page.body)
+    title, lines = read(address, page.body)
     if not lines:
         raise NothingFound(page)
     # The channel remembers the page's last text. Unchanged text is no new item.
@@ -64,14 +65,15 @@ INLINE = {"a", "abbr", "b", "cite", "code", "em", "i", "kbd", "mark", "q", "s", 
 class _Lines(HTMLParser):
     """The lines of a page's text, and its title.
 
-    Only the text in main counts. A table row is one line,
+    When the page has a main, only the text in it counts. A table row is one line,
     with its cells between bars.
     """
 
     def __init__(self):
         super().__init__()
         self.title = ""
-        self.main = []
+        self.everything, self.main = [], []
+        self.saw_main = False
         self._in_main = 0
         self._in_title = False
         self._in_cell = False
@@ -91,6 +93,7 @@ class _Lines(HTMLParser):
         else:
             if tag == "main":
                 self._in_main += 1
+                self.saw_main = True
             elif tag == "tr":
                 self._in_cell = False
             if tag not in INLINE:
@@ -121,14 +124,26 @@ class _Lines(HTMLParser):
             self._add(re.sub(r"\s+", " ", data))
 
     def _add(self, text):
+        self.everything.append(text)
         if self._in_main:
             self.main.append(text)
 
 
-def read_html(body: bytes) -> tuple[str | None, list[str]]:
+def read(address: str, body: bytes) -> tuple[str | None, list[str]]:
     """The page's title and the lines of its text."""
+    text = body.decode("utf-8", "replace")
+    # An address that ends in .md is Markdown, which is read as it is.
+    if urlsplit(address).path.endswith(".md"):
+        lines = _tidy(text.split("\n"))
+        return next((line[2:] for line in lines if line.startswith("# ")), None), lines
     parser = _Lines()
-    parser.feed(body.decode("utf-8", "replace"))
+    parser.feed(text)
     parser.close()
-    lines = (" ".join(line.split()).strip(" |") for line in "".join(parser.main).split("\n"))
-    return " ".join(parser.title.split()) or None, [line for line in lines if line]
+    parts = parser.main if parser.saw_main else parser.everything
+    return " ".join(parser.title.split()) or None, _tidy("".join(parts).split("\n"))
+
+
+def _tidy(lines: list[str]) -> list[str]:
+    """Each line with its spaces made single, without the bars at its ends. Empty lines go."""
+    lines = (" ".join(line.split()).strip(" |") for line in lines)
+    return [line for line in lines if line]
