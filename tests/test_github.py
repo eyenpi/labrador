@@ -340,3 +340,31 @@ def test_an_address_that_is_not_an_org_or_a_user_fails_and_asks_nothing(db, dsn)
     poll = db.execute('SELECT status, error FROM "fetch"').fetchone()
     assert poll["status"] == "failed"
     assert "orgs/lab-one" in poll["error"] and "org/<name> or user/<login>" in poll["error"]
+
+
+def test_a_429_after_the_listing_was_read_leaves_the_poll_fine_and_keeps_what_it_read(db, dsn, token):
+    add_channel(db, "github", "org/lab-one")
+    net, clock = Net(), Clock(NOON)
+    repos(
+        net,
+        "orgs/lab-one",
+        [repo("lab-one/first", "2026-11-28T10:00:00Z"), repo("lab-one/second", "2026-11-27T10:00:00Z")],
+    )
+    put(net, f"{API}/repos/lab-one/first/readme", readme("lab-one/first", "# first\n"))
+    releases(net, "lab-one/first")
+    put(net, f"{API}/repos/lab-one/second/readme", {"message": "Too many requests"}, status=429)
+    releases(net, "lab-one/second")
+
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    assert sorted(items(db)) == ["gh:repo:lab-one/first"]
+    poll = db.execute('SELECT status, new_items, error FROM "fetch"').fetchone()
+    assert (poll["status"], poll["new_items"]) == ("ok", 1) and "429" in poll["error"]
+    # Nothing went to the host after the 429.
+    assert net.asked(f"{API}/repos/lab-one/second/releases?page=1") == 0
+
+    # The next poll still finds what was not read.
+    put(net, f"{API}/repos/lab-one/second/readme", readme("lab-one/second", "# second\n"))
+    clock.forward(days=1)
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+    assert sorted(items(db)) == ["gh:repo:lab-one/first", "gh:repo:lab-one/second"]
