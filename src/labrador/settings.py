@@ -61,6 +61,8 @@ class Settings(_Strict):
     late_run_hours: float = 2
     # The port the status page listens on, on the server.
     status_port: int = 8080
+    # How long a deploy waits for the status page to start on the new version, in seconds.
+    status_start_seconds: int = 30
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
