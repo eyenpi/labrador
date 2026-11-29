@@ -40,15 +40,31 @@ def poll(poll: Poll) -> Result:
         if len(results) < PAGE:
             break
         page += 1
-    # A work stored before gets a sighting and nothing more. arXiv is not asked about it again.
-    # A paper whose abstract arXiv can't give now is not written, and the next poll tries again.
-    return read_each(
+    # OpenAlex adds ids to a work over time, and its key follows the best one. A work
+    # stored under another of its keys is the same work: a sighting, and nothing more.
+    others = {other: key for key, (_, work) in works.items() for other in _keys(work) if other != key}
+    same = {others[other] for other in poll.known(list(others))}
+    stored_as = sorted(other for other in poll.known(list(others)))
+    # Works that need nothing from arXiv come first, so a 429 from arXiv holds back only those that do.
+    new = {key: one for key, one in works.items() if key not in same}
+    ordered = dict(sorted(new.items(), key=lambda entry: _needs_arxiv(entry[0], entry[1][1])))
+    # A paper whose abstract arXiv can't give now is not written, and the next poll tries
+    # again, also when the shorter window of a later poll no longer lists it.
+    result = read_each(
         poll,
-        works,
+        ordered,
         lambda key, one: _found(poll, key, *one),
         lambda key, one, error, cause: _found(poll, key, *one, error=error),
         "papers",
+        remember=list,
+        recall=tuple,
     )
+    result.seen = sorted({*result.seen, *stored_as})
+    return result
+
+
+def _needs_arxiv(key: str, work: dict) -> bool:
+    return key.startswith("arxiv:") and not work["abstract_inverted_index"]
 
 
 def _since(poll: Poll) -> date:
@@ -67,7 +83,7 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
     """The work as an item. With an error given, arXiv is not asked and the abstract stays empty."""
     record = {"openalex": work}
     text = _abstract(work["abstract_inverted_index"])
-    if text is None and key.startswith("arxiv:") and not error:
+    if _needs_arxiv(key, work) and not error:
         entry = _arxiv(poll, key.removeprefix("arxiv:"))
         if entry:
             record["arxiv"] = entry
@@ -85,14 +101,25 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
     )
 
 
-def _key(work: dict) -> tuple[str, str]:
-    """arxiv:<id> if the work has one, else doi:<doi>, else openalex:<id>. With the address each stands for."""
+def _keys(work: dict) -> list[str]:
+    """Every key the work could have, the best first: arxiv:<id>, doi:<doi>, openalex:<id>."""
+    return [key for key, _ in _keys_with_addresses(work)]
+
+
+def _keys_with_addresses(work: dict) -> list[tuple[str, str]]:
+    found = []
     arxiv = work["ids"].get("arxiv")
     if arxiv:
-        return "arxiv:" + arxiv.split("/abs/", 1)[1], arxiv
+        found.append(("arxiv:" + arxiv.split("/abs/", 1)[1], arxiv))
     if work["doi"]:
-        return "doi:" + work["doi"].removeprefix("https://doi.org/"), work["doi"]
-    return "openalex:" + work["id"].removeprefix("https://openalex.org/"), work["id"]
+        found.append(("doi:" + work["doi"].removeprefix("https://doi.org/"), work["doi"]))
+    found.append(("openalex:" + work["id"].removeprefix("https://openalex.org/"), work["id"]))
+    return found
+
+
+def _key(work: dict) -> tuple[str, str]:
+    """arxiv:<id> if the work has one, else doi:<doi>, else openalex:<id>. With the address each stands for."""
+    return _keys_with_addresses(work)[0]
 
 
 def _abstract(index: dict | None) -> str | None:

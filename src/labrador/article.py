@@ -84,6 +84,12 @@ class Listed:
     summary: str | None = None
     published: datetime | None = None
     date_only: bool = False
+    # Whether the poll's window applies. A listing page is taken whole, whatever the age of what it lists.
+    window: bool = True
+
+
+class NotNews(Exception):
+    """The thing was published before the poll's window. It is not stored, and it is not read again."""
 
 
 class NoText(Failed):
@@ -118,6 +124,10 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
     def read(key, one: Listed) -> Found:
         page = poll.get(one.address)
         article = read_article(page.body, one.address)
+        # The listing gave no published time, and the page states one before the window:
+        # an old page that was only changed, or that an undated listing still carries.
+        if one.window and not one.published and article.published and article.published < poll.since:
+            raise NotNews()
         if not article.text:
             raise NoText(page, article)
         return item(key, one, article, page)
@@ -148,11 +158,13 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
     so a thing that waits is still found when the listing has stopped listing it.
     """
     memory = poll.channel["memory"].get("failed", {})
+    # Keys that turned out to be older than the window. They are not read again.
+    old = set(poll.channel["memory"].get("old", [])) & set(listed)
     if recall:
         left_the_listing = {k: recall(b["kept"]) for k, b in memory.items() if k not in listed and "kept" in b}
         listed = {**listed, **left_the_listing}
     known = poll.known(list(listed))
-    new = {key: one for key, one in listed.items() if key not in known}
+    new = {key: one for key, one in listed.items() if key not in known and key not in old}
     failed = {key: before for key, before in memory.items() if key in new}
 
     def waits(one, tries: int, first_poll: bool) -> dict:
@@ -170,6 +182,11 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         try:
             found = read(key, one)
             worked += 1
+        except NotNews:
+            old.add(key)
+            failed.pop(key, None)
+            worked += 1
+            continue
         except Skipped as skipped:
             # Skipped on purpose and stored. It is not a thing that failed.
             found = without(key, one, str(skipped), skipped)
@@ -202,5 +219,5 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         result.failed = not worked and left is None
         notes.insert(0, f"{len(failures)} of {len(failures) + worked} {what} failed, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
-    result.memory = {"failed": failed} if failed else {}
+    result.memory = {name: kept for name, kept in (("failed", failed), ("old", sorted(old))) if kept}
     return result

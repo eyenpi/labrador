@@ -199,3 +199,16 @@ def test_a_page_is_read_under_the_sites_robots_rules(db, dsn):
     assert net.asked(CHANGELOG) == 0
     poll = one(db, 'SELECT * FROM "fetch"')
     assert poll["status"] == "failed" and "robots.txt" in poll["error"]
+
+
+def test_a_page_with_a_nul_character_makes_no_item_while_its_text_stays_the_same(db, dsn):
+    add_channel(db, "page", CHANGELOG)
+    net, clock = Net(), Clock(NOON)
+    net.put(CHANGELOG, docs_page().replace("</main>", "<p>v1.2 fixed\x00 a bug</p></main>"))
+
+    for _ in range(3):
+        run(dsn, Settings(), transport=net.transport, clock=clock)
+        clock.forward(days=1)
+
+    assert count(db, "item") == 1
+    assert polls(db) == [("ok", 1), ("ok", 0), ("ok", 0)]

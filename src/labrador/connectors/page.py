@@ -58,7 +58,9 @@ def read(address: str, body: bytes) -> tuple[str | None, list[str]]:
     Articles are read with trafilatura. On list pages such as release notes it keeps
     a few lines and drops the entries, so a watched page is read here.
     """
-    text = body.decode("utf-8", "replace")
+    # Without NUL characters, which the database does not hold. With them, the lines read
+    # would never match the lines remembered, and every poll would make an item.
+    text = body.decode("utf-8", "replace").replace("\x00", "")
     # An address that ends in .md is Markdown, which is read as it is.
     if urlsplit(address).path.endswith(".md"):
         lines = _tidy(text.split("\n"))

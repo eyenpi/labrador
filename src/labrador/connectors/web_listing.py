@@ -21,13 +21,18 @@ def listed(poll: Poll) -> dict[str, Listed]:
     listing = urlsplit(web_key(page.address))
     found = {}
     for href, words in links.links:
-        address = urljoin(page.address, href)
-        key = web_key(address)
-        parts = urlsplit(key)
-        # Not /blog/topic/models, and not /blog?page=2.
-        if parts.netloc != listing.netloc or parts.path.rsplit("/", 1)[0] != listing.path:
+        try:
+            address = urljoin(page.address, href)
+            key = web_key(address)
+        except ValueError:
+            # A link that can't be read as an address has no key.
             continue
-        one = found.setdefault(key, Listed(address=address, record={"listing": []}))
+        parts = urlsplit(key)
+        # Not /blog/topic/models, and not /blog?page=2. A listing at the top of a site has no path of its own.
+        if parts.netloc != listing.netloc or parts.path.rsplit("/", 1)[0] != listing.path.rstrip("/"):
+            continue
+        # A listing page starts on our first day: what it lists is taken whatever its age.
+        one = found.setdefault(key, Listed(address=address, record={"listing": []}, window=False))
         one.record["listing"].append({"href": href, "text": " ".join(" ".join(words).split())})
     if not found:
         raise NothingFound(page)
