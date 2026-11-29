@@ -306,3 +306,18 @@ def test_a_repository_that_can_not_be_read_waits_for_the_next_poll_and_the_rest_
         (one, "ok", 3, None),
         (two, "ok", 1, None),
     ]
+
+
+def test_with_no_key_the_connector_pauses_and_asks_nothing(db, dsn, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN")
+    add_channel(db, "github", "org/lab-one")
+    net = Net()
+    repos(net, "orgs/lab-one", [repo("lab-one/model-kit", "2026-11-28T10:00:00Z")])
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    assert net.requests == []
+    assert polls(db) == [("refused", 0)]
+    problem = db.execute("SELECT kind, connector, what FROM problem").fetchone()
+    assert (problem["kind"], problem["connector"]) == ("key_refused", "github")
+    assert "GITHUB_TOKEN" in problem["what"]

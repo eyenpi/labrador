@@ -6,7 +6,7 @@ from datetime import datetime
 from itertools import count
 from urllib.parse import urlencode
 
-from labrador.http import Failed
+from labrador.http import Failed, KeyRefused
 from labrador.poll import Found, Poll, Result
 
 API = "https://api.github.com"
@@ -20,6 +20,9 @@ OWNERS = {"org": "orgs", "user": "users"}
 
 
 def poll(poll: Poll) -> Result:
+    # Without its key GitHub allows too few requests, so a missing key pauses the connector.
+    if not poll.key:
+        raise KeyRefused(f"{KEY} is not in the environment")
     kind, _, name = poll.channel["address"].partition("/")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
     known = poll.known([f"gh:repo:{repo['full_name']}" for repo in repos])
