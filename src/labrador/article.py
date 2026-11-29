@@ -63,10 +63,11 @@ def _stated_time(body: bytes) -> tuple[datetime, bool] | None:
         value = value.strip()
         try:
             time = datetime.fromisoformat(value)
-        except ValueError:
+            # A time with no zone is taken as UTC, since the page says no more.
+            time = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            # Not a time, or one no calendar holds. The page then states none.
             continue
-        # A time with no zone is taken as UTC, since the page says no more.
-        time = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
         return time, bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value))
     return None
 
@@ -157,7 +158,12 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
     def waits(one, tries: int, first_poll: bool) -> dict:
         return {"tries": tries, "first_poll": first_poll, **({"kept": remember(one)} if remember else {})}
 
-    result = Result(seen=sorted(known))
+    result = Result(
+        seen=sorted(known),
+        # A thing that waited since the channel's first poll, and that another channel
+        # stored meanwhile, still counts as found on the first poll.
+        seen_on_first_poll=[key for key in known if memory.get(key, {}).get("first_poll")],
+    )
     worked, failures, left = 0, [], None
     for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
@@ -176,7 +182,10 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
                 failed.setdefault(later, waits(new[later], 0, poll.first))
             left = f"{host_left}, and {len(waiting)} {what} wait for the next poll"
             break
-        except Failed as failure:
+        except Exception as fault:
+            # A fault nobody foresaw while reading one thing is that thing's failure. It must
+            # not take the poll with it, or the same thing would stop its channel every time.
+            failure = fault if isinstance(fault, Failed) else Failed(f"{type(fault).__name__}: {fault}")
             failures.append(str(failure))
             tries = before["tries"] + 1
             if tries < poll.settings.article_tries:
