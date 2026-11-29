@@ -12,6 +12,8 @@ from tests.made_up import (
     Net,
     add_web_channel,
     article,
+    atom,
+    atom_entry,
     count,
     entry,
     lab,
@@ -209,3 +211,29 @@ def test_a_feed_entry_with_no_address_is_left_out(db, dsn):
 
     assert one(db, "SELECT key FROM item")["key"] == POST
     assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_the_window_goes_by_when_an_entry_was_published_not_when_it_was_last_changed(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    for name in ("old-but-edited", "recent", "only-a-recent-change", "only-an-old-change"):
+        net.put(f"https://lab.example/news/{name}", article(name))
+    net.put(
+        FEED,
+        atom(
+            atom_entry("https://lab.example/news/old-but-edited", "Old", "2026-08-01T10:00:00Z", "2026-11-28T10:00:00Z"),
+            atom_entry("https://lab.example/news/recent", "Recent", "2026-11-27T09:30:00+01:00", "2026-11-28T10:00:00Z"),
+            atom_entry("https://lab.example/news/only-a-recent-change", "Changed", updated="2026-11-28T10:00:00Z"),
+            atom_entry("https://lab.example/news/only-an-old-change", "Unchanged", updated="2026-08-01T10:00:00Z"),
+        ),
+        type="application/atom+xml",
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    rows = db.execute("SELECT key, published_at FROM item").fetchall()
+    assert {r["key"].rsplit("/", 1)[1]: r["published_at"] for r in rows} == {
+        "recent": datetime(2026, 11, 27, 8, 30, tzinfo=UTC),
+        # The feed says when it changed, not when it was published, so that stays empty.
+        "only-a-recent-change": None,
+    }

@@ -149,3 +149,23 @@ def post(net, path, title="A new model", published="Fri, 27 Nov 2026 09:30:00 +0
     address = "https://lab.example" + path
     net.put(address, article(title, head=head))
     return entry(address, title, published, **kw)
+
+
+def atom(*entries):
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">'
+        "<title>Lab One research</title><id>https://lab.example/</id><updated>2026-11-29T00:00:00Z</updated>"
+        + "".join(entries)
+        + "</feed>"
+    )
+
+
+def atom_entry(link, title, published=None, updated=None):
+    """published and updated are written as given, for example 2026-11-27T09:30:00Z."""
+    return (
+        f"<entry><title>{escape(title)}</title><id>{escape(link)}</id>"
+        f'<link rel="alternate" href="{escape(link)}"/>'
+        + (f"<published>{published}</published>" if published else "")
+        + (f"<updated>{updated}</updated>" if updated else "")
+        + "<summary>Short summary.</summary></entry>"
+    )

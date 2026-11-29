@@ -18,15 +18,18 @@ ROBOTS = True
 
 
 def poll(poll: Poll) -> Result:
+    if poll.channel["via"] != "feed":
+        raise Failed(f"reading a web channel by {poll.channel['via']} is not built yet")
     listing = poll.get(poll.channel["address"])
     entries = feedparser.parse(listing.body).entries
     if not entries:
         raise NothingFound(listing)
     listed = {}
     for entry in entries:
-        # An entry's last change is never before its publication, so it is safe to drop by.
-        latest = _time(entry, "updated") or _time(entry, "published")
-        if latest and latest < poll.since:
+        # The window goes by the published time. An entry that gives only its last change
+        # is dropped when even that is too old, because a change never comes before publication.
+        when = _time(entry, "published") or _time(entry, "updated")
+        if when and when < poll.since:
             continue
         # An entry with no address of its own has no key, so it is left out.
         if not entry.get("link"):
