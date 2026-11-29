@@ -49,9 +49,10 @@ def add_channel(dsn, owner: str, connector: str, address: str, via: str | None =
     try:
         return _write(
             dsn,
-            "INSERT INTO channel (org_id, person_id, connector, address, via, only_paths)"
-            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-            (org and org[0], person and person[0], connector, address, via, only or None),
+            "INSERT INTO channel (org_id, person_id, connector, address, via, only_paths, paused)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            # An X channel starts paused, like the seeded ones: X costs money.
+            (org and org[0], person and person[0], connector, address, via, only or None, connector == "x"),
             f"The {connector} channel {address} is already there.",
         )
     except psycopg.errors.CheckViolation as refused:

@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from urllib.parse import urlencode
 
-from labrador.http import Failed, HostLeft, KeyRefused
+from labrador.http import Failed, FetchError, KeyRefused
 from labrador.poll import Found, OutOfMoney, Poll, Purse, Result, usd
 
 API = "https://api.x.com/2"
@@ -71,13 +71,21 @@ def poll(poll: Poll) -> Result:
             if read and not poll.first:
                 memory["owed"] = {**window, "until_id": min(read, key=int)}
             break
-    except (Failed, HostLeft) as error:
+    except Exception as error:
         if not bill.answers:
             raise
-        # The timeline could not be read to its end, so the poll failed. What it read was paid
-        # for and is kept. The window it was reading is not passed, so the next poll reads it again.
-        failure = str(error)
-    found = [_item(handle, one, authors) for one in posts]
+        # The timeline could not be read to its end, so the poll failed, however it ended: a
+        # page that failed, a key refused in the middle, an answer that is not what it says.
+        # What it read was paid for and is kept. The window it was reading is not passed, so
+        # the next poll reads it again.
+        failure = str(error) if isinstance(error, FetchError) else f"{type(error).__name__}: {error}"
+    found = []
+    for one in posts:
+        try:
+            found.append(_item(handle, one, authors))
+        except Exception as fault:
+            # One post that can't be read must not take the others, which were paid for, with it.
+            failure = failure or f"a post could not be read: {type(fault).__name__}: {fault}"
     known = poll.known([one.key for one in found])
     return Result(
         found=[one for one in found if one.key not in known],
