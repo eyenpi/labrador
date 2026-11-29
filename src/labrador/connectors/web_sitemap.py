@@ -1,4 +1,4 @@
-"""A web channel read by its sitemap: which addresses under the paths that count it lists."""
+"""A web channel read by its sitemap: the addresses it lists under the paths that count."""
 
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit
@@ -18,22 +18,21 @@ def listed(poll: Poll) -> dict[str, Listed]:
     for kind, fields in list(entries):
         if kind == "sitemap":
             entries += _entries(poll.get(urljoin(page.address, fields["loc"])))
-    found, counted = {}, False
-    for kind, fields in entries:
-        address = urljoin(page.address, fields["loc"])
-        # A channel with no paths counts every address.
-        if kind != "url" or not _counts(address, poll.channel["only_paths"] or ["/"]):
-            continue
-        counted = True
+    # A channel with no paths counts every address.
+    paths = poll.channel["only_paths"] or ["/"]
+    urls = [(urljoin(page.address, fields["loc"]), fields) for kind, fields in entries if kind == "url"]
+    urls = [(address, fields) for address, fields in urls if _counts(address, paths)]
+    # Nothing under the paths at all is a broken parse. Nothing changed inside the window is a quiet site.
+    if not urls:
+        raise NothingFound(page)
+    found = {}
+    for address, fields in urls:
         # A sitemap's date is the last change, which never comes before publication.
         # An address with no date may be new, so it is read.
         changed = _time(fields.get("lastmod"))
         if changed and changed < poll.since:
             continue
         found.setdefault(web_key(address), Listed(address=address, record={"sitemap": fields}))
-    # Nothing changed inside the window is a quiet site. Nothing under the paths at all is a broken parse.
-    if not counted:
-        raise NothingFound(page)
     return found
 
 

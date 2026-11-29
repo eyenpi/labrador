@@ -1,7 +1,8 @@
 """A web channel read by a small parser for its listing page: the articles the page links to.
 
 An article is a link one step below the listing's own address, on its host: /blog/a-post
-under /blog. The page shows what it shows, so there is no window and no next page.
+under /blog. A poll takes every article the page links to. There is no window, and the
+next page is not read.
 """
 
 from html.parser import HTMLParser
@@ -39,19 +40,19 @@ class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
         self.links: list[tuple[str, list[str]]] = []
-        self._words: list[str] | None = None
+        self._inside = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "a":
             href = dict(attrs).get("href")
-            self._words = [] if href else None
+            self._inside = bool(href)
             if href:
-                self.links.append((href, self._words))
+                self.links.append((href, []))
 
     def handle_endtag(self, tag):
         if tag == "a":
-            self._words = None
+            self._inside = False
 
     def handle_data(self, data):
-        if self._words is not None:
-            self._words.append(data)
+        if self._inside:
+            self.links[-1][1].append(data)

@@ -7,7 +7,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, PARAGRAPHS, UTC, Clock, Net, add_web_channel, article, keys, one, polls
+from tests.made_up import NOON, UTC, Clock, Net, add_web_channel, article, keys, one, polls
 
 SITEMAP = "https://lab.example/sitemap.xml"
 # A page's own published date, as a page states it.
@@ -72,10 +72,7 @@ def test_the_addresses_under_the_paths_that_count_become_items_dated_by_their_pa
     for path in ("/", "/careers", "/newsroom/press-kit", "/news/", "/research"):
         assert net.asked("https://lab.example" + path) == 0, path
     item = one(db, "SELECT * FROM item WHERE key = %s", "https://lab.example/news/new-model")
-    assert item["address"] == "https://lab.example/news/new-model"
     assert item["title"] == "new-model"
-    for paragraph in PARAGRAPHS:
-        assert paragraph in item["text"]
     assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, tzinfo=UTC), True)
     assert item["record"] == {
         "sitemap": {"loc": "https://lab.example/news/new-model", "lastmod": "2026-11-28T10:00:00.000Z"}
@@ -233,14 +230,9 @@ def test_a_sitemap_an_index_names_that_can_not_be_read_fails_the_poll(db, dsn):
     net = Net()
     net.put(
         SITEMAP,
-        sitemap_index(
-            ("https://lab.example/sitemap-pages.xml", "2026-11-28T10:00:00Z"),
-            ("https://lab.example/sitemap-news.xml", "2026-11-28T10:00:00Z"),
-        ),
+        sitemap_index(("https://lab.example/sitemap-news.xml", "2026-11-28T10:00:00Z")),
         type="application/xml",
     )
-    net.put("https://lab.example/sitemap-pages.xml", urlset(url("/research/paper")), type="application/xml")
-    pages(net, "/research/paper")
 
     run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
 

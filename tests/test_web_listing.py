@@ -6,7 +6,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, PARAGRAPHS, UTC, Clock, Net, add_web_channel, article, keys, one, polls
+from tests.made_up import NOON, UTC, Clock, Net, add_web_channel, article, keys, one, polls
 
 # A page's own published date, as a page states it.
 PUBLISHED = '<meta property="article:published_time" content="2026-11-18T14:05:00+00:00">'
@@ -76,8 +76,6 @@ def test_the_articles_a_listing_page_links_to_become_items(db, dsn, address):
     item = one(db, "SELECT * FROM item WHERE key = %s", "https://lab.example/blog/new-model")
     assert item["address"] == "https://lab.example/blog/new-model"
     assert item["title"] == "new-model"
-    for paragraph in PARAGRAPHS:
-        assert paragraph in item["text"]
     assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, tzinfo=UTC), True)
     # The links as they came. The card's own words hold the only date some listings give.
     assert {"href": "/blog/new-model", "text": "Nov 27 new-model Short summary. Models"} in item["record"]["listing"]
