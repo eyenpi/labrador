@@ -59,3 +59,11 @@ def test_a_row_with_too_many_fields_stops_the_seed_and_names_the_file(db, dsn, s
     with pytest.raises(SeedError, match="orgs.csv"):
         seed(dsn, seed_folder)
     assert count(db, "org") == 0
+
+
+def test_a_value_the_database_refuses_stops_the_seed_and_names_the_file(db, dsn, seed_folder):
+    with open(seed_folder / "orgs.csv", "a") as f:
+        f.write("Corner Shop,shop,made up,\n")
+    with pytest.raises(SeedError, match="orgs.csv"):
+        seed(dsn, seed_folder)
+    assert count(db, "org") == 0
