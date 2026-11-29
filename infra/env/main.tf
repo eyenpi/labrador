@@ -145,6 +145,10 @@ resource "aws_ssm_parameter" "database_url" {
   type             = "SecureString"
   value_wo         = "postgresql://labrador:${ephemeral.random_password.db.result}@${aws_db_instance.db.address}:5432/labrador?sslmode=require"
   value_wo_version = var.db_password_version
+  # A database made anew has a new password and a new address, so its address here is written anew too.
+  lifecycle {
+    replace_triggered_by = [aws_db_instance.db.id]
+  }
 }
 
 # ---------- Bucket and logs ----------
@@ -207,6 +211,13 @@ data "aws_iam_policy_document" "server" {
     effect        = "Deny"
     actions       = ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter", "ssm:GetParameterHistory"]
     not_resources = [local.keys, "${local.keys}/*"]
+  }
+  # The Session Manager policy also lets a server list the names of every parameter.
+  statement {
+    sid       = "ListNoKeys"
+    effect    = "Deny"
+    actions   = ["ssm:DescribeParameters"]
+    resources = ["*"]
   }
   statement {
     sid       = "SignInToTheImageStore"

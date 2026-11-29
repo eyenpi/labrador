@@ -27,12 +27,24 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Deploys wait their turn, and an older commit's turn can come after a newer one's.
+      # Only the commit main is at now goes to dev.
+      - name: Stop if main has moved on
+        id: tip
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is at $tip now, so this older commit is not deployed."
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
       # GitHub signs in through a role it is allowed to use. No AWS key is stored in GitHub.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        if: steps.tip.outputs.stale != 'true'
         with:
           role-to-assume: ${{ vars.DEV_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: Build the image of this commit, once
+        if: steps.tip.outputs.stale != 'true'
         run: |
           account=$(aws sts get-caller-identity --query Account --output text)
           registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
@@ -46,4 +58,5 @@ jobs:
           docker push "$registry/labrador:$GITHUB_SHA"
       # The script fails unless the server then says it runs this commit.
       - name: Make dev run this commit
+        if: steps.tip.outputs.stale != 'true'
         run: deploy/remote dev deploy/on-server.sh dev "$IMAGE"

@@ -3,6 +3,8 @@
 #   on-server.sh <dev|prod> <image>
 # The image is named by the commit it was built from. A deploy has worked when the
 # program itself says it runs that commit, and this script fails when it does not.
+# The server switches to the new version only after that version's database changes
+# worked. When they fail, it stays on the version it ran before.
 set -euo pipefail
 env=$1
 image=$2
@@ -13,34 +15,48 @@ region=$(echo "$registry" | cut -d. -f4)
 aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1
 docker pull --quiet "$image" >/dev/null
 
+# What the server will run, and the command that runs it. Both are written beside the
+# ones in use, and take their place only at the switch below.
 mkdir -p /etc/labrador
-cat > /etc/labrador/server <<SERVER
+cat > /etc/labrador/server.next <<SERVER
 ENV=$env
 IMAGE=$image
 REGION=$region
 SERVER
 
-cat > /usr/local/bin/labrador <<'WRAPPER'
+cat > /usr/local/bin/labrador.next <<'WRAPPER'
 #!/bin/bash
 # Runs the program in Docker. Its keys come from Parameter Store through the server's
-# own role. They are handed to the program and written to no disk.
+# own role. They are handed to the program as its environment, and Docker keeps them
+# only for as long as the container runs.
 set -euo pipefail
-. /etc/labrador/server
+. "${LABRADOR_SERVER:-/etc/labrador/server}"
 keys=$(aws ssm get-parameters-by-path --region "$REGION" --path "/labrador/$ENV/" --with-decryption \
     --query 'Parameters[].[Name,Value]' --output text | sed -E 's|^/labrador/[^/]+/([^[:space:]]+)[[:space:]]+|\1=|')
+# --init gives the program a first process that passes a stop signal on. Without it the
+# program ignores the signal, and a stopped service would leave its container running.
 # shellcheck disable=SC2086
-exec docker run --rm ${DOCKER_ARGS:-} \
+exec docker run --rm --init ${DOCKER_ARGS:-} \
     --env-file <(printf '%s\n' "$keys") \
     --env "LABRADOR_SETTINGS=/app/settings/$ENV.toml" \
     --log-driver awslogs --log-opt "awslogs-region=$REGION" \
     --log-opt "awslogs-group=/labrador/$ENV" --log-opt "awslogs-stream=${1:-labrador}" \
     "$IMAGE" "$@"
 WRAPPER
-chmod 755 /usr/local/bin/labrador
+chmod 755 /usr/local/bin/labrador.next
+next() { LABRADOR_SERVER=/etc/labrador/server.next /usr/local/bin/labrador.next "$@"; }
 
-# The database changes of this version, before anything runs on it.
-labrador migrate
+# The database changes of the new version, before anything runs on it.
+next migrate
+# How often the timer starts a run is a setting, so the new version says when.
+calendar=$(next timer)
 
+# The switch.
+mv /etc/labrador/server.next /etc/labrador/server
+mv /usr/local/bin/labrador.next /usr/local/bin/labrador
+
+# A run is marked as the timer's only when the timer started it. systemd names the unit
+# that started a service in TRIGGER_UNIT, and a run a person starts has none.
 cat > /etc/systemd/system/labrador-fetch.service <<'UNIT'
 [Unit]
 Description=One run of labrador fetch
@@ -50,28 +66,42 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/labrador fetch --timer
+ExecStart=/bin/bash -c 'exec /usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}'
 UNIT
 
-# How often the timer starts a run is a setting, so the program says when.
-cat > /etc/systemd/system/labrador-fetch.timer <<UNIT
+timer=/etc/systemd/system/labrador-fetch.timer
+cat > /run/labrador-fetch.timer <<UNIT
 [Unit]
 Description=Starts labrador fetch
 
 [Timer]
-OnCalendar=$(labrador timer)
+OnCalendar=$calendar
 AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
 UNIT
 
-systemctl daemon-reload
-systemctl enable --quiet labrador-fetch.timer
-systemctl restart labrador-fetch.timer
+# The timer is restarted only when its times changed. A restart can make it fire at
+# once, and that run would count as one the timer started by itself.
+if cmp --silent /run/labrador-fetch.timer "$timer" 2>/dev/null; then
+    systemctl daemon-reload
+    systemctl enable --quiet --now labrador-fetch.timer
+else
+    install --mode 644 /run/labrador-fetch.timer "$timer"
+    systemctl daemon-reload
+    systemctl enable --quiet labrador-fetch.timer
+    systemctl restart labrador-fetch.timer
+fi
 
-labrador status
-running=$(labrador status | head -1)
+# Images of earlier versions fill the disk. The newest one before this stays, for going back.
+docker images --format '{{.CreatedAt}} {{.Repository}}:{{.Tag}}' "$registry/labrador" \
+    | grep --invert-match ":$commit\$" | sort --reverse | tail --lines +2 | awk '{print $NF}' \
+    | xargs --no-run-if-empty docker rmi >/dev/null 2>&1 || true
+
+status=$(labrador status)
+echo "$status"
+running=${status%%$'\n'*}
 if [ "$running" != "labrador $commit" ]; then
     echo "The server runs '$running' and not $commit" >&2
     exit 1
