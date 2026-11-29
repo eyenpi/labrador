@@ -28,8 +28,10 @@ set -euo pipefail
 . /etc/labrador/server
 keys=$(aws ssm get-parameters-by-path --region "$REGION" --path "/labrador/$ENV/" --with-decryption \
     --query 'Parameters[].[Name,Value]' --output text | sed -E 's|^/labrador/[^/]+/([^[:space:]]+)[[:space:]]+|\1=|')
+# --init gives the program a first process that passes a stop signal on. Without it the
+# program ignores the signal, and a stopped service would leave its container running.
 # shellcheck disable=SC2086
-exec docker run --rm ${DOCKER_ARGS:-} \
+exec docker run --rm --init ${DOCKER_ARGS:-} \
     --env-file <(printf '%s\n' "$keys") \
     --env "LABRADOR_SETTINGS=/app/settings/$ENV.toml" \
     --log-driver awslogs --log-opt "awslogs-region=$REGION" \
@@ -76,8 +78,11 @@ After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
-Environment="DOCKER_ARGS=--publish $port:$port"
+Environment="DOCKER_ARGS=--name labrador-status --publish $port:$port"
+# A container left from before would keep the port, and the name.
+ExecStartPre=-/usr/bin/docker rm --force labrador-status
 ExecStart=/usr/local/bin/labrador serve
+ExecStop=-/usr/bin/docker stop labrador-status
 Restart=always
 
 [Install]
@@ -88,11 +93,25 @@ systemctl daemon-reload
 systemctl enable --quiet labrador-fetch.timer
 systemctl restart labrador-fetch.timer
 systemctl enable --quiet labrador-status.service
-systemctl restart labrador-status.service
+systemctl stop labrador-status.service
+# Whatever still holds the page's port is from an earlier version. It must go, or the new page can't start.
+docker ps --quiet --filter "publish=$port" | xargs --no-run-if-empty docker rm --force >/dev/null
+systemctl start labrador-status.service
 
 labrador status
 running=$(labrador status | head -1)
 if [ "$running" != "labrador $commit" ]; then
     echo "The server runs '$running' and not $commit" >&2
+    exit 1
+fi
+# The status page is a container of its own, so it is asked too. It needs a moment to start.
+serving=""
+for _ in $(seq "$(labrador setting status_start_seconds)"); do
+    serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
+    [ "$serving" = "$image" ] && break
+    sleep 1
+done
+if [ "$serving" != "$image" ]; then
+    echo "The status page runs '$serving' and not $image" >&2
     exit 1
 fi
