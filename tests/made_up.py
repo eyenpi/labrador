@@ -110,16 +110,20 @@ def article(title="A new model", paragraphs=PARAGRAPHS, head=""):
     )
 
 
-def add_web_channel(db, address="https://lab.example/feed.xml", via="feed", org="Lab One"):
+def add_channel(db, connector, address, via=None, org="Lab One"):
     org_id = db.execute(
         "INSERT INTO org (name, kind) VALUES (%s, 'lab') ON CONFLICT (name) DO UPDATE SET name = org.name"
         " RETURNING id",
         (org,),
     ).fetchone()["id"]
     return db.execute(
-        "INSERT INTO channel (org_id, connector, address, via) VALUES (%s, 'web', %s, %s) RETURNING id",
-        (org_id, address, via),
+        "INSERT INTO channel (org_id, connector, address, via) VALUES (%s, %s, %s, %s) RETURNING id",
+        (org_id, connector, address, via),
     ).fetchone()["id"]
+
+
+def add_web_channel(db, address="https://lab.example/feed.xml", via="feed", org="Lab One"):
+    return add_channel(db, "web", address, via, org)
 
 
 FEED = "https://lab.example/feed.xml"

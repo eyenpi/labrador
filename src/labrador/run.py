@@ -1,5 +1,8 @@
 """One run of fetch."""
 
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import partial
 from urllib.parse import urlsplit
@@ -11,22 +14,50 @@ from psycopg.types.json import Jsonb
 from labrador import problems
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
-from labrador.http import FetchError, Fetcher
+from labrador.http import FetchError, Fetcher, KeyRefused
 from labrador.poll import NothingFound, Poll, Result
 
 
-def run(dsn, settings, *, transport=None, clock=None):
+log = logging.getLogger("labrador")
+
+# The database lock that one run holds. It is a name, not a limit.
+LOCK = 1_260_611
+
+
+def run(dsn, settings, *, transport=None, clock=None) -> bool:
+    """One run of fetch. False when another run holds the lock, and then nothing is done."""
     clock = clock or Clock()
-    fetcher = Fetcher(settings, clock, transport)
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        # The lock is the session's, so it goes when the run ends, however it ends.
+        if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
+            return False
         now = clock.now()
-        channels = conn.execute(
+        paused = {
+            row["connector"]
+            for row in conn.execute(
+                "SELECT connector FROM problem WHERE kind = %s AND cleared_at IS NULL",
+                (problems.KEY_REFUSED,),
+            )
+        }
+        channels = []
+        for channel in conn.execute(
             "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s) ORDER BY id",
             ([name for name in settings.connectors_on if name in CONNECTORS],),
-        ).fetchall()
-        for channel in channels:
-            if due(channel, now, settings):
-                _poll(conn, channel, settings, clock, fetcher)
+        ):
+            if not due(channel, now, settings):
+                continue
+            if channel["connector"] in paused:
+                # A connector whose key was refused stays paused. One channel tries the key.
+                if any(c["connector"] == channel["connector"] for c in channels):
+                    continue
+            channels.append(channel)
+        fetcher = Fetcher(settings, clock, transport)
+        refused: set[str] = set()
+        with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
+            polls = [pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused) for channel in channels]
+            for poll in polls:
+                poll.result()
+    return True
 
 
 def due(channel, now, settings) -> bool:
@@ -51,35 +82,90 @@ def due(channel, now, settings) -> bool:
     return now - last >= wait - run_every / 2
 
 
-def _poll(conn, channel, settings, clock, fetcher):
-    started = clock.now()
+def _poll(dsn, channel, settings, clock, fetcher, refused):
+    """One poll of one channel: all its requests first, then one short transaction."""
     connector = CONNECTORS[channel["connector"]]
+    if channel["connector"] in refused:
+        return
+    started = clock.now()
     # A request may go only to the channel's own host and the connector's short list.
     hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
-    poll = Poll(
-        channel=channel,
-        settings=settings,
-        now=started,
-        since=started - timedelta(days=settings.first_poll_days),
-        first=channel["last_ok_at"] is None,
-        memory=channel["memory"],
-        get=partial(fetcher.get, hosts=hosts, robots=connector.ROBOTS),
-        known=lambda keys: {
-            row["key"]
-            for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
-        },
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        poll = Poll(
+            channel=channel,
+            settings=settings,
+            now=started,
+            since=started - timedelta(days=settings.first_poll_days),
+            first=channel["last_ok_at"] is None,
+            memory=channel["memory"],
+            get=partial(fetcher.get, hosts=hosts, robots=connector.ROBOTS),
+            known=lambda keys: {
+                row["key"]
+                for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
+            },
+        )
+        try:
+            result = connector.poll(poll)
+        except KeyRefused as refusal:
+            refused.add(channel["connector"])
+            _write_refused(conn, channel, str(refusal), started, clock.now())
+            log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
+            return
+        except FetchError as error:
+            result = Result(failed=True, error=str(error))
+        except NothingFound as error:
+            result = Result(failed=True, error=str(error), kept_page=error.page.body)
+        except Exception as error:
+            # A fault in one connector fails its own poll and no other.
+            log.exception("channel %s %s", channel["id"], channel["address"])
+            result = Result(failed=True, error=f"{type(error).__name__}: {error}")
+        try:
+            new = _write(conn, channel, result, started, clock.now(), poll.first, settings)
+        except psycopg.Error as error:
+            result = Result(failed=True, error=f"the poll could not be stored: {error}")
+            new = _write(conn, channel, result, started, clock.now(), poll.first, settings)
+    log.info(
+        "channel %s %s: %s, %s new%s",
+        channel["id"],
+        channel["address"],
+        "failed" if result.failed else "ok",
+        new,
+        f", {result.error}" if result.error else "",
     )
-    try:
-        result = connector.poll(poll)
-    except FetchError as error:
-        result = Result(failed=True, error=str(error))
-    except NothingFound as error:
-        result = Result(failed=True, error=str(error), kept_page=error.page.body)
-    _write(conn, channel, result, started, clock.now(), poll.first, settings)
 
 
-def _write(conn, channel, result: Result, started, ended, first, settings):
-    """The items, the sightings and the poll's own row, in one short transaction."""
+def _write_refused(conn, channel, error, started, ended):
+    """A refused key is the connector's problem. The channel's own count is left alone."""
+    with conn.transaction():
+        conn.execute(
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error) VALUES (%s, %s, %s, %s, %s)',
+            (channel["id"], started, ended, "refused", error),
+        )
+        problems.opened(
+            conn,
+            problems.KEY_REFUSED,
+            connector=channel["connector"],
+            what=error,
+            since=started,
+            to_try=f"Put a working {channel['connector']} key in the keys file and copy it to"
+            " Parameter Store. The connector starts again by itself when a poll works.",
+        )
+
+
+def _clean(text):
+    """PostgreSQL holds no NUL character in text."""
+    return text.replace("\x00", "") if text else text
+
+
+def _clean_json(record) -> str:
+    return json.dumps(record).replace("\\u0000", "")
+
+
+def _write(conn, channel, result: Result, started, ended, first, settings) -> int:
+    """The items, the sightings and the poll's own row, in one short transaction.
+
+    Returns the number of new items.
+    """
     failures = channel["failures"] + 1 if result.failed else 0
     with conn.transaction():
         new = 0
@@ -92,12 +178,12 @@ def _write(conn, channel, result: Result, started, ended, first, settings):
                 (
                     found.key,
                     found.address,
-                    found.title,
-                    found.text,
+                    _clean(found.title),
+                    _clean(found.text),
                     found.published_at,
                     found.published_date_only,
                     ended,
-                    Jsonb(found.record),
+                    Jsonb(found.record, dumps=_clean_json),
                     found.raw_page,
                     found.error,
                 ),
@@ -137,6 +223,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings):
         )
         if not result.failed:
             problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
+            problems.cleared(conn, problems.KEY_REFUSED, ended, connector=channel["connector"])
         elif failures >= settings.failures_before_problem:
             first_failure = conn.execute(
                 'SELECT min(started_at) AS at FROM "fetch" WHERE channel_id = %s AND status = %s'
@@ -153,3 +240,4 @@ def _write(conn, channel, result: Result, started, ended, first, settings):
                 to_try="Open the address in a browser. If it has moved, change the channel's address."
                 " If the page has changed shape, the last poll's kept page shows what the parser got.",
             )
+    return new

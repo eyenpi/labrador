@@ -1,0 +1,200 @@
+"""How one run works: the lock, eight polls at a time, one request at a time to a host."""
+
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+from labrador.connectors import CONNECTORS
+from labrador.poll import Found, Result
+from labrador.run import run
+from labrador.settings import Settings
+from tests.made_up import FEED, NOON, Clock, Net, add_channel, add_web_channel, answer, count, lab, one, post, rss
+
+
+def test_a_second_run_exits_at_once_while_a_run_holds_the_lock(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, post(net, "/news/new-model"))
+    feed = net.answers[FEED]
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(request):
+        entered.set()
+        assert release.wait(10)
+        return feed
+
+    net.answers[FEED] = slow
+    first = threading.Thread(target=run, args=(dsn, Settings()), kwargs={"transport": net.transport, "clock": Clock()})
+    first.start()
+    try:
+        assert entered.wait(10)
+        asked = len(net.requests)
+
+        assert run(dsn, Settings(), transport=net.transport, clock=Clock()) is False
+        assert len(net.requests) == asked
+        assert count(db, "fetch") == 0
+    finally:
+        release.set()
+        first.join()
+
+    # The lock goes with the run that held it.
+    assert count(db, "item") == 1
+    assert run(dsn, Settings(), transport=net.transport, clock=Clock()) is True
+
+
+def test_due_channels_are_polled_eight_at_a_time(db, dsn):
+    net = Net()
+    hosts = [f"lab{n}.example" for n in range(11)]
+    together = threading.Barrier(8)
+    state = {"now": 0, "most": 0, "eight_met": False}
+    guard = threading.Lock()
+
+    def slow(request):
+        with guard:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+            wait = not state["eight_met"]
+        if wait:
+            try:
+                together.wait(10)
+                state["eight_met"] = True
+            except threading.BrokenBarrierError:
+                pass
+        with guard:
+            state["now"] -= 1
+        return answer(rss(), type="application/rss+xml")
+
+    for host in hosts:
+        add_web_channel(db, f"https://{host}/feed.xml", org=host)
+        net.answers[f"https://{host}/feed.xml"] = slow
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock())
+
+    assert state["eight_met"], "eight polls never ran at the same time"
+    assert state["most"] == 8
+    assert count(db, "fetch") == 11
+
+
+def test_one_request_at_a_time_goes_to_any_host(db, dsn):
+    net = Net()
+    state = {"now": 0, "most": 0}
+    guard = threading.Lock()
+
+    def slow(request):
+        with guard:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        time.sleep(0.05)
+        with guard:
+            state["now"] -= 1
+        return answer(rss(), type="application/rss+xml")
+
+    for name in ("news", "research", "safety", "product"):
+        add_web_channel(db, f"https://lab.example/{name}/feed.xml")
+        net.answers[f"https://lab.example/{name}/feed.xml"] = slow
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock())
+
+    assert count(db, "fetch") == 4
+    assert state["most"] == 1
+
+
+def made_up_connector(poll_function):
+    return SimpleNamespace(HOSTS=("api.github.example",), ROBOTS=False, poll=poll_function)
+
+
+def test_a_connector_that_breaks_fails_its_own_poll_and_the_run_goes_on(db, dsn, monkeypatch):
+    def broken(poll):
+        raise RuntimeError("a made-up bug")
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(broken))
+    bad = add_channel(db, "github", "org/lab-one")
+    good = add_web_channel(db, FEED)
+    net = Net()
+    lab(net, post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    polls = {p["channel_id"]: p for p in db.execute('SELECT * FROM "fetch"')}
+    assert polls[good]["status"] == "ok"
+    assert polls[bad]["status"] == "failed"
+    assert "RuntimeError" in polls[bad]["error"] and "a made-up bug" in polls[bad]["error"]
+    assert one(db, "SELECT failures FROM channel WHERE id = %s", bad)["failures"] == 1
+
+
+def test_text_that_the_database_can_not_hold_is_cleaned_and_stored(db, dsn, monkeypatch):
+    def nul(poll):
+        return Result(found=[Found(key="gh:repo:lab-one/x", address="https://github.example/x",
+                                   title="A\x00 title", text="Some\x00 text", record={"note": "a\x00b"})])
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(nul))
+    add_channel(db, "github", "org/lab-one")
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT title, text, record FROM item")
+    assert (item["title"], item["text"], item["record"]) == ("A title", "Some text", {"note": "ab"})
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_a_refused_key_pauses_the_whole_connector_and_opens_one_problem(db, dsn, monkeypatch):
+    def keyed(poll):
+        poll.get("https://api.github.example/" + poll.channel["address"], bearer="made-up-key")
+        return Result()
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(keyed))
+    repos = [add_channel(db, "github", f"org/lab-{n}") for n in range(3)]
+    web = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    for n in range(3):
+        net.put(f"https://api.github.example/org/lab-{n}", status=401)
+    one_at_a_time = Settings(polls_at_once=1)
+
+    def asked_api():
+        return [a for a in net.requests if "api.github.example" in a]
+
+    run(dsn, one_at_a_time, transport=net.transport, clock=clock)
+
+    # The first 401 stops the connector. The other connector goes on.
+    assert asked_api() == ["https://api.github.example/org/lab-0"]
+    polls = [(p["channel_id"], p["status"]) for p in db.execute('SELECT * FROM "fetch" ORDER BY channel_id')]
+    assert polls == [(repos[0], "refused"), (web, "ok")]
+    problem = one(db, "SELECT * FROM problem")
+    assert (problem["kind"], problem["connector"], problem["channel_id"]) == ("key_refused", "github", None)
+    assert (problem["times"], problem["since"], problem["cleared_at"]) == (1, NOON, None)
+    assert "401" in problem["what"] and problem["try"]
+    # A refused key is not the channel's failure.
+    assert {r["failures"] for r in db.execute("SELECT failures FROM channel")} == {0}
+    everything = json.dumps(db.execute('SELECT error FROM "fetch"').fetchall() + [problem], default=str)
+    assert "made-up-key" not in everything
+
+    # While the problem is open, one channel tries the key in each run.
+    clock.forward(hours=1)
+    run(dsn, one_at_a_time, transport=net.transport, clock=clock)
+    assert len(asked_api()) == 2
+    assert one(db, "SELECT times FROM problem")["times"] == 2
+
+    # The key works again: the problem closes by itself and the connector goes on.
+    for n in range(3):
+        net.put(f"https://api.github.example/org/lab-{n}", "[]", type="application/json")
+    clock.forward(hours=1)
+    run(dsn, one_at_a_time, transport=net.transport, clock=clock)
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+    clock.forward(hours=1)
+    run(dsn, one_at_a_time, transport=net.transport, clock=clock)
+    ok = db.execute('SELECT channel_id FROM "fetch" WHERE status = %s AND channel_id = ANY(%s)', ("ok", repos))
+    assert sorted(r["channel_id"] for r in ok) == repos
+
+
+def test_a_401_on_a_request_with_no_key_is_a_failure_like_any_other(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    net.put(FEED, status=401)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "failed"
+    assert one(db, "SELECT failures FROM channel")["failures"] == 1
+    assert count(db, "problem") == 0

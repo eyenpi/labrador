@@ -198,3 +198,14 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, tzinfo=UTC), True),
     }
+
+
+def test_a_feed_entry_with_no_address_is_left_out(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, "<item><title>No link here</title><description>Words.</description></item>", post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT key FROM item")["key"] == POST
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"

@@ -28,6 +28,9 @@ def poll(poll: Poll) -> Result:
         latest = _time(entry, "updated") or _time(entry, "published")
         if latest and latest < poll.since:
             continue
+        # An entry with no address of its own has no key, so it is left out.
+        if not entry.get("link"):
+            continue
         address = urljoin(poll.channel["address"], entry["link"])
         listed.setdefault(web_key(address), (address, entry))
     known = poll.known(list(listed))

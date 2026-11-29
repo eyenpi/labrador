@@ -30,6 +30,10 @@ class HostLeft(Failed):
     """A 429 with a long wait. The host is left alone for the rest of the run."""
 
 
+class KeyRefused(FetchError):
+    """A 401 on a request that carried a key. The key is wrong or expired."""
+
+
 class Skipped(FetchError):
     """Not requested, or not read, on purpose: another host, a robots rule, too large, an unknown type."""
 
@@ -57,8 +61,8 @@ class Fetcher:
         self._left: set[str] = set()
         self._robots: dict[str, RobotFileParser | Failed] = {}
 
-    def get(self, address: str, *, hosts: set[str], robots: bool = False) -> Page:
-        """Read one address. hosts are the only hosts the request may go to."""
+    def get(self, address: str, *, hosts: set[str], robots: bool = False, bearer: str | None = None) -> Page:
+        """Read one address. hosts are the only hosts the request may go to. bearer is the source's key."""
         for _ in range(self.settings.redirects + 1):
             host = urlsplit(address).hostname or ""
             if not any(_same_host(host, allowed) for allowed in hosts):
@@ -66,7 +70,7 @@ class Fetcher:
             if robots and not self._robots_for(address, hosts).can_fetch(AGENT, address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
             with self._one_at_a_time(host):
-                response, body = self._ask(address, host)
+                response, body = self._ask(address, host, bearer)
             if not response.is_redirect:
                 return Page(address, body, response.headers.get("content-type", ""))
             address = urljoin(address, response.headers["location"])
@@ -100,7 +104,7 @@ class Fetcher:
         with self._guard:
             return self._locks.setdefault(host, threading.Lock())
 
-    def _ask(self, address: str, host: str) -> tuple[httpx.Response, bytes]:
+    def _ask(self, address: str, host: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
         """One request with its tries. Raises when no try gave an answer to use."""
         waits = list(self.settings.retry_waits_seconds)
         tries = 0
@@ -109,7 +113,7 @@ class Fetcher:
                 raise HostLeft(f"429 earlier in this run, so {host} is left until the next run")
             tries += 1
             try:
-                response, body = self._once(address)
+                response, body = self._once(address, bearer)
             except httpx.TimeoutException:
                 why = "timeout"
             except httpx.TransportError as error:
@@ -126,6 +130,8 @@ class Fetcher:
                     raise HostLeft(f"429 from {address}, so {host} is left until the next run")
                 if status < 400:
                     return response, body
+                if status == 401 and bearer:
+                    raise KeyRefused(f"401 from {address}: the key is wrong or expired")
                 if status < 500:
                     raise Failed(f"{status} from {address}", status)
                 why = str(status)
@@ -134,11 +140,12 @@ class Fetcher:
             self.clock.sleep(waits.pop(0))
 
 
-    def _once(self, address: str) -> tuple[httpx.Response, bytes]:
+    def _once(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
         """One request, under the size cap and the time cap. Only a 2xx body is read."""
         cap = int(self.settings.largest_body_mb * 1024 * 1024)
         deadline = time.monotonic() + self.settings.request_seconds
-        with self.client.stream("GET", address) as response:
+        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+        with self.client.stream("GET", address, headers=headers) as response:
             if not response.is_success:
                 return response, b""
             kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
