@@ -37,6 +37,7 @@ They read two names from the environment. `DATABASE_URL` is the address of the d
 | `src/labrador/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
 | `src/labrador/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
 | `src/labrador/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
+| `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
 

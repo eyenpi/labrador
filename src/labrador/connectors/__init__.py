@@ -7,6 +7,6 @@ A connector is a module with four names:
   poll    poll(poll: Poll) -> Result. It makes all its requests through poll.get.
 """
 
-from labrador.connectors import github, openalex, page, web
+from labrador.connectors import github, huggingface, openalex, page, web
 
-CONNECTORS = {"web": web, "page": page, "openalex": openalex, "github": github}
+CONNECTORS = {"web": web, "page": page, "openalex": openalex, "github": github, "huggingface": huggingface}
