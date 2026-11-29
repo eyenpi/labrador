@@ -23,7 +23,7 @@ def token(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "made-up-token")
 
 
-def repo(full_name, pushed, created="2026-11-20T08:00:00Z", stars=12):
+def repo(full_name, pushed, created="2026-11-20T08:00:00Z"):
     """One repository as GitHub lists it."""
     owner, name = full_name.split("/")
     return {
@@ -43,8 +43,8 @@ def repo(full_name, pushed, created="2026-11-20T08:00:00Z", stars=12):
         "pushed_at": pushed,
         "homepage": None,
         "size": 120,
-        "stargazers_count": stars,
-        "watchers_count": stars,
+        "stargazers_count": 12,
+        "watchers_count": 12,
         "language": "Python",
         "forks_count": 3,
         "archived": False,
@@ -126,7 +126,7 @@ def items(db):
 def test_a_repository_and_its_releases_become_items(db, dsn):
     add_channel(db, "github", "org/lab-one")
     net = Net()
-    listed = repo("lab-one/model-kit", pushed="2026-11-28T10:00:00Z", created="2026-11-25T09:30:00Z", stars=12)
+    listed = repo("lab-one/model-kit", pushed="2026-11-28T10:00:00Z", created="2026-11-25T09:30:00Z")
     repos(net, "orgs/lab-one", [listed])
     text = "# Model Kit\n\nTools for Mödel Seven, with examples.\n\n## Install\n\npip install model-kit\n"
     put(net, f"{API}/repos/lab-one/model-kit/readme", readme("lab-one/model-kit", text))
@@ -150,7 +150,7 @@ def test_a_repository_and_its_releases_become_items(db, dsn):
     kit = found["gh:repo:lab-one/model-kit"]
     assert kit["address"] == "https://github.com/lab-one/model-kit"
     assert kit["title"] == "lab-one/model-kit"
-    assert kit["text"] == "# Model Kit\n\nTools for Mödel Seven, with examples.\n\n## Install\n\npip install model-kit\n"
+    assert kit["text"] == text
     # A repository is published when it is made.
     assert kit["published_at"] == datetime(2026, 11, 25, 9, 30, tzinfo=UTC)
     assert kit["published_date_only"] is False
@@ -252,7 +252,7 @@ def test_a_repository_with_no_readme_is_stored_without_text(db, dsn):
     assert polls(db) == [("ok", 1)]
 
 
-def test_a_repository_that_can_not_be_read_waits_for_the_next_poll_and_the_rest_is_stored(db, dsn):
+def test_what_can_not_be_read_waits_for_the_next_poll_and_the_rest_is_stored(db, dsn):
     one = add_channel(db, "github", "org/lab-one")
     two = add_channel(db, "github", "org/lab-two", org="Lab Two")
     net, clock = Net(), Clock(NOON)
@@ -279,9 +279,14 @@ def test_a_repository_that_can_not_be_read_waits_for_the_next_poll_and_the_rest_
 
     run(dsn, WEEK, transport=net.transport, clock=clock)
 
-    assert sorted(items(db)) == ["gh:release:lab-one/good@r1", "gh:repo:lab-one/good"]
+    # A repository whose releases can't be listed is stored, and its releases wait.
+    assert sorted(items(db)) == [
+        "gh:release:lab-one/good@r1",
+        "gh:repo:lab-one/flaky-releases",
+        "gh:repo:lab-one/good",
+    ]
     first = {p["channel_id"]: p for p in db.execute('SELECT * FROM "fetch"')}
-    assert (first[one]["status"], first[one]["new_items"]) == ("ok", 2)
+    assert (first[one]["status"], first[one]["new_items"]) == ("ok", 3)
     assert "500" in first[one]["error"] and "lab-one/flaky-readme" in first[one]["error"]
     assert (first[two]["status"], first[two]["new_items"]) == ("failed", 0)
     assert "lab-two/lonely" in first[two]["error"]
@@ -302,9 +307,10 @@ def test_a_repository_that_can_not_be_read_waits_for_the_next_poll_and_the_rest_
         "gh:repo:lab-two/lonely",
     ]
     assert found["gh:repo:lab-one/flaky-readme"]["text"] == "# flaky-readme\n"
+    assert net.asked(f"{API}/repos/lab-one/flaky-releases/readme") == 1
     second = db.execute('SELECT channel_id, status, new_items, error FROM "fetch" WHERE id > %s', (max(p["id"] for p in first.values()),))
     assert sorted((p["channel_id"], p["status"], p["new_items"], p["error"]) for p in second) == [
-        (one, "ok", 3, None),
+        (one, "ok", 2, None),
         (two, "ok", 1, None),
     ]
 

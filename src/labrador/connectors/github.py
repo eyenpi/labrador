@@ -1,4 +1,4 @@
-"""GitHub: the repositories of an organisation or a person by last push, then their new releases."""
+"""GitHub. An owner's repositories are listed by last push, and each one pushed inside the window gives its releases."""
 
 import base64
 import json
@@ -27,19 +27,19 @@ def poll(poll: Poll) -> Result:
     if kind not in OWNERS or not name:
         raise Failed(f"{poll.channel['address']} is not org/<name> or user/<login>")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
-    known = poll.known([f"gh:repo:{repo['full_name']}" for repo in repos])
+    known = poll.known([_repo_key(repo) for repo in repos])
     found, failures = [], []
     for repo in repos:
         full_name = repo["full_name"]
         try:
             # The README is read once, when the repository is new.
-            new = [] if f"gh:repo:{full_name}" in known else [_repo(repo, _readme(poll, full_name))]
-            listed = _in_window(poll, f"repos/{full_name}/releases", "published_at")
+            if _repo_key(repo) not in known:
+                found.append(_repo(repo, _readme(poll, full_name)))
+            releases = _in_window(poll, f"repos/{full_name}/releases", "published_at")
+            found += [_release(full_name, release) for release in releases]
         except Failed as failure:
-            # The repository waits for the next poll, which reads the window again.
+            # What could not be read waits for the next poll, which reads the window again.
             failures.append(str(failure))
-            continue
-        found += new + [_release(full_name, release) for release in listed]
     known |= poll.known([one.key for one in found])
     result = Result(found=[one for one in found if one.key not in known], seen=sorted(known))
     if failures:
@@ -49,9 +49,13 @@ def poll(poll: Poll) -> Result:
     return result
 
 
+def _repo_key(repo: dict) -> str:
+    return f"gh:repo:{repo['full_name']}"
+
+
 def _repo(repo: dict, readme: str | None) -> Found:
     return Found(
-        key=f"gh:repo:{repo['full_name']}",
+        key=_repo_key(repo),
         address=repo["html_url"],
         record=repo,
         title=repo["full_name"],

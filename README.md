@@ -33,7 +33,7 @@ They read two names from the environment. `DATABASE_URL` is the address of the d
 | `src/labrador/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
 | `src/labrador/run.py` | One run: the lock, which channels are due, the polls, the write |
 | `src/labrador/connectors/` | The connectors. `web.py` reads articles, and `web_feed.py` lists them from a feed |
-| `src/labrador/connectors/github.py` | GitHub: the repositories of an org or a person by last push, then their releases. It needs `GITHUB_TOKEN` |
+| `src/labrador/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
 
