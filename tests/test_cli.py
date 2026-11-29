@@ -45,6 +45,20 @@ def test_check_from_the_command_line_prints_the_reasons_and_ends_with_an_error_c
     assert out.rstrip().endswith("check: failed")
 
 
+def test_known_from_the_command_line_says_how_many_rows_it_loaded(server, seed_folder, capsys):
+    main(["migrate"])
+    capsys.readouterr()
+
+    assert main(["known", str(seed_folder)]) == 0
+    assert capsys.readouterr().out.strip() == "known_item: 3 rows"
+
+    # A file with a row that does not have the header's fields says why it stops.
+    with open(seed_folder / "known_items.csv", "a") as f:
+        f.write("investment,9,Lab One moves,2026-11-25,https://lab.example/news/move,,one too many\n")
+    assert main(["known", str(seed_folder)]) == 1
+    assert "known_items.csv, line 5" in capsys.readouterr().err
+
+
 def test_a_setting_can_be_read_from_the_command_line(server, capsys):
     # The server scripts ask the program for a number, so it is written in one place.
     assert main(["setting", "status_port"]) == 0

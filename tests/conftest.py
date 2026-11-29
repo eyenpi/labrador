@@ -75,6 +75,11 @@ org,Lab One,github,org/lab-one,,,yes,,
 org,Lab One,x,LabOne,,,no,,
 person,Ada Example,openalex,A123,,,no,,
 """,
+    "known_items.csv": """list,event,title,date,primary_address,other_addresses
+investment,1,Lab One opens an office,2026-11-20,https://lab.example/news/office,
+investment,2,"Lab One raises money, again",2026-11-02,https://news.example/lab-one-raises,https://lab.example/news/funding https://x.example/LabOne/status/1
+engineering,E1,Lab One ships a coding tool,,,
+""",
 }
 
 

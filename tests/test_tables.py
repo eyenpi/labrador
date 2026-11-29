@@ -4,8 +4,9 @@ import pytest
 from labrador import db as labrador_db
 from tests.made_up import count
 
-# The eight tables of the page, and run, which records each run of fetch.
-TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run"}
+# The eight tables of the page, run, which records each run of fetch, and the known
+# items, which only the evaluation reads.
+TABLES = {"org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run", "known_item"}
 
 
 def test_the_tables_exist(db):
@@ -17,7 +18,7 @@ def test_the_tables_exist(db):
 
 def test_migrate_applies_each_file_once(blank):
     # The table that keeps count of the files is itself made by the first file.
-    assert labrador_db.migrate(blank) == ["0000_migration.sql", "0001_tables.sql", "0002_run.sql"]
+    assert labrador_db.migrate(blank) == ["0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql"]
     assert labrador_db.migrate(blank) == []
 
 
@@ -31,6 +32,7 @@ INSERT INTO item (key, address, first_seen_at, record)
 INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (1, 1, now(), true);
 INSERT INTO problem (kind, channel_id, what, since, try)
     VALUES ('channel_failing', 1, 'it broke', now(), 'look at it');
+INSERT INTO known_item (list, event, title, date) VALUES ('investment', '1', 'Lab One opens an office', '2026-11-20');
 """
 
 REFUSED = {
@@ -60,6 +62,10 @@ REFUSED = {
     " VALUES ('channel_failing', 1, 'again', now(), 'look')",
     "an affiliation with a date in another form": "INSERT INTO affiliation (person_id, org_id, from_date, source)"
     " VALUES (1, 1, '5 Nov 2026', 'made up')",
+    "a known item on a list that is not one of the two": "INSERT INTO known_item (list, event, title)"
+    " VALUES ('marketing', '2', 'A made-up event')",
+    "a second known item for the same event on one list": "INSERT INTO known_item (list, event, title)"
+    " VALUES ('investment', '1', 'Again')",
 }
 
 

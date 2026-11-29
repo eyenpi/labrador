@@ -16,7 +16,7 @@ from labrador import db, settings
 from labrador import register
 from labrador.check import wrong
 from labrador.run import run
-from labrador.seed import SeedError, seed
+from labrador.seed import SeedError, known, seed
 from labrador.status import report
 from labrador.status_page import make_server
 from labrador.timer import calendar
@@ -28,6 +28,8 @@ def main(argv=None) -> int:
     commands.add_parser("migrate", help="apply the migration files that have not been applied")
     seeding = commands.add_parser("seed", help="fill org, person, affiliation and channel, once")
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
+    loading = commands.add_parser("known", help="load the known items, in place of what the table held")
+    loading.add_argument("folder", type=Path, help="the folder with known_items.csv")
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
     fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
@@ -90,6 +92,12 @@ def main(argv=None) -> int:
                 print(f"{table}: {rows} rows")
         except SeedError as error:
             print(f"seed: {error}", file=sys.stderr)
+            return 1
+    elif args.command == "known":
+        try:
+            print(f"known_item: {known(dsn, args.folder)} rows")
+        except SeedError as error:
+            print(f"known: {error}", file=sys.stderr)
             return 1
     elif args.command == "fetch":
         ran = run(

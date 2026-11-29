@@ -1,10 +1,12 @@
-"""The seed command: fills org, person, affiliation and channel once.
+"""The seed command fills org, person, affiliation and channel once. The known command
+fills known_item, which only the evaluation reads, and can run again.
 
-It reads orgs.csv, people.csv, affiliations.csv and channels.csv from a folder.
-The files are never in the repository.
+They read orgs.csv, people.csv, affiliations.csv, channels.csv and known_items.csv from
+a folder. The files are never in the repository.
 """
 
 import csv
+from datetime import date
 from pathlib import Path
 
 import psycopg
@@ -80,3 +82,24 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
         return {
             table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES
         }
+
+
+def known(dsn: str, folder: Path) -> int:
+    """Fill known_item from known_items.csv, in place of what it held. Returns the number of rows."""
+    rows = _rows(folder, "known_items.csv")
+    with psycopg.connect(dsn) as conn:
+        conn.execute("DELETE FROM known_item")
+        for row in rows:
+            conn.execute(
+                "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (
+                    row["list"],
+                    row["event"],
+                    row["title"],
+                    date.fromisoformat(row["date"]) if row["date"] else None,
+                    row["primary_address"] or None,
+                    row["other_addresses"].split(),
+                ),
+            )
+    return len(rows)

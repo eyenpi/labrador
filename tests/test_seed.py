@@ -1,6 +1,9 @@
+from datetime import date
+
+import psycopg
 import pytest
 
-from labrador.seed import SeedError, seed
+from labrador.seed import SeedError, known, seed
 from tests.made_up import count
 
 def rows(db, sql):
@@ -59,3 +62,53 @@ def test_a_row_with_too_many_fields_stops_the_seed_and_names_the_file(db, dsn, s
     with pytest.raises(SeedError, match="orgs.csv"):
         seed(dsn, seed_folder)
     assert count(db, "org") == 0
+
+
+KNOWN = (
+    "SELECT list, event, title, date, primary_address, other_addresses FROM known_item ORDER BY id"
+)
+
+
+def test_known_fills_the_known_items_from_their_file(db, dsn, seed_folder):
+    assert known(dsn, seed_folder) == 3
+
+    assert rows(db, KNOWN) == [
+        ("investment", "1", "Lab One opens an office", date(2026, 11, 20), "https://lab.example/news/office", []),
+        (
+            "investment",
+            "2",
+            "Lab One raises money, again",
+            date(2026, 11, 2),
+            "https://news.example/lab-one-raises",
+            ["https://lab.example/news/funding", "https://x.example/LabOne/status/1"],
+        ),
+        # A row with no date and no address is kept, with neither.
+        ("engineering", "E1", "Lab One ships a coding tool", None, None, []),
+    ]
+
+
+def test_known_again_replaces_what_the_table_held(db, dsn, seed_folder):
+    known(dsn, seed_folder)
+    (seed_folder / "known_items.csv").write_text(
+        "list,event,title,date,primary_address,other_addresses\n"
+        "investment,1,Lab One opens its first office,2026-11-21,https://lab.example/news/first-office,\n"
+    )
+
+    assert known(dsn, seed_folder) == 1
+
+    assert rows(db, KNOWN) == [
+        ("investment", "1", "Lab One opens its first office", date(2026, 11, 21), "https://lab.example/news/first-office", []),
+    ]
+
+
+def test_a_file_the_database_refuses_leaves_the_known_items_as_they_were(db, dsn, seed_folder):
+    known(dsn, seed_folder)
+    (seed_folder / "known_items.csv").write_text(
+        "list,event,title,date,primary_address,other_addresses\n"
+        "marketing,1,Lab One hires a marketer,2026-11-21,https://lab.example/news/marketer,\n"
+    )
+
+    with pytest.raises(psycopg.errors.CheckViolation):
+        known(dsn, seed_folder)
+
+    assert count(db, "known_item") == 3
