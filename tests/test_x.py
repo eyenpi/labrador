@@ -472,3 +472,49 @@ def test_a_handle_x_does_not_know_fails_the_poll(db, dsn):
     assert poll["status"] == "failed" and "NoSuchLab" in poll["error"]
     assert poll["cost"] == 0
     assert len(net.requests) == 1
+
+
+@pytest.mark.parametrize("ending", ["a body that is not what it says", "a 401"])
+def test_what_was_paid_for_is_kept_however_a_later_page_ends(db, dsn, ending):
+    channel = add_channel(db, "x", "LabOne")
+    net = Net()
+    lookup(net, "LabOne", LAB)
+    three = [post(f"186200000000000040{n}", "2026-11-28T10:00:00.000Z", f"Post {n}.", LAB["id"]) for n in (3, 2, 1)]
+    timeline(net, LAB, [three, []], **WEEK_BACK)
+    second_page = timeline_address(LAB["id"], 100, "page2token", **WEEK_BACK)
+    if ending == "a 401":
+        put(net, second_page, {"title": "Unauthorized", "status": 401}, status=401)
+    else:
+        net.put(second_page, "<html>An error page, sent as JSON.</html>", type=JSON)
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
+
+    # The look-up and three posts were paid for, so they are stored and their cost is on the row.
+    poll = one(db, 'SELECT status, new_items, cost FROM "fetch"')
+    assert (poll["status"], poll["new_items"], poll["cost"]) == ("failed", 3, Decimal("0.025"))
+    # The account's id is kept, so the next poll does not pay for the look-up again.
+    assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == {"user_id": LAB["id"]}
+
+
+def test_the_budget_problem_closes_when_no_channel_waits_for_a_first_poll_any_more(db, dsn):
+    add_channel(db, "x", "LabOne")
+    net, clock = Net(), Clock(NOON)
+    lookup(net, "LabOne", LAB)
+    six = [post(f"186200000000000040{n}", "2026-11-28T10:00:00.000Z", f"Post {n}.", LAB["id"]) for n in (6, 5, 4, 3, 2, 1)]
+    older = [post("1862000000000000300", "2026-11-27T10:00:00.000Z", "An older one.", LAB["id"])]
+    # The budget pays for the look-up and one page of six posts with their author.
+    tight = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.05})
+    timeline(net, LAB, [six, older], size=6, **WEEK_BACK)
+
+    run(dsn, tight, transport=net.transport, clock=clock)
+
+    # The first poll was cut short, kept what it read, and counts as done.
+    assert polls(db) == [("ok", 6)]
+    assert one(db, "SELECT kind, cleared_at FROM problem") == {"kind": "x_first_poll_budget", "cleared_at": None}
+
+    # The next day the channel is read from the cap for the day. Nobody waits for the budget.
+    timeline(net, LAB, [[]], since_id="1862000000000000406")
+    clock.forward(days=1)
+    run(dsn, tight, transport=net.transport, clock=clock)
+
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()

@@ -65,6 +65,7 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
                 continue
             channels.append(channel)
         fetcher = Fetcher(settings, clock, transport)
+        x_is_on = "x" in settings.connectors_on and "x" in CONNECTORS
         x_purses = _x_purses(conn, settings, now) if any(c["connector"] == "x" for c in channels) else {}
         # The connectors whose key was refused in this run, and a lock so one poll says so.
         refused, saying_so = set(), threading.Lock()
@@ -77,9 +78,13 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
                 poll.result()
         conn.execute("SET TIME ZONE 'UTC'")
         problems.quiet_sites(conn, settings, clock.now())
-        for first, purse in x_purses.items():
-            if purse.ran_out:
-                _write_out_of_money(conn, first, purse, now)
+        # A money problem is open while a channel waits for that money. A channel that waits
+        # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
+        for first, kind in X_PROBLEMS.items() if x_is_on else ():
+            if first in x_purses and x_purses[first].ran_out:
+                _write_out_of_money(conn, first, x_purses[first], now)
+            else:
+                problems.cleared(conn, kind, now, connector="x")
         problems.nobody_left(conn, settings, clock.now())
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
@@ -213,9 +218,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
         except KeyRefused as refusal:
             # The whole connector pauses, and the first poll to be refused says so, once.
             with saying_so:
-                if channel["connector"] not in refused:
-                    refused.add(channel["connector"])
-                    _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now(), cost())
+                first_to_say = channel["connector"] not in refused
+                refused.add(channel["connector"])
+                # What a poll paid before it was refused is on its row, whoever said so first.
+                if first_to_say or cost():
+                    _write_refused(
+                        conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(), first_to_say
+                    )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
         except HostLeft as left:
@@ -240,11 +249,16 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
             new = _write(conn, channel, result, started, clock.now(), first, settings)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
-            result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings)
-        if purse and not result.failed:
-            # A paid poll that worked shows its purse has money again.
-            problems.cleared(conn, X_PROBLEMS[first], clock.now(), connector=channel["connector"])
+            # What the channel remembers is kept: for a paid source it holds what was paid for.
+            result = Result(
+                failed=True, error=f"the poll could not be stored: {error}", cost=result.cost, memory=result.memory
+            )
+            try:
+                new = _write(conn, channel, result, started, clock.now(), first, settings)
+            except Exception:
+                # The memory itself can't be stored. The poll's row and its cost still are.
+                result.memory = None
+                new = _write(conn, channel, result, started, clock.now(), first, settings)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -255,7 +269,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
     )
 
 
-def _write_refused(conn, channel, key_name, error, started, ended, cost):
+def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True):
     """A refused key is the connector's problem. The channel's own count is left alone."""
     with conn.transaction():
         conn.execute(
@@ -263,6 +277,8 @@ def _write_refused(conn, channel, key_name, error, started, ended, cost):
             " VALUES (%s, %s, %s, %s, %s, %s)",
             (channel["id"], started, ended, "refused", error, cost),
         )
+        if not opens_problem:
+            return
         problems.opened(
             conn,
             problems.KEY_REFUSED,

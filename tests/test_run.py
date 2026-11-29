@@ -336,3 +336,34 @@ def test_a_nul_character_in_a_key_an_address_or_an_error_is_cleaned_and_the_poll
     assert (poll["status"], poll["error"]) == ("ok", "1 of 1 odd things")
     item = one(db, "SELECT key, address, error FROM item")
     assert (item["key"], item["address"], item["error"]) == ("gh:repo:lab-one/ab", "https://github.example/ab", "odd answer")
+
+
+def test_what_a_paid_poll_spent_is_on_a_row_even_when_another_poll_was_refused_first(db, dsn, monkeypatch):
+    import psycopg
+
+    def keyed(poll):
+        if poll.first:
+            raise KeyRefused("401 from a made-up address: the key is wrong or expired")
+        # A later poll has paid for a page. Then the other poll is refused, and then this one.
+        poll.purse.left -= Decimal("0.25")
+        with psycopg.connect(dsn, autocommit=True) as peek:
+            for _ in range(200):
+                if peek.execute('SELECT count(*) FROM "fetch" WHERE status = %s', ("refused",)).fetchone()[0]:
+                    break
+                time.sleep(0.05)
+        raise KeyRefused("401 from a made-up address: the key is wrong or expired")
+
+    monkeypatch.setitem(CONNECTORS, "x", made_up_connector(keyed))
+    later = add_channel(db, "x", "LabOne")
+    db.execute("UPDATE channel SET last_ok_at = %s, last_polled_at = %s WHERE id = %s", (NOON, NOON, later))
+    add_channel(db, "x", "AdaExample")
+    clock = Clock(NOON)
+    clock.forward(days=1)
+
+    run(dsn, Settings(connectors_on=["x"]), transport=Net().transport, clock=clock)
+
+    rows = db.execute('SELECT channel_id, status, cost FROM "fetch" ORDER BY cost').fetchall()
+    assert [(r["status"], r["cost"]) for r in rows] == [("refused", Decimal("0")), ("refused", Decimal("0.25"))]
+    assert rows[1]["channel_id"] == later
+    # It is still one refusal of one key.
+    assert one(db, "SELECT times FROM problem WHERE kind = 'key_refused'")["times"] == 1
