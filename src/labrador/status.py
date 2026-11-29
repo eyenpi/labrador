@@ -25,6 +25,11 @@ def _when(time) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC")
 
 
+def _plain(text: str) -> str:
+    """Text from a source may hold control characters, which could drive a terminal. They become spaces."""
+    return "".join(c if c.isprintable() else " " for c in text)
+
+
 def _count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
@@ -70,10 +75,10 @@ def read(dsn: str, settings, now) -> Status:
         late=late,
         problems=[
             [
-                f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}",
-                p["what"],
+                _plain(f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}"),
+                _plain(p["what"]),
                 f"since {_when(p['since'])}, {_count(p['times'], 'time')}",
-                f"Try: {p['try']}",
+                _plain(f"Try: {p['try']}"),
             ]
             for p in problems
         ],
