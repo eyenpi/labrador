@@ -102,6 +102,9 @@ class Fetcher:
                 try:
                     page = self.get(site + "/robots.txt", hosts=hosts)
                     rules.parse(page.body.decode("utf-8", "replace").splitlines())
+                except HostLeft:
+                    # A 429 is not an answer about the rules. The host is left, and nothing is decided.
+                    raise
                 except FetchError as error:
                     # A 401 or 403 closes the site, another 4xx means it has no rules.
                     # Anything else and the rules are not known, which is a failure.

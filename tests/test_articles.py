@@ -17,6 +17,7 @@ from tests.made_up import (
     one,
     polls,
     post,
+    rss,
 )
 
 FINE = "https://lab.example/news/fine"
@@ -163,3 +164,35 @@ def test_the_feeds_summary_is_stored_as_words_with_its_markup_taken_out(db, dsn)
     run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
 
     assert one(db, "SELECT text FROM item")["text"] == "First paragraph. Second, with a link."
+
+
+def test_an_article_that_was_skipped_is_not_one_that_failed(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.put(POST, status=500)
+    net.put(FINE, b"%PDF-1.7 made-up bytes", type="application/pdf")
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # One was skipped and stored, one failed. Not every article failed, so the channel did not.
+    assert polls(db) == [("ok", 1)]
+    assert one(db, "SELECT failures FROM channel")["failures"] == 0
+
+
+def test_a_429_on_the_robots_rules_of_the_articles_host_uses_up_no_try(db, dsn):
+    # The feed is on www, its articles are not, so the articles have a robots.txt of their own.
+    add_web_channel(db, "https://www.lab.example/feed.xml")
+    net, clock = Net(), Clock(NOON)
+    net.put("https://www.lab.example/feed.xml", rss(post(net, "/news/new-model")), type="application/rss+xml")
+    net.put("https://lab.example/robots.txt", status=429)
+    hosts_differ = Settings(retry_waits_seconds=[])
+
+    for _ in range(4):
+        run(dsn, hosts_differ, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+    assert count(db, "item") == 0
+
+    net.put("https://lab.example/robots.txt", "User-agent: *\nAllow: /\n", type="text/plain")
+    run(dsn, hosts_differ, transport=net.transport, clock=clock)
+    assert one(db, "SELECT error FROM item")["error"] is None

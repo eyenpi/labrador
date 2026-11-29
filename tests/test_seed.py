@@ -51,3 +51,11 @@ def test_a_row_with_an_unknown_owner_stops_the_seed_and_nothing_is_written(db, d
     with pytest.raises(SeedError, match="Nobody Known"):
         seed(dsn, seed_folder)
     assert (count(db, "channel"), count(db, "org")) == (0, 0)
+
+
+def test_a_row_with_too_many_fields_stops_the_seed_and_names_the_file(db, dsn, seed_folder):
+    with open(seed_folder / "orgs.csv", "a") as f:
+        f.write("Comma Lab,lab,made up,a note, with a comma and no quotes\n")
+    with pytest.raises(SeedError, match="orgs.csv"):
+        seed(dsn, seed_folder)
+    assert count(db, "org") == 0

@@ -230,3 +230,52 @@ def test_what_a_poll_cost_is_written_on_its_row(db, dsn, monkeypatch):
     run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
 
     assert float(one(db, 'SELECT cost FROM "fetch"')["cost"]) == 0.25
+
+
+def test_a_record_with_the_text_of_a_nul_escape_in_it_is_stored_as_it_came(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    title = "Why JSON escapes like \\u0000 break a database"
+    lab(net, post(net, "/news/new-model", title=title))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT title, record FROM item")
+    assert item["title"] == title == item["record"]["feed"]["title"]
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_a_record_the_database_can_not_take_fails_its_own_poll_and_the_run_goes_on(db, dsn, monkeypatch):
+    def odd(poll):
+        return Result(found=[Found(key="gh:repo:lab-one/x", address="https://github.example/x", record={"when": {1, 2}})])
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(odd))
+    bad = add_channel(db, "github", "org/lab-one")
+    good = add_web_channel(db, FEED)
+    net = Net()
+    lab(net, post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    polls = {p["channel_id"]: p for p in db.execute('SELECT * FROM "fetch"')}
+    assert polls[good]["status"] == "ok"
+    assert polls[bad]["status"] == "failed" and "could not be stored" in polls[bad]["error"]
+
+
+def test_a_refused_key_is_sent_once_even_with_eight_polls_at_once(db, dsn, monkeypatch):
+    def keyed(poll):
+        poll.get("https://api.github.example/" + poll.channel["address"], bearer=poll.key)
+        return Result()
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(keyed))
+    monkeypatch.setenv("MADE_UP_KEY", "made-up-key")
+    net = Net()
+    for n in range(6):
+        add_channel(db, "github", f"org/lab-{n}")
+        net.put(f"https://api.github.example/org/lab-{n}", status=401)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert len([a for a in net.requests if "api.github.example" in a]) == 1
+    assert one(db, "SELECT times FROM problem")["times"] == 1
+    assert count(db, "fetch") == 1

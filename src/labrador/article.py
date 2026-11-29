@@ -70,7 +70,9 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
                 raise Failed(f"no text found in {one.address}")
             worked += 1
         except Skipped as skipped:
+            # Skipped on purpose and stored. It is not an article that failed.
             error = str(skipped)
+            worked += 1
         except HostLeft as left:
             # The articles not read yet wait for the next run, with no try used up.
             result.failed, result.error = True, str(left)

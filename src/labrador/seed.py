@@ -18,7 +18,12 @@ class SeedError(Exception):
 
 def _rows(folder: Path, name: str) -> list[dict]:
     with open(folder / name, newline="") as f:
-        return [{k: v.strip() for k, v in row.items()} for row in csv.DictReader(f)]
+        rows = list(csv.DictReader(f))
+    for number, row in enumerate(rows, start=2):
+        # The csv reader marks a row with too many or too few fields with a None.
+        if None in row or None in row.values():
+            raise SeedError(f"{name}, line {number}: the row does not have the header's fields")
+    return [{k: v.strip() for k, v in row.items()} for row in rows]
 
 
 def seed(dsn: str, folder: Path) -> dict[str, int]:

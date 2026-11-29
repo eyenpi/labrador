@@ -237,3 +237,38 @@ def test_the_window_goes_by_when_an_entry_was_published_not_when_it_was_last_cha
         # The feed says when it changed, not when it was published, so that stays empty.
         "only-a-recent-change": None,
     }
+
+
+def test_a_feed_entry_with_an_address_that_can_not_be_read_is_left_out(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, entry("https://lab.example:abc/typo", "A typo in the port", "Fri, 27 Nov 2026 09:30:00 +0100"), post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT key FROM item")["key"] == POST
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    json_ld = '<script type="application/ld+json">{"@type": "NewsArticle", "datePublished": "2026-11-18T22:05:00-08:00"}</script>'
+    lab(
+        net,
+        post(net, "/news/meta-with-time", published=None,
+             head='<meta property="article:published_time" content="2026-11-18T14:05:00+00:00">'),
+        post(net, "/news/json-ld-with-time", published=None, head=json_ld),
+        post(net, "/news/meta-with-date", published=None,
+             head='<meta property="article:published_time" content="2026-11-18">'),
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    rows = db.execute("SELECT key, published_at, published_date_only FROM item").fetchall()
+    assert {r["key"].rsplit("/", 1)[1]: (r["published_at"], r["published_date_only"]) for r in rows} == {
+        "meta-with-time": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
+        # 22:05 in a zone eight hours behind is the next day in UTC.
+        "json-ld-with-time": (datetime(2026, 11, 19, 6, 5, tzinfo=UTC), False),
+        "meta-with-date": (datetime(2026, 11, 18, tzinfo=UTC), True),
+    }

@@ -74,3 +74,41 @@ def test_the_number_of_failures_before_a_problem_is_a_setting(db, dsn):
     run(dsn, Settings(failures_before_problem=1), transport=net.transport, clock=Clock(NOON))
 
     assert one(db, "SELECT times FROM problem")["times"] == 1
+
+
+def test_a_channel_that_has_failed_for_months_is_still_tried_every_six_hours(db, dsn):
+    broken = add_web_channel(db, FEED)
+    fine = add_web_channel(db, "https://other.example/feed.xml", org="Other Lab")
+    db.execute("UPDATE channel SET failures = 5000, last_polled_at = %s WHERE id = %s", (NOON, broken))
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    net.put("https://other.example/feed.xml", status=404)
+
+    polled = []
+    for hour in range(13):
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+        if net.asked(FEED) > len(polled):
+            polled.append(hour)
+        clock.forward(hours=1)
+
+    assert polled == [6, 12]
+    # The other channel was polled all along.
+    assert net.asked("https://other.example/feed.xml") > 0
+    assert one(db, "SELECT failures FROM channel WHERE id = %s", broken)["failures"] == 5002
+
+
+def test_a_run_started_by_hand_inside_the_hour_does_not_bring_a_channel_forward(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    # The timer's runs start a little after the hour, never at the same second.
+    clock.forward(seconds=7)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    clock.forward(hours=23, minutes=40)   # 11:40 the next day, by hand
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert net.asked(FEED) == 1
+
+    clock.forward(minutes=20, seconds=-5)   # 12:00:02 the next day, by the timer
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert net.asked(FEED) == 2

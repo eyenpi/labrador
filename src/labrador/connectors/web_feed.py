@@ -30,8 +30,13 @@ def listed(poll: Poll) -> dict[str, Listed]:
         if when and when < poll.since:
             continue
         address = urljoin(poll.channel["address"], entry["link"])
+        try:
+            key = web_key(address)
+        except ValueError:
+            # An address that can't be read as one has no key either.
+            continue
         found.setdefault(
-            web_key(address),
+            key,
             Listed(
                 address=address,
                 record={"feed": _as_it_came(entry)},

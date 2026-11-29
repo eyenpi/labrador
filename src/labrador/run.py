@@ -1,8 +1,9 @@
 """One run of fetch."""
 
-import json
 import logging
+import math
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import partial
@@ -52,9 +53,13 @@ def run(dsn, settings, *, transport=None, clock=None) -> bool:
                 continue
             channels.append(channel)
         fetcher = Fetcher(settings, clock, transport)
-        refused: set[str] = set()
+        # The connectors whose key was refused in this run, and a lock so one poll says so.
+        refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
-            polls = [pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused) for channel in channels]
+            polls = [
+                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so)
+                for channel in channels
+            ]
             for poll in polls:
                 poll.result()
     return True
@@ -71,18 +76,25 @@ def due(channel, now, settings) -> bool:
         return True
     run_every = timedelta(hours=settings.run_every_hours)
     if channel["failures"]:
-        wait = min(
-            run_every * 2 ** (channel["failures"] - 1),
-            timedelta(hours=settings.longest_wait_hours),
-        )
+        longest = timedelta(hours=settings.longest_wait_hours)
+        wait = run_every
+        for _ in range(channel["failures"] - 1):
+            if wait >= longest:
+                break
+            wait *= 2
+        wait = min(wait, longest)
     else:
         wait = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
-    # The timer starts a run a little before or after the hour. Half a run of
-    # slack keeps a channel from slipping to the run after.
-    return now - last >= wait - run_every / 2
+
+    # Waits are counted in runs of the timer, not in seconds. The timer never starts two
+    # runs at the same second of the hour, and a channel must not slip a run for that.
+    def timer_run(time):
+        return time.timestamp() // run_every.total_seconds()
+
+    return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused):
+def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
     """One poll of one channel: all its requests first, then one short transaction."""
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
@@ -107,9 +119,12 @@ def _poll(dsn, channel, settings, clock, fetcher, refused):
             )
             result = connector.poll(poll)
         except KeyRefused as refusal:
-            refused.add(channel["connector"])
-            _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now())
-            log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
+            # The whole connector pauses, and the first poll to be refused says so, once.
+            with saying_so:
+                if channel["connector"] not in refused:
+                    refused.add(channel["connector"])
+                    _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now())
+                    log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
         except FetchError as error:
             result = Result(failed=True, error=str(error))
@@ -121,7 +136,8 @@ def _poll(dsn, channel, settings, clock, fetcher, refused):
             result = Result(failed=True, error=f"{type(error).__name__}: {error}")
         try:
             new = _write(conn, channel, result, started, clock.now(), first, settings)
-        except psycopg.Error as error:
+        except Exception as error:
+            # What could not be stored fails its own poll, and the transaction took nothing.
             result = Result(failed=True, error=f"the poll could not be stored: {error}")
             new = _write(conn, channel, result, started, clock.now(), first, settings)
     log.info(
@@ -152,13 +168,15 @@ def _write_refused(conn, channel, key_name, error, started, ended):
         )
 
 
-def _clean(text):
-    """PostgreSQL holds no NUL character in text."""
-    return text.replace("\x00", "") if text else text
-
-
-def _clean_json(record) -> str:
-    return json.dumps(record).replace("\\u0000", "")
+def _clean(value):
+    """PostgreSQL holds no NUL character, in text or inside JSON. Everything else stays as it came."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_clean(name): _clean(inner) for name, inner in value.items()}
+    if isinstance(value, list):
+        return [_clean(inner) for inner in value]
+    return value
 
 
 def _write(conn, channel, result: Result, started, ended, first, settings) -> int:
@@ -183,7 +201,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                     found.published_at,
                     found.published_date_only,
                     ended,
-                    Jsonb(found.record, dumps=_clean_json),
+                    Jsonb(_clean(found.record)),
                     found.raw_page,
                     found.error,
                 ),
