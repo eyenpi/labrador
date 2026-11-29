@@ -8,6 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from labrador import problems
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher
@@ -74,11 +75,12 @@ def _poll(conn, channel, settings, clock, fetcher):
         result = Result(failed=True, error=str(error))
     except NothingFound as error:
         result = Result(failed=True, error=str(error), kept_page=error.page.body)
-    _write(conn, channel, result, started, clock.now(), poll.first)
+    _write(conn, channel, result, started, clock.now(), poll.first, settings)
 
 
-def _write(conn, channel, result: Result, started, ended, first):
+def _write(conn, channel, result: Result, started, ended, first, settings):
     """The items, the sightings and the poll's own row, in one short transaction."""
+    failures = channel["failures"] + 1 if result.failed else 0
     with conn.transaction():
         new = 0
         for found in result.found:
@@ -128,8 +130,26 @@ def _write(conn, channel, result: Result, started, ended, first):
             (
                 started,
                 channel["last_ok_at"] if result.failed else started,
-                channel["failures"] + 1 if result.failed else 0,
+                failures,
                 Jsonb(channel["memory"] if result.memory is None else result.memory),
                 channel["id"],
             ),
         )
+        if not result.failed:
+            problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
+        elif failures >= settings.failures_before_problem:
+            first_failure = conn.execute(
+                'SELECT min(started_at) AS at FROM "fetch" WHERE channel_id = %s AND status = %s'
+                " AND started_at > coalesce(%s::timestamptz, '-infinity')",
+                (channel["id"], "failed", channel["last_ok_at"]),
+            ).fetchone()["at"]
+            problems.opened(
+                conn,
+                problems.CHANNEL_FAILING,
+                channel_id=channel["id"],
+                what=result.error,
+                since=first_failure,
+                times=failures,
+                to_try="Open the address in a browser. If it has moved, change the channel's address."
+                " If the page has changed shape, the last poll's kept page shows what the parser got.",
+            )
