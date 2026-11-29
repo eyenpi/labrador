@@ -1,5 +1,7 @@
 """An article that can't be fetched: tried again by the next poll, stored without its text after three tries."""
 
+import httpx
+
 from labrador.run import run
 from labrador.settings import Settings
 from tests.made_up import (
@@ -201,3 +203,90 @@ def test_a_429_on_the_robots_rules_of_the_articles_host_uses_up_no_try(db, dsn):
     net.put("https://lab.example/robots.txt", "User-agent: *\nAllow: /\n", type="text/plain")
     run(dsn, hosts_differ, transport=net.transport, clock=clock)
     assert one(db, "SELECT error FROM item")["error"] is None
+
+
+def test_a_429_after_an_article_that_failed_still_leaves_the_poll_fine(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.put(POST, status=500)
+    net.put(FINE, status=429)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # The article the 429 cut off did not fail, so not every article failed.
+    assert polls(db) == [("ok", 0)]
+    assert one(db, "SELECT failures FROM channel")["failures"] == 0
+
+
+def test_an_article_that_waits_is_still_found_when_the_feed_no_longer_lists_it(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    waiting = post(net, "/news/new-model", published="Fri, 27 Nov 2026 09:30:00 +0100")
+    lab(net, waiting)
+    net.put(POST, status=429)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert keys(db) == []
+
+    # The feed moves on: it lists only a newer post now.
+    net.put(POST, article())
+    lab(net, post(net, "/news/newer", "A newer post", "Mon, 30 Nov 2026 08:00:00 GMT"))
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert keys(db) == ["https://lab.example/news/new-model", "https://lab.example/news/newer"]
+    kept = one(db, "SELECT i.title, i.published_at, i.record, s.first_poll FROM item i JOIN sighting s ON s.item_id = i.id WHERE i.key = %s", POST)
+    # It is stored as the feed gave it when it was listed, and as found on the first poll.
+    assert (kept["title"], kept["first_poll"]) == ("A new model", True)
+    assert kept["published_at"].isoformat() == "2026-11-27T08:30:00+00:00"
+    assert kept["record"]["feed"]["title"] == "A new model"
+
+
+def test_an_article_that_failed_is_still_tried_when_the_feed_no_longer_lists_it(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.put(POST, status=500)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    lab(net, post(net, "/news/fine", "A fine post"))   # the failed one has left the feed
+    for _ in range(2):
+        clock.forward(days=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert net.asked(POST) == 3
+    stored = one(db, "SELECT title, text, error FROM item WHERE key = %s", POST)
+    assert (stored["title"], stored["text"]) == ("A new model", "Short summary.") and "500" in stored["error"]
+
+
+def test_the_tries_inside_one_run_are_one_try_of_the_article(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.answers[POST] = httpx.ReadTimeout("made-up timeout")
+
+    # With the default waits, one poll asks four times. That is one try of the article, not four.
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    assert net.asked(POST) == 4 and clock.sleeps == [2, 8, 30]
+    assert keys(db) == [FINE]
+    clock.forward(days=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    assert keys(db) == [FINE]
+
+
+def test_a_page_whose_body_can_not_be_decoded_is_that_articles_failure_only(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    # The answer says its body is gzip, and it is not.
+    net.answers[POST] = lambda request: httpx.Response(
+        200,
+        headers={"content-type": "text/html", "content-encoding": "gzip"},
+        stream=httpx.ByteStream(b"this is not gzip"),
+    )
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert keys(db) == [FINE]
+    assert polls(db) == [("ok", 1)]

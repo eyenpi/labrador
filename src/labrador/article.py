@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 import trafilatura
@@ -22,24 +22,12 @@ class Article:
 
 
 def read_article(body: bytes, address: str) -> Article:
-    doc = trafilatura.bare_extraction(
-        body,
-        url=address,
-        include_links=True,
-        with_metadata=True,
-        # Only a date the page states as its own, not one guessed from its text.
-        date_extraction_params={"extensive_search": False, "original_date": True},
-    )
+    doc = trafilatura.bare_extraction(body, url=address, include_links=True, with_metadata=True)
     if doc is None:
         return Article()
-    # A time the page states in its markup comes first. The library gives only a date.
-    stated = _stated_time(body)
-    if stated:
-        published, date_only = stated
-    elif doc.date:
-        published, date_only = datetime.strptime(doc.date, "%Y-%m-%d").replace(tzinfo=timezone.utc), True
-    else:
-        published, date_only = None, False
+    # Only a time the page states as its published one. The library's own date is a guess:
+    # it takes the day of the last change, or a date in a menu, when it finds no other.
+    published, date_only = _stated_time(body) or (None, False)
     return Article(doc.title, doc.text or None, published, date_only)
 
 
@@ -97,67 +85,113 @@ class Listed:
     date_only: bool = False
 
 
+class NoText(Failed):
+    """The page loaded and no text was found in it. The page is kept."""
+
+    def __init__(self, page, article: Article):
+        super().__init__(f"no text found in {page.address}")
+        self.page, self.article = page, article
+
+
 def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
     """Read the page of each listed article that is not stored yet.
 
     An article that can't be fetched is not written, and the next poll tries again.
     After the tries it is stored with the listing's own title and summary.
     """
+
+    def item(key, one: Listed, article: Article, page, error=None) -> Found:
+        return Found(
+            key=key,
+            address=one.address,
+            record=one.record,
+            title=one.title or article.title,
+            # Without the page's text, the listing's own summary stands in for it.
+            text=one.summary if error else article.text,
+            published_at=one.published or article.published,
+            published_date_only=one.date_only if one.published else article.date_only,
+            raw_page=page.body if page else None,
+            error=error,
+        )
+
+    def read(key, one: Listed) -> Found:
+        page = poll.get(one.address)
+        article = read_article(page.body, one.address)
+        if not article.text:
+            raise NoText(page, article)
+        return item(key, one, article, page)
+
+    def without(key, one: Listed, error: str, cause: Exception) -> Found:
+        return item(key, one, getattr(cause, "article", Article()), getattr(cause, "page", None), error)
+
+    def remember(one: Listed) -> dict:
+        return {**asdict(one), "published": one.published.isoformat() if one.published else None}
+
+    def recall(kept: dict) -> Listed:
+        return Listed(**{**kept, "published": kept["published"] and datetime.fromisoformat(kept["published"])})
+
+    return read_each(poll, listed, read, without, "articles", remember, recall)
+
+
+def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None, recall=None) -> Result:
+    """Read each listed thing that is not stored yet, one request after the other.
+
+    listed is {key: thing}. read(key, thing) gives its Found. It may raise Skipped, when
+    the thing is left out on purpose, or Failed, when it could not be had now.
+    without(key, thing, error, cause) gives the Found that is stored when the thing itself
+    can't be had: at once when it was skipped, and after the tries when it failed.
+    what names the things in the poll's error.
+
+    The channel remembers the things that failed or wait, with a count for each. With
+    remember(thing) and recall(kept), it also keeps what it takes to read the thing later,
+    so a thing that waits is still found when the listing has stopped listing it.
+    """
+    memory = poll.channel["memory"].get("failed", {})
+    if recall:
+        left_the_listing = {k: recall(b["kept"]) for k, b in memory.items() if k not in listed and "kept" in b}
+        listed = {**listed, **left_the_listing}
     known = poll.known(list(listed))
     new = {key: one for key, one in listed.items() if key not in known}
-    # The articles that failed before, with a count for each.
-    failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
+    failed = {key: before for key, before in memory.items() if key in new}
+
+    def waits(one, tries: int, first_poll: bool) -> dict:
+        return {"tries": tries, "first_poll": first_poll, **({"kept": remember(one)} if remember else {})}
+
     result = Result(seen=sorted(known))
     worked, failures, left = 0, [], None
     for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
-        page, article, error = None, Article(), None
         try:
-            page = poll.get(one.address)
-            article = read_article(page.body, one.address)
-            if not article.text:
-                raise Failed(f"no text found in {one.address}")
+            found = read(key, one)
             worked += 1
         except Skipped as skipped:
-            # Skipped on purpose and stored. It is not an article that failed.
-            error = str(skipped)
+            # Skipped on purpose and stored. It is not a thing that failed.
+            found = without(key, one, str(skipped), skipped)
             worked += 1
         except HostLeft as host_left:
-            # The listing was read, so the poll is fine and keeps what it read. The articles
-            # not read wait for the next poll: no try used up, and still found on this poll.
+            # The listing was read, so the poll is fine and keeps what it read. What was
+            # not read waits for the next poll: no try used up, and still found on this poll.
             waiting = list(new)[position:]
             for later in waiting:
-                failed.setdefault(later, {"tries": 0, "first_poll": poll.first})
-            left = f"{host_left}, and {len(waiting)} articles wait for the next poll"
+                failed.setdefault(later, waits(new[later], 0, poll.first))
+            left = f"{host_left}, and {len(waiting)} {what} wait for the next poll"
             break
         except Failed as failure:
             failures.append(str(failure))
             tries = before["tries"] + 1
             if tries < poll.settings.article_tries:
-                failed[key] = {"tries": tries, "first_poll": before["first_poll"]}
+                failed[key] = waits(one, tries, before["first_poll"])
                 continue
-            error = f"{failure}, on try {tries} of this article"
+            found = without(key, one, f"{failure}, on try {tries}", failure)
         failed.pop(key, None)
-        result.found.append(
-            Found(
-                key=key,
-                address=one.address,
-                record=one.record,
-                title=one.title or article.title,
-                # Without the page's text, the listing's own summary stands in for it.
-                text=one.summary if error else article.text,
-                published_at=one.published or article.published,
-                published_date_only=one.date_only if one.published else article.date_only,
-                raw_page=page.body if page else None,
-                error=error,
-                first_poll=before["first_poll"],
-            )
-        )
+        found.first_poll = before["first_poll"]
+        result.found.append(found)
     notes = [left] if left else []
     if failures:
-        # A failed article counts against the channel only when every article failed.
-        result.failed = not worked
-        notes.insert(0, f"{len(failures)} of {len(failures) + worked} articles failed, the first: {failures[0]}")
+        # A thing that failed counts against the channel only when every one failed.
+        # What a 429 cut off did not fail, so then not every one did.
+        result.failed = not worked and left is None
+        notes.insert(0, f"{len(failures)} of {len(failures) + worked} {what} failed, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
     result.memory = {"failed": failed} if failed else {}
     return result

@@ -143,8 +143,13 @@ class Fetcher:
                 response, body = self._once(address, bearer)
             except httpx.TimeoutException:
                 why = "timeout"
+            except httpx.InvalidURL as error:
+                raise Failed(f"{address} can't be asked: {error}") from None
             except httpx.TransportError as error:
                 why = f"connection error ({type(error).__name__})"
+            except httpx.RequestError as error:
+                # An answer that can't be read, such as a body that is not what it says it is.
+                why = f"bad answer ({type(error).__name__})"
             else:
                 status = response.status_code
                 if status < 300 or response.has_redirect_location:
