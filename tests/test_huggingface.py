@@ -38,12 +38,12 @@ def card_address(name):
     return f"https://huggingface.co/{ORG}/{name}/resolve/main/README.md"
 
 
-def put_card(net, name, body=None):
+def put_card(net, name):
     """The card answers with a redirect to a cache address on the same host, as the real one does."""
     cached = f"/api/resolve-cache/models/{ORG}/{name}/7ffa9a043d54d1be65afb281eddf0ffbe629385b/README.md"
     net.put(card_address(name), "Temporary Redirect.", status=307, type="text/plain; charset=utf-8",
             headers={"location": cached})
-    net.put("https://huggingface.co" + cached, card(name) if body is None else body, type="text/plain; charset=utf-8")
+    net.put("https://huggingface.co" + cached, card(name), type="text/plain; charset=utf-8")
 
 
 def listing(net, *models, address=LISTING):

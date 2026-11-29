@@ -31,17 +31,16 @@ def poll(poll: Poll) -> Result:
         raise NothingFound(listing)
     listed = {}
     for model in models:
-        if datetime.fromisoformat(model["createdAt"]) >= poll.since:
-            listed["hf:" + model["id"]] = model
+        created = datetime.fromisoformat(model["createdAt"])
+        if created >= poll.since:
+            listed["hf:" + model["id"]] = (model, created)
     known = poll.known(list(listed))
-    new = [key for key in listed if key not in known]
-    # The cards that failed before, with a count for each, as for web articles.
+    new = {key: one for key, one in listed.items() if key not in known}
+    # The cards that failed before, with a count for each. The rules are those of read_articles in article.py.
     failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
     result = Result(seen=sorted(known))
-    tried, failures = 0, []
-    for key in new:
-        tried += 1
-        model = listed[key]
+    failures = []
+    for key, (model, created) in new.items():
         name = model["id"]
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
         text, error = None, None
@@ -55,7 +54,7 @@ def poll(poll: Poll) -> Result:
             error = str(skipped)
         except Failed as failure:
             if failure.status is None:
-                # No answer: the card is not written, and the next poll tries again.
+                # No answer came, so the card is not written and the next poll tries again.
                 failures.append(str(failure))
                 tries = before["tries"] + 1
                 if tries < poll.settings.article_tries:
@@ -73,14 +72,14 @@ def poll(poll: Poll) -> Result:
                 record=model,
                 title=name,
                 text=text,
-                published_at=datetime.fromisoformat(model["createdAt"]),
+                published_at=created,
                 error=error,
                 first_poll=before["first_poll"],
             )
         )
     if failures and not result.failed:
         # A failed card counts against the channel only when every card failed.
-        result.failed = len(failures) == tried
-        result.error = f"{len(failures)} of {tried} model cards could not be read, the first: {failures[0]}"
+        result.failed = len(failures) == len(new)
+        result.error = f"{len(failures)} of {len(new)} model cards could not be read, the first: {failures[0]}"
     result.memory = {"failed": failed} if failed else {}
     return result
