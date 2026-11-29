@@ -70,3 +70,11 @@ def test_a_connector_that_does_not_exist_can_not_be_switched_on(tmp_path):
     f.write_text('connectors_on = ["web", "gopher"]\n')
     with pytest.raises(ValueError):
         load(f)
+
+
+def test_a_share_of_gaps_that_is_no_share_is_refused():
+    # Outside 0 to 1 the database could not work out a usual gap, and every run would fail.
+    for wrong in (0, 1.5, -0.1):
+        with pytest.raises(ValueError):
+            Settings(quiet_usual_share=wrong)
+    assert Settings(quiet_usual_share=1).quiet_usual_share == 1
