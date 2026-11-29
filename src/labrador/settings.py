@@ -53,6 +53,8 @@ class Settings(_Strict):
     failures_before_problem: int = 3
     # Quiet for this many times a site's usual gap before a problem opens.
     quiet_factor: float = 3
+    # A channel's usual gap is known once it has found this many items with a published time.
+    quiet_needs_items: int = 5
     late_run_hours: float = 2
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2

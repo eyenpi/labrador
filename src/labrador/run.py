@@ -69,6 +69,8 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
             ]
             for poll in polls:
                 poll.result()
+        conn.execute("SET TIME ZONE 'UTC'")
+        problems.quiet_sites(conn, settings, clock.now())
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 

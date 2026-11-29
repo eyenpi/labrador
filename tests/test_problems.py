@@ -112,3 +112,91 @@ def test_a_run_started_by_hand_inside_the_hour_does_not_bring_a_channel_forward(
     clock.forward(minutes=20, seconds=-5)   # 12:00:02 the next day, by the timer
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
     assert net.asked(FEED) == 2
+
+
+def daily_posts(net, days_ago):
+    """A feed with one post a day, the days before NOON given, each at 09:00 UTC."""
+    entries = []
+    for n in days_ago:
+        day = NOON - timedelta(days=n, hours=3)
+        entries.append(post(net, f"/news/day-{n}", f"Post of day {n}", day))
+    lab(net, *entries)
+
+
+def quiet_problems(db):
+    return db.execute("SELECT * FROM problem WHERE kind = 'site_quiet' ORDER BY id").fetchall()
+
+
+def test_a_site_that_publishes_often_and_has_been_quiet_for_three_times_its_usual_gap_opens_one_problem(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    # One post a day for a week, and the last one three days and three hours ago.
+    daily_posts(net, range(3, 10))
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    problem = one(db, "SELECT * FROM problem")
+    assert (problem["kind"], problem["channel_id"], problem["cleared_at"]) == ("site_quiet", channel, None)
+    assert "2026-11-26 09:00 UTC" in problem["what"] and problem["try"]
+    assert problem["since"] == NOON
+
+    # Still quiet a day later: the same problem, not a second one.
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert len(quiet_problems(db)) == 1
+
+    # A new post closes it by itself.
+    daily_posts(net, [-1, *range(3, 10)])
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+
+
+def test_a_site_inside_three_times_its_usual_gap_is_not_quiet(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # One post a day, and the last one two days and three hours ago.
+    daily_posts(net, range(2, 9))
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+
+
+def test_a_site_with_too_few_posts_to_know_its_usual_gap_is_not_judged(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    daily_posts(net, [20, 21, 22])
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+    # How many posts it takes is a setting.
+    daily_posts(net, [20, 21, 22])
+    clock = Clock(NOON)
+    clock.forward(days=1)
+    run(dsn, Settings(retry_waits_seconds=[], quiet_needs_items=3), transport=net.transport, clock=clock)
+    assert len(quiet_problems(db)) == 1
+
+
+def test_how_many_times_the_usual_gap_is_a_setting(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    daily_posts(net, range(3, 10))
+
+    run(dsn, Settings(retry_waits_seconds=[], quiet_factor=5), transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+
+
+def test_a_gap_shorter_than_the_time_between_two_reads_counts_as_that_time(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # Six posts within one day, the last a day and a half ago. Read once a day, such a
+    # site is not quiet after three times a few hours.
+    entries = [post(net, f"/news/burst-{n}", f"Burst {n}", NOON - timedelta(days=1, hours=12 + n)) for n in range(6)]
+    lab(net, *entries)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
