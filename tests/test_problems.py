@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_web_channel, count, lab, one, post
+from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, lab, one, post
 
 
 def hourly_runs(dsn, net, clock, hours, settings=ONE_TRY):
@@ -166,16 +166,16 @@ def test_a_site_inside_three_times_its_usual_gap_is_not_quiet(db, dsn):
 def test_a_site_with_too_few_posts_to_know_its_usual_gap_is_not_judged(db, dsn):
     add_web_channel(db, FEED)
     net = Net()
-    daily_posts(net, [20, 21, 22])
+    # Four posts over three days, then nothing for twenty days.
+    daily_posts(net, [20, 21, 22, 23])
 
     run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
 
     assert quiet_problems(db) == []
     # How many posts it takes is a setting.
-    daily_posts(net, [20, 21, 22])
     clock = Clock(NOON)
     clock.forward(days=1)
-    run(dsn, Settings(retry_waits_seconds=[], quiet_needs_items=3), transport=net.transport, clock=clock)
+    run(dsn, Settings(retry_waits_seconds=[], quiet_needs_items=4), transport=net.transport, clock=clock)
     assert len(quiet_problems(db)) == 1
 
 
@@ -200,3 +200,71 @@ def test_a_gap_shorter_than_the_time_between_two_reads_counts_as_that_time(db, d
     run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
 
     assert quiet_problems(db) == []
+
+
+def test_a_site_that_rests_at_weekends_is_not_quiet_after_a_long_weekend(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # NOON is a Sunday. Three weeks of posts on weekdays, the last on the Tuesday
+    # before a holiday, five days ago. Seen on real sites on the first day on dev.
+    weekdays = [n for n in range(5, 26) if (NOON - timedelta(days=n)).weekday() < 5]
+    assert weekdays[0] == 5 and len(weekdays) == 15
+    daily_posts(net, weekdays)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+
+    # Ten days of nothing is three times its usual gap, a weekend, and more.
+    clock = Clock(NOON)
+    clock.forward(days=5)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert len(quiet_problems(db)) == 1
+
+
+def test_a_site_seen_for_less_time_than_the_silence_is_not_judged(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # Six posts over two days, the last five days ago: all a short first window shows of a
+    # site. Two days of history can't say that five quiet days are unusual.
+    entries = [post(net, f"/news/early-{n}", f"Early {n}", NOON - timedelta(days=5, hours=8 * n)) for n in range(6)]
+    lab(net, *entries)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+
+
+def test_only_sites_are_judged_for_being_quiet(db, dsn, monkeypatch):
+    from types import SimpleNamespace
+
+    from labrador.connectors import CONNECTORS
+    from labrador.poll import Found, Result
+
+    # A repository's published time is the day it was made, which says nothing about a gap.
+    def old_repositories(poll):
+        return Result(found=[
+            Found(key=f"gh:repo:lab-one/{n}", address=f"https://github.example/{n}", record={},
+                  published_at=NOON - timedelta(days=30 + n))
+            for n in range(8)
+        ])
+
+    monkeypatch.setitem(CONNECTORS, "github", SimpleNamespace(HOSTS=(), ROBOTS=False, KEY=None, poll=old_repositories))
+    add_channel(db, "github", "org/lab-one")
+
+    run(dsn, ONE_TRY, transport=Net().transport, clock=Clock(NOON))
+
+    assert quiet_problems(db) == []
+
+
+def test_a_quiet_problem_on_a_channel_that_is_no_longer_judged_closes(db, dsn):
+    # Such a problem was opened by an earlier version, which judged every connector.
+    channel = add_channel(db, "github", "org/lab-one")
+    db.execute(
+        "INSERT INTO problem (kind, channel_id, what, since, try) VALUES ('site_quiet', %s, 'Nothing new', %s, 'look')",
+        (channel, NOON),
+    )
+
+    run(dsn, Settings(connectors_on=["web"]), transport=Net().transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == NOON
