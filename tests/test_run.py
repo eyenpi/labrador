@@ -3,9 +3,13 @@
 import json
 import threading
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from labrador.connectors import CONNECTORS
+from labrador.http import KeyRefused
 from labrador.poll import Found, Result
 from labrador.run import run
 from labrador.settings import Settings
@@ -300,3 +304,19 @@ def test_two_polls_that_store_the_same_new_things_in_another_order_both_work(db,
         run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
         assert [p["status"] for p in db.execute('SELECT status FROM "fetch"')] == ["ok", "ok"]
     assert count(db, "item") == 4 and count(db, "sighting") == 8
+
+
+@pytest.mark.parametrize("ending, status", [(RuntimeError("a made-up bug"), "failed"), (KeyRefused("401"), "refused")])
+def test_what_a_paid_poll_spent_is_on_its_row_however_it_ended(db, dsn, monkeypatch, ending, status):
+    def pays_then_ends(poll):
+        poll.purse.left -= Decimal("0.25")
+        raise ending
+
+    monkeypatch.setitem(CONNECTORS, "x", made_up_connector(pays_then_ends))
+    add_channel(db, "x", "LabOne")
+    x_on = Settings(connectors_on=["x"])
+
+    run(dsn, x_on, transport=Net().transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT status, cost FROM "fetch"')
+    assert (poll["status"], poll["cost"]) == (status, Decimal("0.25"))
