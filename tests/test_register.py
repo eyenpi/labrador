@@ -98,3 +98,16 @@ def test_the_commands_from_the_command_line(db, dsn, monkeypatch, capsys):
     # What does not fit ends with an error code and the reason.
     assert main(["add-channel", "Nobody Known", "github", "user/x"]) == 1
     assert "Nobody Known" in capsys.readouterr().err
+
+
+def test_pausing_a_channel_closes_its_open_problems(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    run(dsn, Settings(failures_before_problem=1, retry_waits_seconds=[]), transport=net.transport, clock=clock)
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] is None
+
+    # A paused channel is not polled, so nothing would ever close its problem.
+    pause(dsn, channel)
+
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] is not None

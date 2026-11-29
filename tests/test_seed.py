@@ -112,3 +112,11 @@ def test_a_file_the_database_refuses_leaves_the_known_items_as_they_were(db, dsn
         known(dsn, seed_folder)
 
     assert count(db, "known_item") == 3
+
+
+def test_a_value_the_database_refuses_stops_the_seed_and_names_the_file(db, dsn, seed_folder):
+    with open(seed_folder / "orgs.csv", "a") as f:
+        f.write("Corner Shop,shop,made up,\n")
+    with pytest.raises(SeedError, match="orgs.csv"):
+        seed(dsn, seed_folder)
+    assert count(db, "org") == 0

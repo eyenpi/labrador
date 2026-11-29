@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# lab: runs a labrador command on an environment's server, and prints what it printed.
+#   lab dev status
+#   lab dev evaluate
+#   lab dev add-channel "Lab One" github org/lab-one
+#   lab dev pause 12
+# A command that changes rows changes that environment, so ask before using it on prod.
+set -euo pipefail
+cd "$(dirname "$0")"
+env=${1:?usage: lab dev|prod command [argument ...]}
+shift
+[ $# -gt 0 ] || { echo "usage: lab dev|prod command [argument ...]" >&2; exit 2; }
+
+# The command travels as a script of its own, so names with spaces arrive whole.
+script=$(mktemp)
+trap 'rm -f "$script"' EXIT
+{
+    printf '#!/bin/bash\nexec labrador'
+    printf ' %q' "$@"
+    printf '\n'
+} > "$script"
+deploy/remote "$env" "$script"

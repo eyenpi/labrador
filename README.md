@@ -39,6 +39,7 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 | `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments |
 | `infra/put-keys <env> NAME ...` | Copies source keys from the keys file on this machine into Parameter Store |
 | `infra/put-seed <env>` | Copies the seed rows from this machine into the environment's private bucket |
+| `lab <env> <command>` | Runs a labrador command on the environment's server, for example `./lab dev status` or `./lab dev pause 12` |
 | `deploy/remote <env> <script>` | Runs a script on the environment's server through Session Manager. The servers have no SSH |
 
 Everything under `infra/` except `plan` changes AWS, so ask first.

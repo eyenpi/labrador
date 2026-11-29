@@ -42,43 +42,52 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
                 raise SeedError(f"{file}: no {kind} named {name}")
             return ids[kind][name]
 
-        for row in _rows(folder, "orgs.csv"):
-            ids["org"][row["name"]] = conn.execute(
-                "INSERT INTO org (name, kind) VALUES (%s, %s) RETURNING id",
-                (row["name"], row["kind"]),
-            ).fetchone()[0]
-        for row in _rows(folder, "people.csv"):
-            ids["person"][row["name"]] = conn.execute(
-                "INSERT INTO person (name) VALUES (%s) RETURNING id", (row["name"],)
-            ).fetchone()[0]
-        for row in _rows(folder, "affiliations.csv"):
-            conn.execute(
-                "INSERT INTO affiliation (person_id, org_id, from_date, until_date, source)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                (
-                    owner("person", row["person"], "affiliations.csv"),
-                    owner("org", row["org"], "affiliations.csv"),
-                    row["from"] or None,
-                    row["until"] or None,
-                    row["source"],
-                ),
-            )
-        for row in _rows(folder, "channels.csv"):
-            owner_id = owner(row["owner_kind"], row["owner"], "channels.csv")
-            conn.execute(
-                "INSERT INTO channel (org_id, person_id, connector, address, via, only_paths, paused)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (
-                    owner_id if row["owner_kind"] == "org" else None,
-                    owner_id if row["owner_kind"] == "person" else None,
-                    row["connector"],
-                    row["address"],
-                    row["via"] or None,
-                    row["only"].split() or None,
-                    # X channels are seeded as paused, until the one-dollar test.
-                    row["paused"] == "yes" or row["connector"] == "x",
-                ),
-            )
+        file = "orgs.csv"
+        try:
+            for row in _rows(folder, file):
+                ids["org"][row["name"]] = conn.execute(
+                    "INSERT INTO org (name, kind) VALUES (%s, %s) RETURNING id",
+                    (row["name"], row["kind"]),
+                ).fetchone()[0]
+            file = "people.csv"
+            for row in _rows(folder, file):
+                ids["person"][row["name"]] = conn.execute(
+                    "INSERT INTO person (name) VALUES (%s) RETURNING id", (row["name"],)
+                ).fetchone()[0]
+            file = "affiliations.csv"
+            for row in _rows(folder, file):
+                conn.execute(
+                    "INSERT INTO affiliation (person_id, org_id, from_date, until_date, source)"
+                    " VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        owner("person", row["person"], "affiliations.csv"),
+                        owner("org", row["org"], "affiliations.csv"),
+                        row["from"] or None,
+                        row["until"] or None,
+                        row["source"],
+                    ),
+                )
+            file = "channels.csv"
+            for row in _rows(folder, file):
+                owner_id = owner(row["owner_kind"], row["owner"], "channels.csv")
+                conn.execute(
+                    "INSERT INTO channel (org_id, person_id, connector, address, via, only_paths, paused)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        owner_id if row["owner_kind"] == "org" else None,
+                        owner_id if row["owner_kind"] == "person" else None,
+                        row["connector"],
+                        row["address"],
+                        row["via"] or None,
+                        row["only"].split() or None,
+                        # X channels are seeded as paused, until the one-dollar test.
+                        row["paused"] == "yes" or row["connector"] == "x",
+                    ),
+                )
+        except (psycopg.Error, KeyError) as refused:
+            # A value the tables do not take, or a column the file lacks.
+            reason = getattr(getattr(refused, "diag", None), "message_primary", None) or f"no column {refused}"
+            raise SeedError(f"{file}: {reason}") from None
         return {
             table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES
         }
