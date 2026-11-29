@@ -20,43 +20,54 @@ OWNERS = {"org": "orgs", "user": "users"}
 
 def poll(poll: Poll) -> Result:
     kind, _, name = poll.channel["address"].partition("/")
-    repos = _listed(poll, f"{OWNERS[kind]}/{name}/repos", sort="pushed", direction="desc")
+    repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
+    known = poll.known([f"gh:repo:{repo['full_name']}" for repo in repos])
     found = []
     for repo in repos:
         full_name = repo["full_name"]
-        found.append(
-            Found(
-                key=f"gh:repo:{full_name}",
-                address=repo["html_url"],
-                record=repo,
-                title=full_name,
-                text=_readme(poll, full_name),
-                published_at=_utc(repo["created_at"]),
-            )
-        )
-        for release in _listed(poll, f"repos/{full_name}/releases"):
-            found.append(
-                Found(
-                    key=f"gh:release:{full_name}@{release['tag_name']}",
-                    address=release["html_url"],
-                    record=release,
-                    # A release with no name goes by its tag, as on GitHub's own page.
-                    title=release["name"] or release["tag_name"],
-                    text=release["body"],
-                    published_at=_utc(release["published_at"]),
-                )
-            )
-    return Result(found=found)
+        # The README is read once, when the repository is new.
+        if f"gh:repo:{full_name}" not in known:
+            found.append(_repo(repo, _readme(poll, full_name)))
+        found += [_release(full_name, release) for release in _in_window(poll, f"repos/{full_name}/releases", "published_at")]
+    known |= poll.known([one.key for one in found])
+    return Result(found=[one for one in found if one.key not in known], seen=sorted(known))
 
 
-def _listed(poll: Poll, path: str, **params) -> list[dict]:
-    """A list from GitHub's API, a page at a time, until an empty page."""
+def _repo(repo: dict, readme: str | None) -> Found:
+    return Found(
+        key=f"gh:repo:{repo['full_name']}",
+        address=repo["html_url"],
+        record=repo,
+        title=repo["full_name"],
+        text=readme,
+        published_at=_utc(repo["created_at"]),
+    )
+
+
+def _release(full_name: str, release: dict) -> Found:
+    return Found(
+        key=f"gh:release:{full_name}@{release['tag_name']}",
+        address=release["html_url"],
+        record=release,
+        # A release with no name goes by its tag, as on GitHub's own page.
+        title=release["name"] or release["tag_name"],
+        text=release["body"],
+        published_at=_utc(release["published_at"]),
+    )
+
+
+def _in_window(poll: Poll, path: str, when: str, **params) -> list[dict]:
+    """The entries of a list whose time `when` is inside the window.
+
+    GitHub gives the list newest first, a page at a time. Paging stops at an empty
+    page or at a page whose last entry is past the window.
+    """
     entries = []
     for page in count(1):
         listed = json.loads(poll.get(f"{API}/{path}?" + urlencode({**params, "page": page}), bearer=poll.key).body)
-        if not listed:
+        entries += [entry for entry in listed if _utc(entry[when]) >= poll.since]
+        if not listed or _utc(listed[-1][when]) < poll.since:
             return entries
-        entries += listed
 
 
 def _readme(poll: Poll, full_name: str) -> str | None:

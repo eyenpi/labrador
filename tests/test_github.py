@@ -167,3 +167,71 @@ def test_a_repository_and_its_releases_become_items(db, dsn):
     assert count(db, "sighting") == 3
     # Every request went to GitHub's API, with the key.
     assert {net.sent_key[address] for address in net.requests} == {"Bearer made-up-token"}
+
+
+def test_only_the_window_is_read_and_paging_stops_at_a_page_that_ends_past_it(db, dsn):
+    add_channel(db, "github", "org/lab-one")
+    net = Net()
+    repos(
+        net,
+        "orgs/lab-one",
+        [repo("lab-one/fresh", "2026-11-28T10:00:00Z"), repo("lab-one/busy", "2026-11-23T10:00:00Z")],
+        # Made years ago, pushed inside the window.
+        [repo("lab-one/old-but-pushed", "2026-11-22T13:00:00Z", created="2023-02-01T00:00:00Z"),
+         repo("lab-one/quiet", "2026-11-21T10:00:00Z")],
+        [repo("lab-one/quieter", "2026-11-01T10:00:00Z")],
+    )
+    for name in ("fresh", "busy", "old-but-pushed"):
+        put(net, f"{API}/repos/lab-one/{name}/readme", readme(f"lab-one/{name}", f"# {name}\n"))
+    releases(
+        net,
+        "lab-one/fresh",
+        [release("lab-one/fresh", "v3", "2026-11-28T09:00:00Z"), release("lab-one/fresh", "v2", "2026-11-25T09:00:00Z")],
+        # v1's tag was made before the window and the release published inside it.
+        [release("lab-one/fresh", "v1", "2026-11-22T13:00:00Z"), release("lab-one/fresh", "v0", "2026-11-10T09:00:00Z")],
+        [release("lab-one/fresh", "v-old", "2026-10-01T09:00:00Z")],
+    )
+    releases(net, "lab-one/busy", [release("lab-one/busy", "v9", "2026-11-20T09:00:00Z")])
+    releases(net, "lab-one/old-but-pushed")
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    assert sorted(items(db)) == [
+        "gh:release:lab-one/fresh@v1",
+        "gh:release:lab-one/fresh@v2",
+        "gh:release:lab-one/fresh@v3",
+        "gh:repo:lab-one/busy",
+        "gh:repo:lab-one/fresh",
+        "gh:repo:lab-one/old-but-pushed",
+    ]
+    assert items(db)["gh:repo:lab-one/old-but-pushed"]["published_at"] == datetime(2023, 2, 1, tzinfo=UTC)
+    # The page that ends past the window is the last one asked, for repositories and for releases.
+    assert net.asked(f"{API}/orgs/lab-one/repos?sort=pushed&direction=desc&page=3") == 0
+    assert net.asked(f"{API}/repos/lab-one/fresh/releases?page=3") == 0
+    # A repository pushed before the window is not looked into.
+    assert not [address for address in net.requests if "/repos/lab-one/quiet" in address]
+    assert polls(db) == [("ok", 6)]
+
+
+def test_a_second_poll_and_a_second_channel_add_nothing_and_do_not_read_a_readme_again(db, dsn):
+    org = add_channel(db, "github", "org/lab-one")
+    net, clock = Net(), Clock(NOON)
+    kit = repo("lab-one/model-kit", "2026-11-28T10:00:00Z")
+    repos(net, "orgs/lab-one", [kit])
+    # The same owner read as a user lists the same repository.
+    repos(net, "users/lab-one", [kit])
+    put(net, f"{API}/repos/lab-one/model-kit/readme", readme("lab-one/model-kit", "# Model Kit\n"))
+    releases(net, "lab-one/model-kit", [release("lab-one/model-kit", "v1", "2026-11-27T15:00:00Z")])
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    user = add_channel(db, "github", "user/lab-one")
+    clock.forward(days=1)
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    assert count(db, "item") == 2
+    assert net.asked(f"{API}/repos/lab-one/model-kit/readme") == 1
+    new = db.execute('SELECT channel_id, new_items FROM "fetch" ORDER BY id').fetchall()
+    assert sorted((p["channel_id"], p["new_items"]) for p in new) == [(org, 0), (org, 2), (user, 0)]
+    # Each channel that lists a thing has a sighting of it.
+    seen = db.execute("SELECT channel_id, count(*) AS n FROM sighting GROUP BY channel_id ORDER BY channel_id")
+    assert [(s["channel_id"], s["n"]) for s in seen] == [(org, 2), (user, 2)]
