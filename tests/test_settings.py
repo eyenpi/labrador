@@ -79,3 +79,18 @@ def test_a_connector_that_does_not_exist_can_not_be_switched_on(tmp_path):
     f.write_text('connectors_on = ["web", "gopher"]\n')
     with pytest.raises(ValueError):
         load(f)
+
+
+def test_a_share_of_gaps_that_is_no_share_is_refused():
+    # Outside 0 to 1 the database could not work out a usual gap, and every run would fail.
+    for wrong in (0, 1.5, -0.1):
+        with pytest.raises(ValueError):
+            Settings(quiet_usual_share=wrong)
+    assert Settings(quiet_usual_share=1).quiet_usual_share == 1
+
+
+def test_a_price_or_a_page_size_x_could_not_work_with_is_refused():
+    # A post that costs nothing would make the sum of a page fail, and X takes pages of 5 to 100 posts.
+    for wrong in ({"x_post_usd": 0}, {"x_post_usd": -0.005}, {"x_page_size": 4}, {"x_page_size": 101}):
+        with pytest.raises(ValueError):
+            Settings(**wrong)

@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Connector = Literal["web", "page", "openalex", "github", "huggingface", "x"]
 
@@ -57,7 +57,7 @@ class Settings(_Strict):
     quiet_needs_items: int = 5
     # A channel's usual gap is the gap that this share of its gaps stay under. With the
     # middle gap, a site that rests at weekends would look quiet after every long weekend.
-    quiet_usual_share: float = 0.9
+    quiet_usual_share: float = Field(0.9, gt=0, le=1)
     late_run_hours: float = 2
     # The port the status page listens on, on the server.
     status_port: int = 8080
@@ -68,12 +68,12 @@ class Settings(_Strict):
     # X's prices for reading, from its pricing page, docs.x.com/x-api/getting-started/pricing,
     # read on 2026-11-29. A read is charged for each post and each user in the answer, and a
     # thing asked for again in the same UTC day is not charged again.
-    x_post_usd: float = 0.005
+    x_post_usd: float = Field(0.005, gt=0)
     x_user_usd: float = 0.010
     # X lists no price for a request itself. The one-dollar test says whether an empty answer costs.
     x_request_usd: float = 0
     # Posts asked for in one page of a timeline. X gives at most 100.
-    x_page_size: int = 100
+    x_page_size: int = Field(100, ge=5, le=100)
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
     rate_limit_wait_seconds: float = 60
     # The time cap of one request.
