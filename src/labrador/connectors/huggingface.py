@@ -30,11 +30,19 @@ def poll(poll: Poll) -> Result:
     # An organisation name Hugging Face does not know gives an empty list.
     if not models:
         raise NothingFound(listing)
+    # A model's time is when its repository was made, which can be long before it goes
+    # public. So a model that was not in the list at the last poll is new whatever its
+    # time. The channel remembers the list for that.
+    memory = poll.channel["memory"]
+    last_list = memory.get("listed")
+    waiting = memory.get("failed", {})
     listed = {}
     for model in models:
         created = datetime.fromisoformat(model["createdAt"])
-        if created >= poll.since:
-            listed["hf:" + model["id"]] = (model, created)
+        key = "hf:" + model["id"]
+        appeared = last_list is not None and model["id"] not in last_list
+        if created >= poll.since or appeared or key in waiting:
+            listed[key] = (model, created)
 
     def item(one, text=None, error=None) -> Found:
         model, created = one
@@ -59,4 +67,6 @@ def poll(poll: Poll) -> Result:
             # A model with no card, or a card that is closed to us, is still a published thing.
             return item(one, error=f"{name} has no model card" if failure.status == 404 else str(failure))
 
-    return read_each(poll, listed, read, lambda key, one, error, cause: item(one, error=error), "model cards")
+    result = read_each(poll, listed, read, lambda key, one, error, cause: item(one, error=error), "model cards")
+    result.memory = {**result.memory, "listed": [model["id"] for model in models]}
+    return result

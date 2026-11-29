@@ -28,22 +28,34 @@ def poll(poll: Poll) -> Result:
         raise Failed(f"{poll.channel['address']} is not org/<name> or user/<login>")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
     known = poll.known([_repo_key(repo) for repo in repos])
+    # The repositories a first poll listed and could not finish. What a later poll finds in
+    # them still counts as found on the first poll.
+    unfinished = set(poll.channel["memory"].get("first_poll", [])) & {repo["full_name"] for repo in repos}
     found, failures, left = [], [], None
     for position, repo in enumerate(repos):
         full_name = repo["full_name"]
+        of_first_poll = poll.first or full_name in unfinished
         try:
             # The README is read once, when the repository is new.
             if _repo_key(repo) not in known:
-                found.append(_repo(repo, _readme(poll, full_name)))
+                found.append(_repo(repo, _readme(poll, full_name), of_first_poll))
             releases = _in_window(poll, f"repos/{full_name}/releases", "published_at")
-            found += [_release(full_name, release) for release in releases]
-        except HostLeft as host_left:
+            found += [_release(full_name, release, of_first_poll) for release in releases]
+            unfinished.discard(full_name)
+        except (KeyRefused, HostLeft) as stop:
+            if isinstance(stop, KeyRefused):
+                raise
             # The listing was read, so the poll is fine and keeps what it read.
-            left = f"{host_left}, and {len(repos) - position} repositories wait for the next poll"
+            left = f"{stop}, and {len(repos) - position} repositories wait for the next poll"
+            if poll.first:
+                unfinished |= {later["full_name"] for later in repos[position:]}
             break
-        except Failed as failure:
+        except Exception as fault:
             # What could not be read waits for the next poll, which reads the window again.
-            failures.append(str(failure))
+            # A fault nobody foresaw in one repository must not take the others with it.
+            failures.append(str(fault) if isinstance(fault, Failed) else f"{full_name}: {type(fault).__name__}: {fault}")
+            if of_first_poll:
+                unfinished.add(full_name)
     known |= poll.known([one.key for one in found])
     result = Result(found=[one for one in found if one.key not in known], seen=sorted(known))
     notes = [left] if left else []
@@ -52,6 +64,7 @@ def poll(poll: Poll) -> Result:
         result.failed = len(failures) == len(repos)
         notes.insert(0, f"{len(failures)} of {len(repos)} repositories could not be read, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
+    result.memory = {"first_poll": sorted(unfinished)} if unfinished else {}
     return result
 
 
@@ -59,8 +72,9 @@ def _repo_key(repo: dict) -> str:
     return f"gh:repo:{repo['full_name']}"
 
 
-def _repo(repo: dict, readme: str | None) -> Found:
+def _repo(repo: dict, readme: str | None, first_poll: bool) -> Found:
     return Found(
+        first_poll=first_poll,
         key=_repo_key(repo),
         address=repo["html_url"],
         record=repo,
@@ -70,8 +84,9 @@ def _repo(repo: dict, readme: str | None) -> Found:
     )
 
 
-def _release(full_name: str, release: dict) -> Found:
+def _release(full_name: str, release: dict, first_poll: bool) -> Found:
     return Found(
+        first_poll=first_poll,
         key=f"gh:release:{full_name}@{release['tag_name']}",
         address=release["html_url"],
         record=release,
@@ -91,6 +106,8 @@ def _in_window(poll: Poll, path: str, when: str, **params) -> list[dict]:
     entries = []
     for page in count(1):
         listed = json.loads(poll.get(f"{API}/{path}?" + urlencode({**params, "page": page}), bearer=poll.key).body)
+        # An entry with no time, such as a release that is still a draft, is not published yet.
+        listed = [entry for entry in listed if entry.get(when)]
         entries += [entry for entry in listed if _utc(entry[when]) >= poll.since]
         if not listed or _utc(listed[-1][when]) < poll.since:
             return entries

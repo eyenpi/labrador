@@ -13,11 +13,12 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
         reasons.append(f"The program runs {running}, and the commit that was pushed or shipped is {expected}.")
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TIME ZONE 'UTC'")
+        # Only a run of the commit that was pushed or shipped shows that this commit runs.
         last = conn.execute(
-            "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer'"
+            "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer' AND commit = %s", (expected,)
         ).fetchone()["at"]
         if last is None:
-            reasons.append("No run started by the timer has finished yet.")
+            reasons.append(f"No run started by the timer has finished on {expected} yet.")
         elif now - last > timedelta(hours=settings.late_run_hours):
             reasons.append(
                 f"The last run started by the timer finished at {last:%Y-%m-%d %H:%M UTC},"

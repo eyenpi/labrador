@@ -40,10 +40,10 @@ def url(path, lastmod=None):
     )
 
 
-def pages(net, *paths):
+def pages(net, *paths, head=PUBLISHED):
     """An article page at each path, each giving its own published date."""
     for path in paths:
-        net.put("https://lab.example" + path, article(path.strip("/").rsplit("/", 1)[-1], head=PUBLISHED))
+        net.put("https://lab.example" + path, article(path.strip("/").rsplit("/", 1)[-1], head=head))
 
 
 def test_the_addresses_under_the_paths_that_count_become_items_dated_by_their_pages(db, dsn):
@@ -96,7 +96,9 @@ def test_an_address_changed_before_the_window_is_not_read_and_one_with_no_date_i
         ),
         type="application/xml",
     )
-    pages(net, "/news/two-days", "/news/date-only", "/news/ten-days", "/news/no-date")
+    # Each page states a published time inside the window, two days before NOON.
+    recent = '<meta property="article:published_time" content="2026-11-27T10:00:00+00:00">'
+    pages(net, "/news/two-days", "/news/date-only", "/news/ten-days", "/news/no-date", head=recent)
 
     run(dsn, Settings(first_poll_days=7), transport=net.transport, clock=Clock(NOON))
 
@@ -239,3 +241,55 @@ def test_a_sitemap_an_index_names_that_can_not_be_read_fails_the_poll(db, dsn):
 
     poll = one(db, 'SELECT * FROM "fetch"')
     assert poll["status"] == "failed" and "404 from https://lab.example/sitemap-news.xml" in poll["error"]
+
+
+OLD = '<meta property="article:published_time" content="2024-01-10T09:00:00+00:00">'
+
+
+def test_an_old_article_whose_sitemap_date_moves_into_the_window_is_not_news(db, dsn):
+    sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    pages(net, "/news/new-model")
+    net.put("https://lab.example/news/from-2024", article("from-2024", head=OLD))
+    net.put(SITEMAP, urlset(url("/news/new-model", "2026-11-28T10:00:00.000Z"), url("/news/from-2024", "2024-01-12T10:00:00.000Z")), type="application/xml")
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    assert keys(db) == ["https://lab.example/news/new-model"]
+
+    # The site rewrites its sitemap dates, as real ones do in bulk.
+    net.put(SITEMAP, urlset(url("/news/new-model", "2026-11-30T10:00:00.000Z"), url("/news/from-2024", "2026-11-30T10:00:00.000Z")), type="application/xml")
+    for _ in range(2):
+        clock.forward(days=1)
+        run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # The page says it is from 2024, so it is not stored, and it is read once to learn that.
+    assert keys(db) == ["https://lab.example/news/new-model"]
+    assert net.asked("https://lab.example/news/from-2024") == 1
+    assert polls(db) == [("ok", 1), ("ok", 0), ("ok", 0)]
+
+
+def test_a_first_poll_does_not_store_a_page_that_states_a_date_before_its_reach(db, dsn):
+    sitemap_channel(db)
+    net = Net()
+    # The sitemap gives no dates at all.
+    net.put("https://lab.example/news/from-2024", article("from-2024", head=OLD))
+    pages(net, "/news/new-model")
+    net.put("https://lab.example/news/undated", article("undated"))
+    net.put(SITEMAP, urlset(url("/news/from-2024"), url("/news/new-model"), url("/news/undated")), type="application/xml")
+
+    run(dsn, Settings(first_poll_days=30), transport=net.transport, clock=Clock(NOON))
+
+    # A page that states no date can't be placed, so it is kept.
+    assert keys(db) == ["https://lab.example/news/new-model", "https://lab.example/news/undated"]
+
+
+def test_a_sitemap_address_that_can_not_be_read_as_one_is_left_out(db, dsn):
+    sitemap_channel(db)
+    net = Net()
+    pages(net, "/news/new-model")
+    broken = "<url>\n<loc>https://lab.example:80a/news/typo</loc>\n<lastmod>2026-11-28T10:00:00.000Z</lastmod>\n</url>\n"
+    net.put(SITEMAP, urlset(broken, url("/news/new-model", "2026-11-28T10:00:00.000Z")), type="application/xml")
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["https://lab.example/news/new-model"]
+    assert polls(db) == [("ok", 1)]
