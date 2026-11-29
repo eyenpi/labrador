@@ -55,6 +55,9 @@ class Settings(_Strict):
     quiet_factor: float = 3
     # A channel's usual gap is known once it has found this many items with a published time.
     quiet_needs_items: int = 5
+    # A channel's usual gap is the gap that this share of its gaps stay under. With the
+    # middle gap, a site that rests at weekends would look quiet after every long weekend.
+    quiet_usual_share: float = 0.9
     late_run_hours: float = 2
     # The port the status page listens on, on the server.
     status_port: int = 8080
