@@ -6,7 +6,7 @@ from datetime import datetime
 from itertools import count
 from urllib.parse import urlencode
 
-from labrador.http import Failed, KeyRefused
+from labrador.http import Failed, HostLeft, KeyRefused
 from labrador.poll import Found, Poll, Result
 
 API = "https://api.github.com"
@@ -28,8 +28,8 @@ def poll(poll: Poll) -> Result:
         raise Failed(f"{poll.channel['address']} is not org/<name> or user/<login>")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
     known = poll.known([_repo_key(repo) for repo in repos])
-    found, failures = [], []
-    for repo in repos:
+    found, failures, left = [], [], None
+    for position, repo in enumerate(repos):
         full_name = repo["full_name"]
         try:
             # The README is read once, when the repository is new.
@@ -37,15 +37,21 @@ def poll(poll: Poll) -> Result:
                 found.append(_repo(repo, _readme(poll, full_name)))
             releases = _in_window(poll, f"repos/{full_name}/releases", "published_at")
             found += [_release(full_name, release) for release in releases]
+        except HostLeft as host_left:
+            # The listing was read, so the poll is fine and keeps what it read.
+            left = f"{host_left}, and {len(repos) - position} repositories wait for the next poll"
+            break
         except Failed as failure:
             # What could not be read waits for the next poll, which reads the window again.
             failures.append(str(failure))
     known |= poll.known([one.key for one in found])
     result = Result(found=[one for one in found if one.key not in known], seen=sorted(known))
+    notes = [left] if left else []
     if failures:
         # The poll counts as failed only when no repository could be read.
         result.failed = len(failures) == len(repos)
-        result.error = f"{len(failures)} of {len(repos)} repositories could not be read, the first: {failures[0]}"
+        notes.insert(0, f"{len(failures)} of {len(repos)} repositories could not be read, the first: {failures[0]}")
+    result.error = ". ".join(notes) or None
     return result
 
 

@@ -58,6 +58,8 @@ class Poll:
     # The channel's row. channel["memory"] is what it remembered from its last poll.
     channel: dict
     settings: Settings
+    # When the poll started.
+    started: datetime
     # How far back a first poll reaches.
     since: datetime
     # Whether the channel has had no poll that worked yet.

@@ -76,7 +76,8 @@ def test_the_articles_a_listing_page_links_to_become_items(db, dsn, address):
     item = one(db, "SELECT * FROM item WHERE key = %s", "https://lab.example/blog/new-model")
     assert item["address"] == "https://lab.example/blog/new-model"
     assert item["title"] == "new-model"
-    assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, tzinfo=UTC), True)
+    # The page states its time, so the time is kept.
+    assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False)
     # The links as they came. The card's own words hold the only date some listings give.
     assert {"href": "/blog/new-model", "text": "Nov 27 new-model Short summary. Models"} in item["record"]["listing"]
     wide = one(db, "SELECT address, record FROM item WHERE key = %s", "https://lab.example/blog/fine-post")

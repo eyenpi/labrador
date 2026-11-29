@@ -73,7 +73,8 @@ def test_the_addresses_under_the_paths_that_count_become_items_dated_by_their_pa
         assert net.asked("https://lab.example" + path) == 0, path
     item = one(db, "SELECT * FROM item WHERE key = %s", "https://lab.example/news/new-model")
     assert item["title"] == "new-model"
-    assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, tzinfo=UTC), True)
+    # The page states its time, so the time is kept.
+    assert (item["published_at"], item["published_date_only"]) == (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False)
     assert item["record"] == {
         "sitemap": {"loc": "https://lab.example/news/new-model", "lastmod": "2026-11-28T10:00:00.000Z"}
     }

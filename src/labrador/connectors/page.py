@@ -4,7 +4,6 @@ The page is read again on each poll. A change in its text is a new item that hol
 the lines added and removed.
 """
 
-from datetime import timedelta
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -28,13 +27,11 @@ def poll(poll: Poll) -> Result:
     last = poll.channel["memory"].get("lines", [])
     if lines == last:
         return Result()
-    # The time we saw the change is the poll's start. Poll gives it only as since,
-    # which is the start less the first-poll reach.
-    seen = poll.since + timedelta(days=poll.settings.first_poll_days)
     return Result(
         found=[
             Found(
-                key=f"{web_key(address)}#{seen:%Y-%m-%dT%H:%M:%SZ}",
+                # The page address and the time we saw the change.
+                key=f"{web_key(address)}#{poll.started:%Y-%m-%dT%H:%M:%SZ}",
                 address=address,
                 record={},
                 title=title,

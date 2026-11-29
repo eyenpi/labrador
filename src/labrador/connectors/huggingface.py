@@ -4,7 +4,8 @@ import json
 from datetime import datetime
 from urllib.parse import urlencode
 
-from labrador.http import Failed, HostLeft, Skipped
+from labrador.article import read_each
+from labrador.http import Failed
 from labrador.poll import Found, NothingFound, Poll, Result
 
 SITE = "https://huggingface.co"
@@ -34,52 +35,28 @@ def poll(poll: Poll) -> Result:
         created = datetime.fromisoformat(model["createdAt"])
         if created >= poll.since:
             listed["hf:" + model["id"]] = (model, created)
-    known = poll.known(list(listed))
-    new = {key: one for key, one in listed.items() if key not in known}
-    # The cards that failed before, with a count for each. The rules are those of read_articles in article.py.
-    failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
-    result = Result(seen=sorted(known))
-    failures = []
-    for key, (model, created) in new.items():
-        name = model["id"]
-        before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
-        text, error = None, None
+
+    def item(one, text=None, error=None) -> Found:
+        model, created = one
+        return Found(
+            key="hf:" + model["id"],
+            address=f"{SITE}/{model['id']}",
+            record=model,
+            title=model["id"],
+            text=text,
+            published_at=created,
+            error=error,
+        )
+
+    def read(key, one) -> Found:
+        name = one[0]["id"]
         try:
-            text = poll.get(f"{SITE}/{name}/resolve/main/README.md").body.decode("utf-8", "replace")
-        except HostLeft as left:
-            # The cards not read yet wait for the next run, with no try used up.
-            result.failed, result.error = True, str(left)
-            break
-        except Skipped as skipped:
-            error = str(skipped)
+            return item(one, poll.get(f"{SITE}/{name}/resolve/main/README.md").body.decode("utf-8", "replace"))
         except Failed as failure:
             if failure.status is None:
                 # No answer came, so the card is not written and the next poll tries again.
-                failures.append(str(failure))
-                tries = before["tries"] + 1
-                if tries < poll.settings.article_tries:
-                    failed[key] = {"tries": tries, "first_poll": before["first_poll"]}
-                    continue
-                error = f"{failure}, on try {tries} of this card"
-            else:
-                # A model with no card, or a card that is closed to us, is still a published thing.
-                error = f"{name} has no model card" if failure.status == 404 else str(failure)
-        failed.pop(key, None)
-        result.found.append(
-            Found(
-                key=key,
-                address=f"{SITE}/{name}",
-                record=model,
-                title=name,
-                text=text,
-                published_at=created,
-                error=error,
-                first_poll=before["first_poll"],
-            )
-        )
-    if failures and not result.failed:
-        # A failed card counts against the channel only when every card failed.
-        result.failed = len(failures) == len(new)
-        result.error = f"{len(failures)} of {len(new)} model cards could not be read, the first: {failures[0]}"
-    result.memory = {"failed": failed} if failed else {}
-    return result
+                raise
+            # A model with no card, or a card that is closed to us, is still a published thing.
+            return item(one, error=f"{name} has no model card" if failure.status == 404 else str(failure))
+
+    return read_each(poll, listed, read, lambda key, one, error, cause: item(one, error=error), "model cards")

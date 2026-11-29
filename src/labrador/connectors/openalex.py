@@ -11,7 +11,8 @@ from urllib.parse import urlencode
 
 import feedparser
 
-from labrador.http import Failed, FetchError
+from labrador.article import read_each
+from labrador.http import Failed
 from labrador.poll import Found, Poll, Result
 
 # APIs are used under their own terms, so no robots rules. The key is optional, and it goes to OpenAlex only.
@@ -40,17 +41,14 @@ def poll(poll: Poll) -> Result:
             break
         page += 1
     # A work stored before gets a sighting and nothing more. arXiv is not asked about it again.
-    known = poll.known(list(works))
-    result = Result(seen=sorted(known))
-    for key, (address, work) in works.items():
-        if key in known:
-            continue
-        try:
-            result.found.append(_found(poll, key, address, work))
-        except FetchError as error:
-            # An item is never changed, so a paper whose abstract arXiv can't give now waits for the next poll.
-            result.failed, result.error = True, str(error)
-    return result
+    # A paper whose abstract arXiv can't give now is not written, and the next poll tries again.
+    return read_each(
+        poll,
+        works,
+        lambda key, one: _found(poll, key, *one),
+        lambda key, one, error, cause: _found(poll, key, *one, error=error),
+        "papers",
+    )
 
 
 def _since(poll: Poll) -> date:
@@ -65,10 +63,11 @@ def _since(poll: Poll) -> date:
     return (poll.since + timedelta(days=later)).date()
 
 
-def _found(poll: Poll, key: str, address: str, work: dict) -> Found:
+def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = None) -> Found:
+    """The work as an item. With an error given, arXiv is not asked and the abstract stays empty."""
     record = {"openalex": work}
     text = _abstract(work["abstract_inverted_index"])
-    if text is None and key.startswith("arxiv:"):
+    if text is None and key.startswith("arxiv:") and not error:
         entry = _arxiv(poll, key.removeprefix("arxiv:"))
         if entry:
             record["arxiv"] = entry
@@ -82,6 +81,7 @@ def _found(poll: Poll, key: str, address: str, work: dict) -> Found:
         # OpenAlex gives the day only.
         published_at=datetime.fromisoformat(work["publication_date"]).replace(tzinfo=timezone.utc),
         published_date_only=True,
+        error=error,
     )
 
 

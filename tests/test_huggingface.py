@@ -194,7 +194,7 @@ def test_after_the_tries_a_model_is_stored_without_its_card_and_a_poll_where_eve
     assert one(db, "SELECT first_poll FROM sighting")["first_poll"] is True
 
 
-def test_a_429_on_a_card_ends_the_poll_and_keeps_what_it_read(db, dsn):
+def test_a_429_on_a_card_leaves_the_poll_fine_and_keeps_what_it_read(db, dsn):
     add_channel(db, "huggingface", ORG)
     net, clock = Net(), Clock(NOON)
     listing(net, model("first"), model("flaky"), model("second"))
@@ -204,7 +204,8 @@ def test_a_429_on_a_card_ends_the_poll_and_keeps_what_it_read(db, dsn):
 
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
     assert keys(db) == ["hf:lab-one/first"]
-    assert polls(db) == [("failed", 1)]
+    # The listing was read, so a 429 after it leaves the poll fine.
+    assert polls(db) == [("ok", 1)]
     assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]
 
     # A 429 uses up no try: after more of them than the tries, the card is still read.

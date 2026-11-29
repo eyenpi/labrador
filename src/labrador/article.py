@@ -97,38 +97,80 @@ class Listed:
     date_only: bool = False
 
 
+class NoText(Failed):
+    """The page loaded and no text was found in it. The page is kept."""
+
+    def __init__(self, page, article: Article):
+        super().__init__(f"no text found in {page.address}")
+        self.page, self.article = page, article
+
+
 def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
     """Read the page of each listed article that is not stored yet.
 
     An article that can't be fetched is not written, and the next poll tries again.
     After the tries it is stored with the listing's own title and summary.
     """
+
+    def item(key, one: Listed, article: Article, page, error=None) -> Found:
+        return Found(
+            key=key,
+            address=one.address,
+            record=one.record,
+            title=one.title or article.title,
+            # Without the page's text, the listing's own summary stands in for it.
+            text=one.summary if error else article.text,
+            published_at=one.published or article.published,
+            published_date_only=one.date_only if one.published else article.date_only,
+            raw_page=page.body if page else None,
+            error=error,
+        )
+
+    def read(key, one: Listed) -> Found:
+        page = poll.get(one.address)
+        article = read_article(page.body, one.address)
+        if not article.text:
+            raise NoText(page, article)
+        return item(key, one, article, page)
+
+    def without(key, one: Listed, error: str, cause: Exception) -> Found:
+        return item(key, one, getattr(cause, "article", Article()), getattr(cause, "page", None), error)
+
+    return read_each(poll, listed, read, without, "articles")
+
+
+def read_each(poll: Poll, listed: dict, read, without, what: str) -> Result:
+    """Read each listed thing that is not stored yet, one request after the other.
+
+    listed is {key: thing}. read(key, thing) gives its Found. It may raise Skipped, when
+    the thing is left out on purpose, or Failed, when it could not be had now.
+    without(key, thing, error, cause) gives the Found that is stored when the thing itself
+    can't be had: at once when it was skipped, and after the tries when it failed.
+    what names the things in the poll's error.
+
+    The channel remembers the things that failed, with a count for each.
+    """
     known = poll.known(list(listed))
     new = {key: one for key, one in listed.items() if key not in known}
-    # The articles that failed before, with a count for each.
     failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
     result = Result(seen=sorted(known))
     worked, failures, left = 0, [], None
     for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
-        page, article, error = None, Article(), None
         try:
-            page = poll.get(one.address)
-            article = read_article(page.body, one.address)
-            if not article.text:
-                raise Failed(f"no text found in {one.address}")
+            found = read(key, one)
             worked += 1
         except Skipped as skipped:
-            # Skipped on purpose and stored. It is not an article that failed.
-            error = str(skipped)
+            # Skipped on purpose and stored. It is not a thing that failed.
+            found = without(key, one, str(skipped), skipped)
             worked += 1
         except HostLeft as host_left:
-            # The listing was read, so the poll is fine and keeps what it read. The articles
-            # not read wait for the next poll: no try used up, and still found on this poll.
+            # The listing was read, so the poll is fine and keeps what it read. What was
+            # not read waits for the next poll: no try used up, and still found on this poll.
             waiting = list(new)[position:]
             for later in waiting:
                 failed.setdefault(later, {"tries": 0, "first_poll": poll.first})
-            left = f"{host_left}, and {len(waiting)} articles wait for the next poll"
+            left = f"{host_left}, and {len(waiting)} {what} wait for the next poll"
             break
         except Failed as failure:
             failures.append(str(failure))
@@ -136,28 +178,15 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
             if tries < poll.settings.article_tries:
                 failed[key] = {"tries": tries, "first_poll": before["first_poll"]}
                 continue
-            error = f"{failure}, on try {tries} of this article"
+            found = without(key, one, f"{failure}, on try {tries}", failure)
         failed.pop(key, None)
-        result.found.append(
-            Found(
-                key=key,
-                address=one.address,
-                record=one.record,
-                title=one.title or article.title,
-                # Without the page's text, the listing's own summary stands in for it.
-                text=one.summary if error else article.text,
-                published_at=one.published or article.published,
-                published_date_only=one.date_only if one.published else article.date_only,
-                raw_page=page.body if page else None,
-                error=error,
-                first_poll=before["first_poll"],
-            )
-        )
+        found.first_poll = before["first_poll"]
+        result.found.append(found)
     notes = [left] if left else []
     if failures:
-        # A failed article counts against the channel only when every article failed.
+        # A thing that failed counts against the channel only when every one failed.
         result.failed = not worked
-        notes.insert(0, f"{len(failures)} of {len(failures) + worked} articles failed, the first: {failures[0]}")
+        notes.insert(0, f"{len(failures)} of {len(failures) + worked} {what} failed, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
     result.memory = {"failed": failed} if failed else {}
     return result

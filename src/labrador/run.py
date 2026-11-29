@@ -124,6 +124,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
             poll = Poll(
                 channel=channel,
                 settings=settings,
+                started=started,
                 since=started - timedelta(days=settings.first_poll_days),
                 first=first,
                 key=os.environ.get(connector.KEY) if connector.KEY else None,
