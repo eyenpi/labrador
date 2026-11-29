@@ -3,11 +3,10 @@
 import json
 import re
 from datetime import datetime
-from decimal import Decimal
 from urllib.parse import urlencode
 
 from labrador.http import Failed, HostLeft, KeyRefused
-from labrador.poll import Found, OutOfMoney, Poll, Purse, Result
+from labrador.poll import Found, OutOfMoney, Poll, Purse, Result, usd
 
 API = "https://api.x.com/2"
 # X's API is used under its own terms, with the app's own key.
@@ -45,11 +44,11 @@ def poll(poll: Poll) -> Result:
         raise Failed(f"{handle} is not an X handle")
     memory = dict(poll.channel["memory"])
     bill = _Bill(poll.settings, poll.purse)
+    lookup = "user_id" not in memory
     # A poll starts only when it can pay for the look-up it needs and for the least page.
-    if bill.page_size(lookup="user_id" not in memory) < LEAST_PAGE:
-        poll.purse.ran_out = True
+    if not bill.page_size(lookup):
         raise OutOfMoney(f"${poll.purse.left} is left, too little for a page of {LEAST_PAGE} posts")
-    if "user_id" not in memory:
+    if lookup:
         memory["user_id"] = _user_id(poll, handle, bill)
     # Posts a later poll did not reach for want of money come first. Then what is new.
     windows = [("owed", memory["owed"])] if "owed" in memory else []
@@ -60,16 +59,17 @@ def poll(poll: Poll) -> Result:
         for kind, window in windows:
             start = len(posts)
             done = _read(poll, bill, memory["user_id"], window, posts, authors)
-            read = posts[start:]
+            read = [one["id"] for one in posts[start:]]
             if read and kind == "new":
-                memory["last_post_id"] = _newest(read)
+                memory["last_post_id"] = max(read, key=int)
             if done:
-                memory.pop("owed") if kind == "owed" else None
+                if kind == "owed":
+                    del memory["owed"]
                 continue
             # The money ran out. A first poll keeps the history it read. A later poll owes the
             # posts between where the window began and the oldest one it read.
             if read and not poll.first:
-                memory["owed"] = {**window, "until_id": min((one["id"] for one in read), key=int)}
+                memory["owed"] = {**window, "until_id": min(read, key=int)}
             break
     except (Failed, HostLeft) as error:
         if not bill.answers:
@@ -98,8 +98,8 @@ class _Bill:
         self.purse = purse
         # The answers paid for.
         self.answers = 0
-        self._price = {"post": _usd(settings.x_post_usd), "user": _usd(settings.x_user_usd)}
-        self._request = _usd(settings.x_request_usd)
+        self._price = {"post": usd(settings.x_post_usd), "user": usd(settings.x_user_usd)}
+        self._request = usd(settings.x_request_usd)
         self._page_size = settings.x_page_size
         self._charged: set[tuple[str, str]] = set()
 
@@ -107,11 +107,15 @@ class _Bill:
         """The most posts the next page may ask for, so that it costs no more than the money left.
 
         It counts every post in the page as new, and its author too. With lookup, the look-up
-        of the account is paid for first.
+        of the account is paid for first. 0 when the money left can't pay for X's least page,
+        and then the purse has run out.
         """
         page = self._request + self._price["user"]
-        left = self.purse.left - (page if lookup else 0) - page
-        return min(self._page_size, max(int(left // self._price["post"]), 0))
+        size = min(self._page_size, int((self.purse.left - (page if lookup else 0) - page) // self._price["post"]))
+        if size < LEAST_PAGE:
+            self.purse.ran_out = True
+            return 0
+        return size
 
     def paid(self, posts: list[dict], users: list[dict]) -> None:
         """One answer: the request, and each post and user in it that this poll had not paid for."""
@@ -120,11 +124,6 @@ class _Bill:
         self._charged |= things
         self.purse.left -= cost
         self.answers += 1
-
-
-def _usd(setting: float) -> Decimal:
-    """A price from the settings, as an exact number of dollars."""
-    return Decimal(str(setting))
 
 
 def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, authors: dict) -> bool:
@@ -137,8 +136,7 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, auth
     token = None
     while True:
         size = bill.page_size()
-        if size < LEAST_PAGE:
-            poll.purse.ran_out = True
+        if not size:
             return False
         query = {
             "max_results": size,
@@ -152,17 +150,13 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, auth
         if token:
             query["pagination_token"] = token
         page = _get(poll, f"{API}/users/{user_id}/tweets?" + urlencode(query, safe=",:"))
-        users = page.get("includes", {}).get("users", [])
-        bill.paid(page.get("data", []), users)
-        posts += page.get("data", [])
+        found, users = page.get("data", []), page.get("includes", {}).get("users", [])
+        bill.paid(found, users)
+        posts += found
         authors |= {author["id"]: author for author in users}
         token = page.get("meta", {}).get("next_token")
         if not token:
             return True
-
-
-def _newest(posts: list[dict]) -> str:
-    return max((one["id"] for one in posts), key=int)
 
 
 def _user_id(poll: Poll, handle: str, bill: _Bill) -> str:

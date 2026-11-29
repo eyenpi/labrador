@@ -55,6 +55,11 @@ class NothingFound(Exception):
         self.page = page
 
 
+def usd(setting: float) -> Decimal:
+    """A sum of dollars from the settings, as an exact number."""
+    return Decimal(str(setting))
+
+
 class OutOfMoney(Exception):
     """The money left can't pay for a poll's first request, so the poll asked nothing."""
 
@@ -62,8 +67,9 @@ class OutOfMoney(Exception):
 class Purse:
     """The money a paid connector may still spend in this run. One poll at a time spends from it."""
 
-    def __init__(self, left: Decimal):
-        self.left = left
+    def __init__(self, limit: Decimal, spent: Decimal):
+        self.limit = limit
+        self.left = limit - spent
         # Whether a poll stopped because the money left could not pay for its next request.
         self.ran_out = False
         self._lock = threading.Lock()

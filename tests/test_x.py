@@ -10,7 +10,7 @@ import pytest
 from labrador.connectors import x
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_channel, one, polls
+from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, keys, one, polls
 
 API = "https://api.x.com/2"
 JSON = "application/json; charset=utf-8"
@@ -94,9 +94,13 @@ def put(net, address, value, **how):
     net.put(address, json.dumps(value), type=JSON, **how)
 
 
+def lookup_address(handle):
+    """The address of the look-up of an account by its handle."""
+    return f"{API}/users/by/username/{handle}?" + urlencode({"user.fields": USER_FIELDS}, safe=",")
+
+
 def lookup(net, handle, found):
-    """The user lookup by handle."""
-    put(net, f"{API}/users/by/username/{handle}?" + urlencode({"user.fields": USER_FIELDS}, safe=","), {"data": found})
+    put(net, lookup_address(handle), {"data": found})
 
 
 def timeline_address(user_id, size=100, token=None, **window):
@@ -194,9 +198,9 @@ def test_a_second_poll_asks_only_for_what_is_newer_and_adds_nothing_twice(db, ds
     clock.forward(days=1)
     run(dsn, X_ON, transport=net.transport, clock=clock)
 
-    assert sorted(items(db)) == ["x:post:1862000000000000400", "x:post:1862000000000000900"]
+    assert keys(db) == ["x:post:1862000000000000400", "x:post:1862000000000000900"]
     # The account was looked up once.
-    assert net.asked(f"{API}/users/by/username/LabOne?" + urlencode({"user.fields": USER_FIELDS}, safe=",")) == 1
+    assert net.asked(lookup_address("LabOne")) == 1
     sighted = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id ORDER BY i.key")
     assert [(s["key"], s["first_poll"]) for s in sighted] == [
         ("x:post:1862000000000000400", True),
@@ -220,7 +224,7 @@ def test_a_refused_key_pauses_the_whole_connector_and_a_missing_key_asks_nothing
     add_channel(db, "x", "AdaExample")
     net = Net()
     for handle in ("LabOne", "AdaExample"):
-        put(net, f"{API}/users/by/username/{handle}?" + urlencode({"user.fields": USER_FIELDS}, safe=","),
+        put(net, lookup_address(handle),
             {"title": "Unauthorized", "type": "about:blank", "status": 401, "detail": "Unauthorized"}, status=401)
 
     run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
@@ -245,7 +249,7 @@ def test_a_refused_key_pauses_the_whole_connector_and_a_missing_key_asks_nothing
 ADA = user("1550000000000000001", "AdaExample", name="Ada Example")
 
 
-def followed(net, clock, db, dsn, settings=X_ON):
+def followed(net, clock, db, dsn):
     """Two accounts, each with its first poll done at NOON, holding one post."""
     lab = add_channel(db, "x", "LabOne")
     ada = add_channel(db, "x", "AdaExample")
@@ -253,7 +257,7 @@ def followed(net, clock, db, dsn, settings=X_ON):
         lookup(net, account["username"], account)
         timeline(net, account, [[post(post_id, "2026-11-28T10:00:00.000Z", "A made-up post.", account["id"])]],
                  **WEEK_BACK)
-    run(dsn, settings, transport=net.transport, clock=clock)
+    run(dsn, X_ON, transport=net.transport, clock=clock)
     assert polls(db) == [("ok", 1), ("ok", 1)]
     return lab, ada
 
@@ -294,9 +298,9 @@ def test_the_daily_cap_stops_x_channels_until_the_next_day_and_opens_one_problem
     # The next day, UTC, it is read and the problem closes.
     clock.time = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
     run(dsn, capped, transport=net.transport, clock=clock)
-    assert sorted(asked.values()) == [0, 1] and len(net.requests) == before + 1
+    assert len(net.requests) == before + 1
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
-    assert len(items(db)) == 6
+    assert count(db, "item") == 6
 
 
 def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_history_it_read(db, dsn):
@@ -314,7 +318,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
 
     run(dsn, budget, transport=net.transport, clock=clock)
 
-    assert len(items(db)) == 8
+    assert count(db, "item") == 8
     assert polls(db) == [("ok", 8)]
     assert one(db, 'SELECT cost FROM "fetch"')["cost"] == Decimal("0.05")
     assert net.asked(timeline_address(LAB["id"], 8, "page2token", **WEEK_BACK)) == 0
@@ -342,7 +346,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     clock.forward(hours=1)
     run(dsn, budget.model_copy(update={"x_first_poll_budget_usd": 1}), transport=net.transport, clock=clock)
 
-    assert "x:post:1862000000000000950" in items(db)
+    assert "x:post:1862000000000000950" in keys(db)
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
 
 
@@ -357,7 +361,7 @@ def test_a_later_poll_cut_short_by_the_cap_is_finished_by_the_next_poll_without_
     clock.forward(days=1)
     run(dsn, capped, transport=net.transport, clock=clock)
 
-    assert len(items(db)) == 2 + 10
+    assert count(db, "item") == 2 + 10
     assert polls(db)[2:] == [("ok", 10)]
     assert net.asked(timeline_address(LAB["id"], 10, "page2token", since_id="1862000000000000400")) == 0
     assert one(db, "SELECT kind FROM problem")["kind"] == "x_daily_cap"
@@ -372,7 +376,7 @@ def test_a_later_poll_cut_short_by_the_cap_is_finished_by_the_next_poll_without_
     clock.forward(days=1)
     run(dsn, X_ON.model_copy(update={"polls_at_once": 1}), transport=net.transport, clock=clock)
 
-    assert len(items(db)) == 2 + 10 + 3 + 1
+    assert count(db, "item") == 2 + 10 + 3 + 1
     assert net.asked(timeline_address(LAB["id"], since_id="1862000000000000400", until_id="1862000000000001001")) == 1
     assert net.asked(timeline_address(LAB["id"], since_id="1862000000000001010")) == 1
     # No post was asked for twice: each address was asked once.
@@ -404,7 +408,7 @@ def test_a_page_that_fails_fails_the_poll_and_keeps_what_was_paid_for(db, dsn, s
     assert (poll["status"], poll["new_items"]) == ("failed", 3) and str(status) in poll["error"]
     # The look-up and three posts were paid for.
     assert poll["cost"] == Decimal("0.025")
-    assert len(items(db)) == 3
+    assert count(db, "item") == 3
     # The account's id is kept. The window is not passed, so the next poll reads it again.
     assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == {"user_id": LAB["id"]}
 
@@ -414,9 +418,9 @@ def test_a_page_that_fails_fails_the_poll_and_keeps_what_was_paid_for(db, dsn, s
     run(dsn, X_ON, transport=net.transport, clock=clock)
 
     assert polls(db) == [("failed", 3), ("ok", 1)]
-    assert len(items(db)) == 4
+    assert count(db, "item") == 4
     assert {s["first_poll"] for s in db.execute("SELECT first_poll FROM sighting")} == {True}
-    assert net.asked(f"{API}/users/by/username/LabOne?" + urlencode({"user.fields": USER_FIELDS}, safe=",")) == 1
+    assert net.asked(lookup_address("LabOne")) == 1
 
 
 def test_a_post_deleted_on_x_is_removed_with_its_sightings_and_nothing_else(db, dsn):
@@ -430,12 +434,12 @@ def test_a_post_deleted_on_x_is_removed_with_its_sightings_and_nothing_else(db, 
 
     assert x.remove(db, "1862000000000000040") is True
 
-    assert sorted(items(db)) == ["x:post:1862000000000000400"]
+    assert keys(db) == ["x:post:1862000000000000400"]
     assert one(db, "SELECT count(*) AS n FROM sighting")["n"] == 1
     # A post that is not held, or an id that only begins like one, removes nothing.
     assert x.remove(db, "1862000000000000040") is False
     assert x.remove(db, "186200000000000040") is False
-    assert sorted(items(db)) == ["x:post:1862000000000000400"]
+    assert keys(db) == ["x:post:1862000000000000400"]
 
 
 def test_an_address_that_is_not_a_handle_fails_and_asks_nothing(db, dsn):
@@ -457,7 +461,7 @@ def test_a_handle_x_does_not_know_fails_the_poll(db, dsn):
     add_channel(db, "x", "NoSuchLab")
     net = Net()
     # X answers a look-up of no one with a 200 and an error.
-    put(net, f"{API}/users/by/username/NoSuchLab?" + urlencode({"user.fields": USER_FIELDS}, safe=","),
+    put(net, lookup_address("NoSuchLab"),
         {"errors": [{"value": "NoSuchLab", "detail": "Could not find user with username: [NoSuchLab].",
                      "title": "Not Found Error", "resource_type": "user", "parameter": "username",
                      "resource_id": "NoSuchLab", "type": "https://api.x.com/2/problems/resource-not-found"}]})

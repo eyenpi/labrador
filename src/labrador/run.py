@@ -7,7 +7,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import timedelta, timezone
-from decimal import Decimal
 from urllib.parse import urlsplit
 
 import psycopg
@@ -18,7 +17,7 @@ from labrador import problems
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
-from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result
+from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result, usd
 
 
 log = logging.getLogger("labrador")
@@ -66,7 +65,7 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
                 continue
             channels.append(channel)
         fetcher = Fetcher(settings, clock, transport)
-        x_purses = _x_purses(conn, settings, now) if "x" in settings.connectors_on else {}
+        x_purses = _x_purses(conn, settings, now) if any(c["connector"] == "x" for c in channels) else {}
         # The connectors whose key was refused in this run, and a lock so one poll says so.
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
@@ -78,7 +77,7 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
                 poll.result()
         for first, purse in x_purses.items():
             if purse.ran_out:
-                _write_out_of_money(conn, first, purse, settings, now)
+                _write_out_of_money(conn, first, purse, now)
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 
@@ -100,27 +99,22 @@ def _x_purses(conn, settings, now) -> dict[bool, Purse]:
         (day, "ok"),
     ).fetchone()
     return {
-        True: Purse(_usd(settings.x_first_poll_budget_usd) - spent["first"]),
-        False: Purse(_usd(settings.x_daily_cap_usd) - spent["day"]),
+        True: Purse(usd(settings.x_first_poll_budget_usd), spent["first"]),
+        False: Purse(usd(settings.x_daily_cap_usd), spent["day"]),
     }
 
 
-def _usd(setting: float) -> Decimal:
-    return Decimal(str(setting))
-
-
-def _write_out_of_money(conn, first, purse, settings, now):
+def _write_out_of_money(conn, first, purse, now):
     """X stopped a poll for want of money. One problem says so."""
+    spent = f"X has spent ${purse.limit - purse.left:.3f} of its ${purse.limit:.3f}"
     if first:
-        limit = _usd(settings.x_first_poll_budget_usd)
-        what = f"X has spent ${limit - purse.left:.3f} of its ${limit:.3f} budget for first polls."
+        what = f"{spent} budget for first polls."
         to_try = (
             "Raise x_first_poll_budget_usd. Until then X channels that have had no first poll wait,"
             " and a first poll that was cut short keeps the history it read."
         )
     else:
-        limit = _usd(settings.x_daily_cap_usd)
-        what = f"X has spent ${limit - purse.left:.3f} of its ${limit:.3f} cap for {now:%Y-%m-%d}, UTC."
+        what = f"{spent} cap for {now:%Y-%m-%d}, UTC."
         to_try = (
             "Nothing: X channels wait and start again by themselves the next day, UTC."
             " If X reaches its cap often, raise x_daily_cap_usd."
@@ -185,7 +179,8 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
         asked = True
         return page
 
-    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn, purse or nullcontext():
+    # A poll that waits for the purse holds no connection while it waits.
+    with purse or nullcontext(), psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         before = purse.left if purse else 0
 
         def cost():
