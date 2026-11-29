@@ -1,0 +1,113 @@
+"""OpenAlex: papers by lab and by followed author.
+
+A channel's address is an OpenAlex id. I... is an institution and A... is an author.
+When OpenAlex has no abstract, the connector asks arXiv for it by the paper's id.
+"""
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+import feedparser
+
+from labrador.http import Failed, FetchError
+from labrador.poll import Found, Poll, Result
+
+# APIs are used under their own terms, so no robots rules. The key is optional, and it goes to OpenAlex only.
+HOSTS = ("api.openalex.org", "export.arxiv.org")
+ROBOTS = False
+KEY = "OPENALEX_KEY"
+
+# The works of an institution, with the units under it, or of an author.
+FILTERS = {"I": "authorships.institutions.lineage", "A": "authorships.author.id"}
+# OpenAlex's largest page. It is the API's limit, not ours.
+PAGE = 100
+
+
+def poll(poll: Poll) -> Result:
+    owner = poll.channel["address"]
+    if not re.fullmatch(r"[IA]\d+", owner):
+        raise Failed(f"{owner} is not an OpenAlex institution or author id")
+    listing = f"https://api.openalex.org/works?filter={FILTERS[owner[0]]}:{owner},from_publication_date:{_since(poll)}"
+    works, page = {}, 1
+    while True:
+        results = json.loads(poll.get(f"{listing}&per_page={PAGE}&page={page}", bearer=poll.key).body)["results"]
+        for work in results:
+            key, address = _key(work)
+            works.setdefault(key, (address, work))
+        if len(results) < PAGE:
+            break
+        page += 1
+    # A work stored before gets a sighting and nothing more. arXiv is not asked about it again.
+    known = poll.known(list(works))
+    result = Result(seen=sorted(known))
+    for key, (address, work) in works.items():
+        if key in known:
+            continue
+        try:
+            result.found.append(_found(poll, key, address, work))
+        except FetchError as error:
+            # An item is never changed, so a paper whose abstract arXiv can't give now waits for the next poll.
+            result.failed, result.error = True, str(error)
+    return result
+
+
+def _since(poll: Poll) -> date:
+    """The first day of the window.
+
+    A first poll reaches back first_poll_days. A later poll reads the OpenAlex window
+    again, and never further back than a first poll reaches.
+    """
+    settings = poll.settings
+    # poll.since is first_poll_days before the poll started. A shorter window starts later.
+    later = 0 if poll.first else max(0, settings.first_poll_days - settings.openalex_window_days)
+    return (poll.since + timedelta(days=later)).date()
+
+
+def _found(poll: Poll, key: str, address: str, work: dict) -> Found:
+    record = {"openalex": work}
+    text = _abstract(work["abstract_inverted_index"])
+    if text is None and key.startswith("arxiv:"):
+        entry = _arxiv(poll, key.removeprefix("arxiv:"))
+        if entry:
+            record["arxiv"] = entry
+            text = " ".join(entry["summary"].split())
+    return Found(
+        key=key,
+        address=address,
+        record=record,
+        title=work["title"],
+        text=text,
+        # OpenAlex gives the day only.
+        published_at=datetime.fromisoformat(work["publication_date"]).replace(tzinfo=timezone.utc),
+        published_date_only=True,
+    )
+
+
+def _key(work: dict) -> tuple[str, str]:
+    """arxiv:<id> if the work has one, else doi:<doi>, else openalex:<id>. With the address each stands for."""
+    arxiv = work["ids"].get("arxiv")
+    if arxiv:
+        return "arxiv:" + arxiv.split("/abs/", 1)[1], arxiv
+    if work["doi"]:
+        return "doi:" + work["doi"].removeprefix("https://doi.org/"), work["doi"]
+    return "openalex:" + work["id"].removeprefix("https://openalex.org/"), work["id"]
+
+
+def _abstract(index: dict | None) -> str | None:
+    """OpenAlex keeps an abstract as each word with the places it stands in."""
+    if not index:
+        return None
+    return " ".join(word for _, word in sorted((at, word) for word, ats in index.items() for at in ats))
+
+
+def _arxiv(poll: Poll, arxiv_id: str) -> dict | None:
+    """arXiv's own record of the paper, or None when arXiv has no paper by that id."""
+    page = poll.get(
+        "https://export.arxiv.org/api/query?" + urlencode({"id_list": arxiv_id}),
+        pause=poll.settings.arxiv_pause_seconds,
+    )
+    entries = feedparser.parse(page.body).entries
+    # Without the times feedparser worked out itself, which are not part of the record.
+    return {name: value for name, value in entries[0].items() if not name.endswith("_parsed")} if entries else None
