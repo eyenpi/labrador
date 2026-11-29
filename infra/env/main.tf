@@ -295,7 +295,7 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:${var.github_may_ship_from}"]
+      values   = ["${var.github_subject}:${var.github_may_ship_from}"]
     }
   }
 }
