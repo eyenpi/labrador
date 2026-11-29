@@ -250,3 +250,21 @@ def test_items_with_no_text_and_items_with_no_published_time_for_each_connector(
         "  github: 1 item, 1 with no text, 0 with no published time",
         "  huggingface: no items",
     ]
+
+
+def test_a_known_event_is_found_under_the_key_its_connector_gives_and_on_a_watched_page(db, dsn, seed_folder):
+    papers = add_channel(db, "openalex", "I123")
+    pages = add_channel(db, "page", "https://lab.example/docs/release-notes")
+    stored(db, papers, "arxiv:2611.00002", hours(30), date_only=True)
+    # A watched page's item is keyed by the page and the time we saw the change, and has no published time.
+    stored(db, pages, "https://lab.example/docs/release-notes#2026-11-28T12:00:00Z", None)
+    (seed_folder / "known_items.csv").write_text(
+        "list,event,title,date,primary_address,other_addresses\n"
+        "engineering,E1,Lab One writes a paper,2026-11-28,https://arxiv.org/abs/2611.00002v2,\n"
+        "engineering,E2,Lab One changes its API,2026-11-28,https://lab.example/docs/release-notes,\n"
+    )
+    known(dsn, seed_folder)
+
+    text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
+
+    assert section(text, "Known events found")[0] == "Known events found: 2 of 2, 1 with the right published date"

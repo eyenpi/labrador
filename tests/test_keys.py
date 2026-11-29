@@ -24,3 +24,28 @@ CASES = {
 @pytest.mark.parametrize("address", CASES)
 def test_one_fixed_form(address):
     assert web_key(address) == CASES[address]
+
+
+# The key an item has when a connector other than web finds the thing at this address.
+ITEM_KEYS = {
+    "https://arxiv.org/abs/2611.00002": "arxiv:2611.00002",
+    "https://arxiv.org/abs/2611.00002v3": "arxiv:2611.00002",
+    "https://arxiv.org/pdf/2611.00002": "arxiv:2611.00002",
+    "https://github.com/lab-one/tool": "gh:repo:lab-one/tool",
+    "https://github.com/lab-one/tool/": "gh:repo:lab-one/tool",
+    "https://github.com/lab-one/tool/releases/tag/v2.0": "gh:release:lab-one/tool@v2.0",
+    "https://huggingface.co/lab-one/model-seven": "hf:lab-one/model-seven",
+    "https://x.com/LabOne/status/1234567890": "x:post:1234567890",
+    "https://twitter.com/LabOne/status/1234567890": "x:post:1234567890",
+    # Any other address is a web page, in its fixed form.
+    "https://github.com/lab-one/tool/security/advisories": "https://github.com/lab-one/tool/security/advisories",
+    "https://huggingface.co/blog/lab-one/a-post": "https://huggingface.co/blog/lab-one/a-post",
+    "http://Lab.Example/news/post/?utm_source=x": "https://lab.example/news/post",
+}
+
+
+@pytest.mark.parametrize("address", ITEM_KEYS)
+def test_the_key_of_the_item_at_an_address_whichever_connector_finds_it(address):
+    from labrador.keys import item_key
+
+    assert item_key(address) == ITEM_KEYS[address]

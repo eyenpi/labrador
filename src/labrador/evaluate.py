@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.http import FetchError, Fetcher
-from labrador.keys import web_key
+from labrador.keys import item_key
 from labrador.poll import NothingFound, Poll
 from labrador.status import numbered, plain
 
@@ -64,10 +64,16 @@ def _known(conn, settings, now) -> list[str]:
     found, right, missed, other_date = 0, 0, [], []
     for event in events:
         addresses = [a for a in [event["primary_address"], *event["other_addresses"]] if a]
-        keys = [web_key(address) for address in addresses]
+        # The key the item has, whichever connector finds it. A watched page's items are
+        # keyed by the page and the time we saw each change, so the page itself counts too.
+        keys = [item_key(address) for address in addresses]
         stored = {
-            row["key"]: row["published_at"]
-            for row in conn.execute("SELECT key, published_at FROM item WHERE key = ANY(%s)", (keys,))
+            row["key"].split("#")[0] if row["key"] not in keys else row["key"]: row["published_at"]
+            for row in conn.execute(
+                "SELECT key, published_at FROM item WHERE key = ANY(%s) OR split_part(key, '#', 1) = ANY(%s)"
+                " ORDER BY first_seen_at DESC",
+                (keys, keys),
+            )
         }
         name = f'{event["list"]} {event["event"]}, {event["date"] or "no date"}, "{event["title"]}".'
         # The primary source first, then the other addresses in their order.
