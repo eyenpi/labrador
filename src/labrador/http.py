@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
+
+from labrador.robots import Rules
 
 # The name robots rules know us by.
 AGENT = "labrador"
@@ -64,7 +65,7 @@ class Fetcher:
         self._left: set[str] = set()
         # Keys a source has refused in this run. They are not sent again.
         self._refused: set[str] = set()
-        self._robots: dict[str, RobotFileParser | Failed] = {}
+        self._robots: dict[str, Rules | Failed] = {}
         self._last_asked: dict[str, datetime] = {}
 
     def get(
@@ -87,7 +88,7 @@ class Fetcher:
             host = _host(urlsplit(address).hostname or "")
             if host not in allowed:
                 raise Skipped(f"{address} is on {host}, which this channel may not ask")
-            if robots and not self._robots_for(address, hosts).can_fetch(AGENT, address):
+            if robots and not self._robots_for(address, hosts).allows(address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
             with self._one_at_a_time(host):
                 response, body = self._ask(address, host, bearer, pause)
@@ -100,15 +101,14 @@ class Fetcher:
         with self._guard:
             return self._locks.setdefault(name, threading.Lock())
 
-    def _robots_for(self, address: str, hosts: set[str]) -> RobotFileParser:
+    def _robots_for(self, address: str, hosts: set[str]) -> Rules:
         """The robots rules of the address's site, read once in a run."""
         site = "{0.scheme}://{0.netloc}".format(urlsplit(address))
         with self._one_at_a_time("robots of " + site):
             if site not in self._robots:
-                rules = RobotFileParser()
                 try:
                     page = self.get(site + "/robots.txt", hosts=hosts)
-                    rules.parse(page.body.decode("utf-8", "replace").splitlines())
+                    rules = Rules(page.body.decode("utf-8", "replace"), AGENT)
                 except HostLeft:
                     # A 429 is not an answer about the rules. The host is left, and nothing is decided.
                     raise
@@ -117,9 +117,9 @@ class Fetcher:
                     # Anything else and the rules are not known, which is a failure.
                     status = getattr(error, "status", None)
                     if status in (401, 403):
-                        rules.parse(["User-agent: *", "Disallow: /"])
+                        rules = Rules("User-agent: *\nDisallow: /", AGENT)
                     elif status is not None:
-                        rules.parse([])
+                        rules = Rules("", AGENT)
                     else:
                         rules = Failed(f"robots.txt could not be read: {error}")
                 self._robots[site] = rules

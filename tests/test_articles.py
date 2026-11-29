@@ -290,3 +290,67 @@ def test_a_page_whose_body_can_not_be_decoded_is_that_articles_failure_only(db, 
 
     assert keys(db) == [FINE]
     assert polls(db) == [("ok", 1)]
+
+
+def test_an_article_page_that_breaks_the_reader_is_that_articles_failure_only(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    # A date no calendar holds once it is moved to UTC.
+    odd = '<meta property="article:published_time" content="0001-01-01T00:00:00+01:00">'
+    lab(net, post(net, "/news/new-model", published=None, head=odd), post(net, "/news/fine", "A fine post"))
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # The page's text is fine. Only its date can't be read, so it is stored with no date.
+    assert keys(db) == [FINE, POST]
+    assert one(db, "SELECT published_at FROM item WHERE key = %s", POST)["published_at"] is None
+    assert polls(db) == [("ok", 2)]
+
+
+def test_an_error_nobody_foresaw_while_reading_one_article_counts_as_a_try_of_that_article(db, dsn, monkeypatch):
+    import labrador.article
+
+    real = labrador.article.read_article
+
+    def breaks_on_one(body, address):
+        if address == POST:
+            raise RecursionError("a made-up fault deep in a library")
+        return real(body, address)
+
+    monkeypatch.setattr(labrador.article, "read_article", breaks_on_one)
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+
+    for _ in range(3):
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+
+    # The other article is stored at once, and the broken one after its three tries. In the
+    # two later polls it is the only new article, so every article of those polls failed.
+    assert polls(db) == [("ok", 1), ("failed", 0), ("failed", 1)]
+    stored = one(db, "SELECT text, error FROM item WHERE key = %s", POST)
+    assert stored["text"] == "Short summary." and "RecursionError" in stored["error"]
+
+
+def test_an_article_from_a_first_poll_stays_marked_so_when_another_channel_stores_it_first(db, dsn):
+    first = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.put(POST, status=500)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)   # the first poll: POST waits
+
+    # Another channel, which has polled before, stores POST in between.
+    second = add_web_channel(db, "https://lab.example/research/feed.xml")
+    db.execute("UPDATE channel SET last_ok_at = %s WHERE id = %s", (NOON, second))
+    net.put("https://lab.example/research/feed.xml", rss(post(net, "/news/new-model")), type="application/rss+xml")
+    clock.forward(hours=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    marks = db.execute(
+        "SELECT s.channel_id, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id WHERE i.key = %s", (POST,)
+    ).fetchall()
+    assert {m["channel_id"]: m["first_poll"] for m in marks} == {first: True, second: False}

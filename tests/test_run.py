@@ -300,3 +300,19 @@ def test_two_polls_that_store_the_same_new_things_in_another_order_both_work(db,
         run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
         assert [p["status"] for p in db.execute('SELECT status FROM "fetch"')] == ["ok", "ok"]
     assert count(db, "item") == 4 and count(db, "sighting") == 8
+
+
+def test_a_nul_character_in_a_key_an_address_or_an_error_is_cleaned_and_the_poll_is_stored(db, dsn, monkeypatch):
+    def nul(poll):
+        found = Found(key="gh:repo:lab-one/a\x00b", address="https://github.example/a\x00b", record={}, error="odd\x00 answer")
+        return Result(found=[found], error="1 of 1 odd\x00 things")
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(nul))
+    add_channel(db, "github", "org/lab-one")
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT status, error FROM "fetch"')
+    assert (poll["status"], poll["error"]) == ("ok", "1 of 1 odd things")
+    item = one(db, "SELECT key, address, error FROM item")
+    assert (item["key"], item["address"], item["error"]) == ("gh:repo:lab-one/ab", "https://github.example/ab", "odd answer")

@@ -230,8 +230,8 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (key) DO NOTHING RETURNING id",
                 (
-                    found.key,
-                    found.address,
+                    _clean(found.key),
+                    _clean(found.address),
                     _clean(found.title),
                     _clean(found.text),
                     found.published_at,
@@ -239,12 +239,12 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                     ended,
                     Jsonb(_clean(found.record)),
                     found.raw_page,
-                    found.error,
+                    _clean(found.error),
                 ),
             ).fetchone()
             new += row is not None
-        sightings = [(f.key, first if f.first_poll is None else f.first_poll) for f in result.found]
-        sightings += [(key, first) for key in result.seen]
+        sightings = [(_clean(f.key), first if f.first_poll is None else f.first_poll) for f in result.found]
+        sightings += [(key, first or key in result.seen_on_first_poll) for key in result.seen]
         conn.cursor().executemany(
             "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll)"
             " SELECT id, %s, %s, %s FROM item WHERE key = %s ON CONFLICT DO NOTHING",
@@ -259,7 +259,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                 ended,
                 "failed" if result.failed else "ok",
                 new,
-                result.error,
+                _clean(result.error),
                 result.cost,
                 result.kept_page,
             ),
@@ -288,7 +288,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                 conn,
                 problems.CHANNEL_FAILING,
                 channel_id=channel["id"],
-                what=result.error,
+                what=_clean(result.error),
                 since=first_failure,
                 times=failures,
                 to_try="Look at the address by hand. If it has moved, change the channel's address."
