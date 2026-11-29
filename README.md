@@ -6,7 +6,7 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the nine tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, X), the status command, and the dev environment on AWS.
+Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is switched off), the problems and the status page, the evaluation, and the dev environment on AWS. Prod and `ship` come next.
 
 ## Commands
 
@@ -24,6 +24,11 @@ The program is one command.
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It reads each feed that is on now, and changes nothing in the database |
+| `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
+| `labrador add-channel <owner> <connector> <address>` | Adds a place to fetch for an org or a person. A web channel also takes `--via feed`, `sitemap` or `listing`, and a sitemap takes `--only` with the paths that count |
+| `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
+| `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD` |
+| `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
 
@@ -43,6 +48,13 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 | `deploy/remote <env> <script>` | Runs a script on the environment's server through Session Manager. The servers have no SSH |
 
 Everything under `infra/` except `plan` changes AWS, so ask first.
+
+## The status page
+
+The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
+
+- `infra/tf dev output status_page` prints its address.
+- The browser asks for a name and a password. Any name works. The password is in Parameter Store, and this prints it: `aws ssm get-parameter --profile labrador --with-decryption --name /labrador/dev/STATUS_PASSWORD --query Parameter.Value --output text`
 
 ## Where things are
 
