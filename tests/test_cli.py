@@ -41,5 +41,5 @@ def test_check_from_the_command_line_prints_the_reasons_and_ends_with_an_error_c
     out = capsys.readouterr().out
     assert out.startswith("labrador 3f2c1ab")
     assert "check: The program runs 3f2c1ab, and the commit that was pushed or shipped is 0000000." in out
-    assert "check: No run started by the timer has finished yet." in out
+    assert "check: No run started by the timer has finished on 0000000 yet." in out
     assert out.rstrip().endswith("check: failed")

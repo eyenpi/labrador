@@ -8,19 +8,25 @@ shift
 [ $# -gt 0 ] || { echo "Name the keys to copy, for example GITHUB_TOKEN OPENALEX_KEY" >&2; exit 2; }
 export AWS_PROFILE=${AWS_PROFILE:-labrador}
 file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
+[ -r "$file" ] || { echo "infra/put-keys: the keys file $file can't be read" >&2; exit 1; }
+
+# A value goes through a file only this user can read, never through a command line.
+# The file is removed however the script ends.
+holder=$(mktemp)
+chmod 600 "$holder"
+trap 'rm -f "$holder"' EXIT
 
 for name in "$@"; do
     value=$(grep -E "^$name=" "$file" | head -1 | cut -d= -f2- || true)
+    # A value written inside quotes is stored without them.
+    value=${value#[\"\']}
+    value=${value%[\"\']}
     if [ -z "$value" ]; then
         echo "$name has no value in the keys file. Left out."
         continue
     fi
-    # The value goes through a file only this user can read, never through a command line.
-    holder=$(mktemp)
-    chmod 600 "$holder"
     printf '%s' "$value" > "$holder"
     aws ssm put-parameter --name "/labrador/$env/$name" --type SecureString --overwrite \
         --value "file://$holder" >/dev/null
-    rm -f "$holder"
     echo "$name copied to /labrador/$env/$name"
 done
