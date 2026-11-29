@@ -62,8 +62,8 @@ variable "log_days" {
   default = 30
 }
 
-variable "github_repository" {
-  description = "owner/name of the repository whose workflows may ship here"
+variable "github_subject" {
+  description = "How GitHub names the repository in its sign-in token. Read it with: gh api repos/OWNER/NAME/actions/oidc/customization/sub"
   type        = string
 }
 
