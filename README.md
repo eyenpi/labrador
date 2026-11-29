@@ -33,6 +33,8 @@ They read two names from the environment. `DATABASE_URL` is the address of the d
 | `src/labrador/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
 | `src/labrador/run.py` | One run: the lock, which channels are due, the polls, the write |
 | `src/labrador/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
+| `src/labrador/connectors/` | The connectors. `web.py` reads articles, and `web_feed.py` lists them from a feed |
+| `src/labrador/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
 
