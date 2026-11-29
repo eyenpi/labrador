@@ -13,6 +13,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from labrador import db, settings
+from labrador import register
 from labrador.check import wrong
 from labrador.run import run
 from labrador.seed import SeedError, seed
@@ -30,6 +31,18 @@ def main(argv=None) -> int:
     fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
+    adding = commands.add_parser("add-org", help="add a lab or an evaluator")
+    adding.add_argument("name")
+    adding.add_argument("kind", help="lab or evaluator")
+    commands.add_parser("add-person", help="add a person to follow").add_argument("name")
+    adding = commands.add_parser("add-channel", help="add a place to fetch, for an org or a person")
+    adding.add_argument("owner", help="the name of the org or the person")
+    adding.add_argument("connector")
+    adding.add_argument("address")
+    adding.add_argument("--via", help="for a web channel: feed, sitemap or listing")
+    adding.add_argument("--only", nargs="+", help="for a sitemap: the paths that count")
+    commands.add_parser("pause", help="stop polling a channel. Its items stay").add_argument("channel", type=int)
+    commands.add_parser("resume", help="poll a paused channel again").add_argument("channel", type=int)
     checking = commands.add_parser("check", help="read this environment and say what is wrong. It changes nothing")
     checking.add_argument("--commit", required=True, help="the commit that was pushed or shipped")
     args = parser.parse_args(argv)
@@ -42,7 +55,23 @@ def main(argv=None) -> int:
         return 0
     dsn = os.environ["DATABASE_URL"]
 
-    if args.command == "migrate":
+    if args.command in ("add-org", "add-person", "add-channel", "pause", "resume"):
+        try:
+            if args.command == "add-org":
+                print(f"org {register.add_org(dsn, args.name, args.kind)}")
+            elif args.command == "add-person":
+                print(f"person {register.add_person(dsn, args.name)}")
+            elif args.command == "add-channel":
+                added = register.add_channel(dsn, args.owner, args.connector, args.address, args.via, args.only)
+                print(f"channel {added}")
+            elif args.command == "pause":
+                register.pause(dsn, args.channel)
+            else:
+                register.resume(dsn, args.channel)
+        except register.RegisterError as error:
+            print(f"{args.command}: {error}", file=sys.stderr)
+            return 1
+    elif args.command == "migrate":
         for name in db.migrate(dsn):
             print(f"applied {name}")
     elif args.command == "seed":

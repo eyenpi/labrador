@@ -1,0 +1,72 @@
+"""The register after the seed: a lab, a person or a channel is added or paused by changing rows.
+
+A channel is never deleted. It is paused, and its items stay.
+"""
+
+import psycopg
+
+
+class RegisterError(Exception):
+    """The row does not fit the register. The message says why."""
+
+
+def _write(dsn, sql, values, already):
+    """One row, or the reason it was refused."""
+    try:
+        with psycopg.connect(dsn) as conn:
+            return conn.execute(sql, values).fetchone()[0]
+    except psycopg.errors.UniqueViolation:
+        raise RegisterError(already) from None
+
+
+def add_org(dsn, name: str, kind: str) -> int:
+    if kind not in ("lab", "evaluator"):
+        raise RegisterError(f"{kind} is not a kind of org. It is lab or evaluator.")
+    return _write(
+        dsn, "INSERT INTO org (name, kind) VALUES (%s, %s) RETURNING id", (name, kind),
+        f"An org named {name} is already there.",
+    )
+
+
+def add_person(dsn, name: str) -> int:
+    return _write(
+        dsn, "INSERT INTO person (name) VALUES (%s) RETURNING id", (name,),
+        f"A person named {name} is already there.",
+    )
+
+
+def add_channel(dsn, owner: str, connector: str, address: str, via: str | None = None, only: list[str] | None = None) -> int:
+    """A channel of an org or a person, by the owner's name. Its first poll reaches back like any first poll."""
+    if (connector == "web") != (via is not None):
+        raise RegisterError("A web channel says how it is read: feed, sitemap or listing. No other channel does.")
+    with psycopg.connect(dsn) as conn:
+        org = conn.execute("SELECT id FROM org WHERE name = %s", (owner,)).fetchone()
+        person = conn.execute("SELECT id FROM person WHERE name = %s", (owner,)).fetchone()
+    if not org and not person:
+        raise RegisterError(f"No org or person is named {owner}. Add it first.")
+    if org and person:
+        raise RegisterError(f"{owner} is the name of an org and of a person, so the owner is not clear.")
+    try:
+        return _write(
+            dsn,
+            "INSERT INTO channel (org_id, person_id, connector, address, via, only_paths)"
+            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (org and org[0], person and person[0], connector, address, via, only or None),
+            f"The {connector} channel {address} is already there.",
+        )
+    except psycopg.errors.CheckViolation as refused:
+        raise RegisterError(f"The database refused the channel: {refused.diag.message_primary}") from None
+
+
+def _set_paused(dsn, channel_id: int, paused: bool) -> None:
+    with psycopg.connect(dsn) as conn:
+        if not conn.execute("UPDATE channel SET paused = %s WHERE id = %s", (paused, channel_id)).rowcount:
+            raise RegisterError(f"There is no channel {channel_id}.")
+
+
+def pause(dsn, channel_id: int) -> None:
+    _set_paused(dsn, channel_id, True)
+
+
+def resume(dsn, channel_id: int) -> None:
+    _set_paused(dsn, channel_id, False)
