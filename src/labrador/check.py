@@ -1,0 +1,37 @@
+"""What check dev and check prod look at. It reads the environment and changes nothing."""
+
+from datetime import timedelta
+
+import psycopg
+from psycopg.rows import dict_row
+
+
+def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
+    """Everything that is wrong, one line each. An empty list means the check passes."""
+    reasons = []
+    if running != expected:
+        reasons.append(f"The program runs {running}, and the commit that was pushed or shipped is {expected}.")
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        conn.execute("SET TIME ZONE 'UTC'")
+        last = conn.execute(
+            "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer'"
+        ).fetchone()["at"]
+        if last is None:
+            reasons.append("No run started by the timer has finished yet.")
+        elif now - last > timedelta(hours=settings.late_run_hours):
+            reasons.append(
+                f"The last run started by the timer finished at {last:%Y-%m-%d %H:%M UTC},"
+                f" which is more than {settings.late_run_hours:g} hours ago."
+            )
+        never = conn.execute(
+            "SELECT connector, address FROM channel"
+            " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",
+            (settings.connectors_on,),
+        ).fetchall()
+    if never:
+        names = ", ".join(f"{c['connector']} {c['address']}" for c in never)
+        reasons.append(
+            f"{len(never)} channel{'s' if len(never) > 1 else ''} that {'are' if len(never) > 1 else 'is'} on"
+            f" {'have' if len(never) > 1 else 'has'} never been polled: {names}"
+        )
+    return reasons

@@ -10,10 +10,14 @@ import os
 import sys
 from pathlib import Path
 
+from datetime import datetime, timezone
+
 from labrador import db, settings
+from labrador.check import wrong
 from labrador.run import run
 from labrador.seed import SeedError, seed
 from labrador.status import report
+from labrador.timer import calendar
 
 
 def main(argv=None) -> int:
@@ -22,13 +26,20 @@ def main(argv=None) -> int:
     commands.add_parser("migrate", help="apply the migration files that have not been applied")
     seeding = commands.add_parser("seed", help="fill org, person, affiliation and channel, once")
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
-    commands.add_parser("fetch", help="one run: poll every channel that is due")
+    fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
+    fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
+    commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
+    checking = commands.add_parser("check", help="read this environment and say what is wrong. It changes nothing")
+    checking.add_argument("--commit", required=True, help="the commit that was pushed or shipped")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     # httpx logs every request at INFO. The polls' own lines are enough.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if args.command == "timer":
+        print(calendar(settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
+        return 0
     dsn = os.environ["DATABASE_URL"]
 
     if args.command == "migrate":
@@ -42,8 +53,24 @@ def main(argv=None) -> int:
             print(f"seed: {error}", file=sys.stderr)
             return 1
     elif args.command == "fetch":
-        if not run(dsn, settings.load(Path(os.environ["LABRADOR_SETTINGS"]))):
+        ran = run(
+            dsn,
+            settings.load(Path(os.environ["LABRADOR_SETTINGS"])),
+            started_by="timer" if args.timer else "person",
+            commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
+        )
+        if not ran:
             print("Another run holds the lock. Nothing done.")
+    elif args.command == "check":
+        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+        running = os.environ.get("LABRADOR_COMMIT", "unknown")
+        # The open problems are printed either way.
+        print(report(dsn, loaded, commit=running))
+        reasons = wrong(dsn, loaded, running=running, expected=args.commit, now=datetime.now(timezone.utc))
+        for reason in reasons:
+            print(f"check: {reason}")
+        print("check: failed" if reasons else "check: passed")
+        return 1 if reasons else 0
     elif args.command == "status":
         print(
             report(

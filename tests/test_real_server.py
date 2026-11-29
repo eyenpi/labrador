@@ -117,6 +117,8 @@ def test_a_run_killed_in_the_middle_loses_nothing_and_the_next_run_finishes_it(d
     }
     assert one(db, "SELECT title FROM item")["title"] == "A quick post"
     assert one(db, "SELECT last_polled_at FROM channel WHERE id = %s", slow)["last_polled_at"] is None
+    # The killed run has a start and no end.
+    assert one(db, "SELECT ended_at FROM run")["ended_at"] is None
 
     site.release.set()
     second = fetch_command(dsn, tmp_path)

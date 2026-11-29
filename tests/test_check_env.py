@@ -1,0 +1,62 @@
+"""check dev and check prod: what the program finds wrong when it reads its own environment."""
+
+from datetime import timedelta
+
+from labrador.check import wrong
+from labrador.settings import Settings
+from tests.made_up import NOON, add_channel, add_web_channel
+
+COMMIT = "3f2c1ab"
+
+
+def a_run(db, ended, started_by="timer"):
+    db.execute(
+        "INSERT INTO run (started_at, ended_at, started_by, commit) VALUES (%s, %s, %s, %s)",
+        (NOON - timedelta(hours=5), ended, started_by, COMMIT),
+    )
+
+
+def healthy(db):
+    """A channel that was polled, and a timer run that finished an hour ago."""
+    channel = add_web_channel(db)
+    db.execute("UPDATE channel SET last_polled_at = %s WHERE id = %s", (NOON, channel))
+    a_run(db, NOON - timedelta(hours=1))
+
+
+def test_nothing_is_wrong_when_the_version_is_right_the_timer_ran_and_every_channel_was_polled(db, dsn):
+    healthy(db)
+    assert wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON) == []
+
+
+def test_it_is_wrong_when_the_running_version_is_not_the_one_that_was_pushed(db, dsn):
+    healthy(db)
+    reasons = wrong(dsn, Settings(), running="0000000", expected=COMMIT, now=NOON)
+    assert len(reasons) == 1 and "0000000" in reasons[0] and COMMIT in reasons[0]
+
+
+def test_it_is_wrong_when_no_run_started_by_the_timer_has_finished_within_the_late_run_limit(db, dsn):
+    channel = add_web_channel(db)
+    db.execute("UPDATE channel SET last_polled_at = %s WHERE id = %s", (NOON, channel))
+    assert len(wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON)) == 1
+
+    a_run(db, NOON - timedelta(hours=3))                        # by the timer, too long ago
+    a_run(db, NOON - timedelta(minutes=10), started_by="person")  # by a person
+    a_run(db, None)                                              # by the timer, never finished
+    reasons = wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON)
+    assert len(reasons) == 1 and "timer" in reasons[0] and "2026-11-29 09:00 UTC" in reasons[0]
+
+    # The limit is a setting.
+    assert wrong(dsn, Settings(late_run_hours=4), running=COMMIT, expected=COMMIT, now=NOON) == []
+
+
+def test_it_is_wrong_when_a_channel_that_is_on_has_never_been_polled(db, dsn):
+    healthy(db)
+    add_web_channel(db, "https://lab.example/research/feed.xml")
+    # A paused channel and a channel of a connector that is off are not on.
+    paused = add_web_channel(db, "https://lab.example/old/feed.xml")
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (paused,))
+    add_channel(db, "x", "LabOne")
+
+    reasons = wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON)
+
+    assert len(reasons) == 1 and "1 channel" in reasons[0] and "https://lab.example/research/feed.xml" in reasons[0]

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Creates the private bucket that holds Terraform's state. Run once, before the first plan.
+# It changes AWS, so ask before running it.
+set -euo pipefail
+profile=${AWS_PROFILE:-labrador}
+region=$(aws configure get region --profile "$profile")
+account=$(aws sts get-caller-identity --profile "$profile" --query Account --output text)
+bucket="labrador-tfstate-$account"
+
+if aws s3api head-bucket --profile "$profile" --bucket "$bucket" 2>/dev/null; then
+    echo "The state bucket exists already."
+    exit 0
+fi
+aws s3api create-bucket --profile "$profile" --bucket "$bucket" --region "$region" \
+    --create-bucket-configuration "LocationConstraint=$region" >/dev/null
+aws s3api put-public-access-block --profile "$profile" --bucket "$bucket" \
+    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-versioning --profile "$profile" --bucket "$bucket" \
+    --versioning-configuration Status=Enabled
+echo "Created the state bucket."

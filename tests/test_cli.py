@@ -30,3 +30,16 @@ def test_migrate_seed_and_status_from_the_command_line(server, seed_folder, caps
     # A second seed says why it stops, and ends with an error code.
     assert main(["seed", str(seed_folder)]) == 1
     assert "already has rows" in capsys.readouterr().err
+
+
+def test_check_from_the_command_line_prints_the_reasons_and_ends_with_an_error_code(server, capsys):
+    main(["migrate"])
+    capsys.readouterr()
+
+    assert main(["check", "--commit", "0000000"]) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("labrador 3f2c1ab")
+    assert "check: The program runs 3f2c1ab, and the commit that was pushed or shipped is 0000000." in out
+    assert "check: No run started by the timer has finished yet." in out
+    assert out.rstrip().endswith("check: failed")

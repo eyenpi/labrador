@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 # check: pass or fail, with an exit code.
-# With no argument it runs the code tests against a throwaway PostgreSQL in Docker.
+#   check        runs the code tests against a throwaway PostgreSQL in Docker
+#   check dev    reads the dev environment and changes nothing in it
+# check dev fails when dev does not run the commit that was pushed to main, when no run
+# started by the timer has finished within the late-run limit, or when a channel that is
+# on has never been polled. It prints the open problems.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if [ $# -gt 0 ]; then
-    echo "usage: check" >&2
-    exit 2
-fi
+case "${1:-}" in
+    "") ;;
+    dev)
+        # The commit that was pushed, as GitHub has it. LABRADOR_EXPECT names another one.
+        pushed=${LABRADOR_EXPECT:-$(git ls-remote origin refs/heads/main | cut -f1)}
+        exec deploy/remote dev deploy/check-on-server.sh "$pushed"
+        ;;
+    *)
+        echo "usage: check [dev]" >&2
+        exit 2
+        ;;
+esac
 
 name="labrador-check-$$"
 # Trust auth, so no password exists. The port is bound to this machine only.

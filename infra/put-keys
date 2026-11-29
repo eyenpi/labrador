@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Copies source keys from the keys file on this machine into Parameter Store, for one environment.
+# It changes AWS, so ask before running it. It never prints a value.
+#   infra/put-keys <dev|prod> NAME [NAME ...]
+set -euo pipefail
+env=${1:?usage: infra/put-keys dev|prod NAME [NAME ...]}
+shift
+[ $# -gt 0 ] || { echo "Name the keys to copy, for example GITHUB_TOKEN OPENALEX_KEY" >&2; exit 2; }
+export AWS_PROFILE=${AWS_PROFILE:-labrador}
+file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
+
+for name in "$@"; do
+    value=$(grep -E "^$name=" "$file" | head -1 | cut -d= -f2- || true)
+    if [ -z "$value" ]; then
+        echo "$name has no value in the keys file. Left out."
+        continue
+    fi
+    # The value goes through a file only this user can read, never through a command line.
+    holder=$(mktemp)
+    chmod 600 "$holder"
+    printf '%s' "$value" > "$holder"
+    aws ssm put-parameter --name "/labrador/$env/$name" --type SecureString --overwrite \
+        --value "file://$holder" >/dev/null
+    rm -f "$holder"
+    echo "$name copied to /labrador/$env/$name"
+done

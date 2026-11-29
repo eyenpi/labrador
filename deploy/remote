@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Runs a script on an environment's server, through Session Manager, and prints what it printed.
+# It ends with the script's own exit code. The servers have no SSH.
+#   deploy/remote <dev|prod> <script> [argument ...]
+set -euo pipefail
+env=${1:?usage: deploy/remote dev|prod script [argument ...]}
+script=${2:?usage: deploy/remote dev|prod script [argument ...]}
+shift 2
+
+# On a person's machine the sign-in is the profile. GitHub brings its own.
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+    export AWS_PROFILE=${AWS_PROFILE:-labrador}
+fi
+
+for argument in "$@"; do
+    case "$argument" in
+        *[!A-Za-z0-9._:/@=-]*) echo "deploy/remote: an argument has a character it does not pass on: $argument" >&2; exit 2 ;;
+    esac
+done
+
+server=$(aws ec2 describe-instances \
+    --filters "Name=tag:labrador-env,Values=$env" "Name=instance-state-name,Values=running" \
+    --query 'Reservations[].Instances[].InstanceId' --output text)
+if [ -z "$server" ]; then
+    echo "deploy/remote: no running server for $env" >&2
+    exit 1
+fi
+
+# The script travels as base64, so its quotes and line ends arrive whole.
+packed=$(base64 < "$script" | tr -d '\n')
+command="echo $packed | base64 -d > /root/labrador-remote.sh && bash /root/labrador-remote.sh $*"
+id=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
+    --parameters "{\"commands\":[\"$command\"]}" --query Command.CommandId --output text)
+
+while :; do
+    status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+        --query Status --output text 2>/dev/null || echo Pending)
+    case "$status" in
+        Pending | InProgress | Delayed) sleep 2 ;;
+        *) break ;;
+    esac
+done
+
+aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+    --query StandardOutputContent --output text
+aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+    --query StandardErrorContent --output text >&2
+code=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+    --query ResponseCode --output text)
+[ "$status" = Success ] || echo "deploy/remote: the command ended as $status" >&2
+exit "$code"

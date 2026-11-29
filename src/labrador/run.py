@@ -25,14 +25,22 @@ log = logging.getLogger("labrador")
 LOCK = 1_260_611
 
 
-def run(dsn, settings, *, transport=None, clock=None) -> bool:
-    """One run of fetch. False when another run holds the lock, and then nothing is done."""
+def run(dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown") -> bool:
+    """One run of fetch. False when another run holds the lock, and then nothing is done.
+
+    started_by is timer or person, and commit is the commit the program was built from.
+    The run leaves both in its row, with its start and its end.
+    """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         # The lock is the session's, so it goes when the run ends, however it ends.
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
         now = clock.now()
+        this_run = conn.execute(
+            "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
+            (now, started_by, commit),
+        ).fetchone()["id"]
         paused = {
             row["connector"]
             for row in conn.execute(
@@ -61,6 +69,7 @@ def run(dsn, settings, *, transport=None, clock=None) -> bool:
             ]
             for poll in polls:
                 poll.result()
+        conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 
 
