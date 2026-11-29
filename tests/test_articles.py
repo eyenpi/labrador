@@ -17,6 +17,7 @@ from tests.made_up import (
     one,
     polls,
     post,
+    rss,
 )
 
 FINE = "https://lab.example/news/fine"
@@ -121,9 +122,10 @@ def test_failed_articles_count_against_the_channel_only_when_every_article_faile
     assert polls(db) == [("failed", 0), ("ok", 2), ("ok", 0)]
 
 
-def test_a_429_on_an_article_ends_the_poll_and_keeps_what_it_read(db, dsn):
+def test_a_429_after_the_listing_was_read_leaves_the_poll_fine_and_uses_up_no_try(db, dsn):
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
+    third = "https://lab.example/news/third"
     lab(
         net,
         post(net, "/news/fine", "A fine post"),
@@ -133,22 +135,26 @@ def test_a_429_on_an_article_ends_the_poll_and_keeps_what_it_read(db, dsn):
     net.put(POST, status=429)
 
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
-    assert keys(db) == [FINE]
-    assert net.asked("https://lab.example/news/third") == 0
-    assert polls(db) == [("failed", 1)]
-    assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]
 
-    # The next run takes up the rest. They were never tried, so no try is used up,
-    # and the channel's first poll is still going.
-    for _ in range(3):
-        net.put(POST, status=429)
-        clock.forward(hours=6)
+    # The poll keeps what it read, and it is fine. Nothing else went to the host.
+    assert keys(db) == [FINE]
+    assert net.asked(third) == 0
+    assert polls(db) == [("ok", 1)]
+    assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]
+    assert one(db, "SELECT failures FROM channel")["failures"] == 0
+
+    # What was not fetched uses up no try: more polls than an article has tries, and nothing
+    # is stored without its text.
+    for _ in range(4):
+        clock.forward(days=1)
         run(dsn, ONE_TRY, transport=net.transport, clock=clock)
     assert keys(db) == [FINE]
+
+    # The next poll still finds it, and it still counts as found on the first poll.
     net.put(POST, article())
-    clock.forward(hours=6)
+    clock.forward(days=1)
     run(dsn, ONE_TRY, transport=net.transport, clock=clock)
-    assert keys(db) == [FINE, POST, "https://lab.example/news/third"]
+    assert keys(db) == [FINE, POST, third]
     assert {r["first_poll"] for r in db.execute("SELECT first_poll FROM sighting")} == {True}
     assert {r["error"] for r in db.execute("SELECT error FROM item")} == {None}
 
@@ -163,3 +169,35 @@ def test_the_feeds_summary_is_stored_as_words_with_its_markup_taken_out(db, dsn)
     run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
 
     assert one(db, "SELECT text FROM item")["text"] == "First paragraph. Second, with a link."
+
+
+def test_an_article_that_was_skipped_is_not_one_that_failed(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))
+    net.put(POST, status=500)
+    net.put(FINE, b"%PDF-1.7 made-up bytes", type="application/pdf")
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # One was skipped and stored, one failed. Not every article failed, so the channel did not.
+    assert polls(db) == [("ok", 1)]
+    assert one(db, "SELECT failures FROM channel")["failures"] == 0
+
+
+def test_a_429_on_the_robots_rules_of_the_articles_host_uses_up_no_try(db, dsn):
+    # The feed is on www, its articles are not, so the articles have a robots.txt of their own.
+    add_web_channel(db, "https://www.lab.example/feed.xml")
+    net, clock = Net(), Clock(NOON)
+    net.put("https://www.lab.example/feed.xml", rss(post(net, "/news/new-model")), type="application/rss+xml")
+    net.put("https://lab.example/robots.txt", status=429)
+    hosts_differ = Settings(retry_waits_seconds=[])
+
+    for _ in range(4):
+        run(dsn, hosts_differ, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+    assert count(db, "item") == 0
+
+    net.put("https://lab.example/robots.txt", "User-agent: *\nAllow: /\n", type="text/plain")
+    run(dsn, hosts_differ, transport=net.transport, clock=clock)
+    assert one(db, "SELECT error FROM item")["error"] is None

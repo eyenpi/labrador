@@ -77,13 +77,17 @@ def test_a_second_poll_of_the_same_window_adds_nothing(db, dsn):
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"), post(net, "/news/older", "An older post", "Mon, 23 Nov 2026 10:00:00 GMT"))
+    # Many feeds are served as plain XML with a charset.
+    net.answers[FEED].headers["content-type"] = "text/xml; charset=UTF-8"
     run(dsn, Settings(), transport=net.transport, clock=clock)
     assert count(db, "item") == 2
+    stored = db.execute("SELECT * FROM item ORDER BY id").fetchall()
 
     clock.forward(days=1)
     run(dsn, Settings(), transport=net.transport, clock=clock)
 
-    assert count(db, "item") == 2
+    # An item is written once and never changed.
+    assert db.execute("SELECT * FROM item ORDER BY id").fetchall() == stored
     assert count(db, "sighting") == 2
     polls = db.execute('SELECT status, new_items FROM "fetch" ORDER BY id').fetchall()
     assert [(p["status"], p["new_items"]) for p in polls] == [("ok", 2), ("ok", 0)]
@@ -186,6 +190,7 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
     lab(
         net,
         post(net, "/news/with-time", published="Fri, 27 Nov 2026 23:30:00 -0800"),
+        post(net, "/news/time-with-no-zone", published="2026-11-27T09:30:00"),
         post(net, "/news/date-only", published="2026-11-20"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
@@ -196,9 +201,11 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
     rows = db.execute("SELECT key, published_at, published_date_only FROM item").fetchall()
     assert {r["key"].rsplit("/", 1)[1]: (r["published_at"], r["published_date_only"]) for r in rows} == {
         "with-time": (datetime(2026, 11, 28, 7, 30, tzinfo=UTC), False),
+        # A time with no zone is taken as UTC, since the feed says no more.
+        "time-with-no-zone": (datetime(2026, 11, 27, 9, 30, tzinfo=UTC), False),
         "date-only": (datetime(2026, 11, 20, tzinfo=UTC), True),
         "no-date": (None, False),
-        "date-on-the-page": (datetime(2026, 11, 18, tzinfo=UTC), True),
+        "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }
 
 
@@ -236,4 +243,39 @@ def test_the_window_goes_by_when_an_entry_was_published_not_when_it_was_last_cha
         "recent": datetime(2026, 11, 27, 8, 30, tzinfo=UTC),
         # The feed says when it changed, not when it was published, so that stays empty.
         "only-a-recent-change": None,
+    }
+
+
+def test_a_feed_entry_with_an_address_that_can_not_be_read_is_left_out(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    lab(net, entry("https://lab.example:abc/typo", "A typo in the port", "Fri, 27 Nov 2026 09:30:00 +0100"), post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT key FROM item")["key"] == POST
+    assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
+
+
+def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    json_ld = '<script type="application/ld+json">{"@type": "NewsArticle", "datePublished": "2026-11-18T22:05:00-08:00"}</script>'
+    lab(
+        net,
+        post(net, "/news/meta-with-time", published=None,
+             head='<meta property="article:published_time" content="2026-11-18T14:05:00+00:00">'),
+        post(net, "/news/json-ld-with-time", published=None, head=json_ld),
+        post(net, "/news/meta-with-date", published=None,
+             head='<meta property="article:published_time" content="2026-11-18">'),
+    )
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    rows = db.execute("SELECT key, published_at, published_date_only FROM item").fetchall()
+    assert {r["key"].rsplit("/", 1)[1]: (r["published_at"], r["published_date_only"]) for r in rows} == {
+        "meta-with-time": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
+        # 22:05 in a zone eight hours behind is the next day in UTC.
+        "json-ld-with-time": (datetime(2026, 11, 19, 6, 5, tzinfo=UTC), False),
+        "meta-with-date": (datetime(2026, 11, 18, tzinfo=UTC), True),
     }

@@ -39,6 +39,17 @@ def site():
             if self.path == "/slow/post":
                 reached.set()
                 release.wait(60)
+            if self.path == "/slow-headers/feed.xml":
+                # A server that never gets to the end of its headers.
+                try:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml\r\nX-Padding: ")
+                    for _ in range(100):
+                        self.wfile.write(b"a")
+                        self.wfile.flush()
+                        time.sleep(0.1)
+                except OSError:
+                    pass
+                return
             if self.path == "/drip/feed.xml":
                 # A server that never finishes: one byte now and then, for a long time.
                 self.send_response(200)
@@ -119,8 +130,9 @@ def test_a_run_killed_in_the_middle_loses_nothing_and_the_next_run_finishes_it(d
     assert site.asked.count("/quick/feed.xml") == 1
 
 
-def test_a_request_has_a_time_cap_even_when_the_bytes_keep_coming(db, dsn, site):
-    add_web_channel(db, f"http://127.0.0.1:{site.port}/drip/feed.xml")
+@pytest.mark.parametrize("slow", ["drip", "slow-headers"])
+def test_a_request_has_a_time_cap_even_when_the_bytes_keep_coming(db, dsn, site, slow):
+    add_web_channel(db, f"http://127.0.0.1:{site.port}/{slow}/feed.xml")
     started = time.monotonic()
 
     run(dsn, Settings(request_seconds=0.5, retry_waits_seconds=[]))
