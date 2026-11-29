@@ -1,7 +1,7 @@
 """OpenAlex: papers by lab and by followed author.
 
 A channel's address is an OpenAlex id. I... is an institution and A... is an author.
-An abstract that OpenAlex lacks is read from arXiv by the paper's id.
+When OpenAlex has no abstract, the connector asks arXiv for it by the paper's id.
 """
 
 import json
@@ -39,7 +39,7 @@ def poll(poll: Poll) -> Result:
         if len(results) < PAGE:
             break
         page += 1
-    # A work stored before is only seen again. Its abstract is not asked for again.
+    # A work stored before gets a sighting and nothing more. arXiv is not asked about it again.
     known = poll.known(list(works))
     result = Result(seen=sorted(known))
     for key, (address, work) in works.items():
