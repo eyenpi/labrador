@@ -279,3 +279,20 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
         "json-ld-with-time": (datetime(2026, 11, 19, 6, 5, tzinfo=UTC), False),
         "meta-with-date": (datetime(2026, 11, 18, tzinfo=UTC), True),
     }
+
+
+def test_a_date_that_is_not_stated_as_the_published_one_is_not_taken_for_it(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # The page says when it was last changed, and its menu links to an older post by date.
+    changed = '<script type="application/ld+json">{"@type": "WebPage", "dateModified": "2026-11-25T10:00:00Z"}</script>'
+    lab(net, post(net, "/news/new-model", published=None, head=changed))
+    page = net.answers[POST].content.decode().replace(
+        "<nav>", '<nav><a href="/news/2025/09/22/older" title="2025-09-22">An older post</a> '
+    )
+    net.put(POST, page)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT published_at, published_date_only FROM item")
+    assert (item["published_at"], item["published_date_only"]) == (None, False)

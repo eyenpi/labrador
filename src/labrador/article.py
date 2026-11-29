@@ -22,24 +22,12 @@ class Article:
 
 
 def read_article(body: bytes, address: str) -> Article:
-    doc = trafilatura.bare_extraction(
-        body,
-        url=address,
-        include_links=True,
-        with_metadata=True,
-        # Only a date the page states as its own, not one guessed from its text.
-        date_extraction_params={"extensive_search": False, "original_date": True},
-    )
+    doc = trafilatura.bare_extraction(body, url=address, include_links=True, with_metadata=True)
     if doc is None:
         return Article()
-    # A time the page states in its markup comes first. The library gives only a date.
-    stated = _stated_time(body)
-    if stated:
-        published, date_only = stated
-    elif doc.date:
-        published, date_only = datetime.strptime(doc.date, "%Y-%m-%d").replace(tzinfo=timezone.utc), True
-    else:
-        published, date_only = None, False
+    # Only a time the page states as its published one. The library's own date is a guess:
+    # it takes the day of the last change, or a date in a menu, when it finds no other.
+    published, date_only = _stated_time(body) or (None, False)
     return Article(doc.title, doc.text or None, published, date_only)
 
 
