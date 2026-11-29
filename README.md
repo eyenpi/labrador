@@ -32,7 +32,7 @@ They read two names from the environment. `DATABASE_URL` is the address of the d
 | `settings/` | One file for each environment, with the settings it changes |
 | `src/labrador/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
 | `src/labrador/run.py` | One run: the lock, which channels are due, the polls, the write |
-| `src/labrador/connectors/` | The connectors. `web.py` reads articles, and `web_feed.py` lists them from a feed |
+| `src/labrador/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
 
