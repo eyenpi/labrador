@@ -154,12 +154,12 @@ class Fetcher:
                 status = response.status_code
                 if status < 300 or response.has_redirect_location:
                     return response, body
-                if status == 429:
+                if status == 429 or _rate_limit_403(response):
                     asked = _retry_after(response, self.clock.now())
                     # The last try, no wait given, or a wait of a minute or more: leave the host.
                     if wait is None or asked is None or asked >= self.settings.rate_limit_wait_seconds:
                         self._left.add(host)
-                        raise HostLeft(f"429 from {address}, so {host} is left until the next run", asked=True)
+                        raise HostLeft(f"{status} from {address}, so {host} is left until the next run", asked=True)
                     wait = asked
                 elif status == 401 and bearer:
                     self._refused.add(bearer)
@@ -216,6 +216,13 @@ def _known_type(kind: str) -> bool:
         kind.startswith("text/")
         or kind in ("application/xml", "application/json")
         or kind.endswith(("+xml", "+json"))
+    )
+
+
+def _rate_limit_403(response: httpx.Response) -> bool:
+    """Some APIs, GitHub among them, answer 403 where others answer 429: too many requests."""
+    return response.status_code == 403 and (
+        response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
     )
 
 

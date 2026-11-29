@@ -7,6 +7,10 @@ env=${1:?usage: deploy/remote dev|prod script [argument ...]}
 script=${2:?usage: deploy/remote dev|prod script [argument ...]}
 shift 2
 
+# How often the command's state is asked, and how long at most, in seconds.
+every=${LABRADOR_REMOTE_EVERY:-2}
+at_most=${LABRADOR_REMOTE_AT_MOST:-3600}
+
 # On a person's machine the sign-in is the profile. GitHub brings its own.
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
     export AWS_PROFILE=${AWS_PROFILE:-labrador}
@@ -33,13 +37,27 @@ command="f=\$(mktemp) && echo $packed | base64 -d > \$f && bash \$f $*; code=\$?
 id=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
     --parameters "{\"commands\":[\"$command\"]}" --query Command.CommandId --output text)
 
+waited=0
 while :; do
-    status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-        --query Status --output text 2>/dev/null || echo Pending)
+    if ! status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+        --query Status --output text 2>&1); then
+        case "$status" in
+            # Right after it is sent, the command is not known to the server yet.
+            *InvocationDoesNotExist*) status=Pending ;;
+            # Anything else, such as a sign-in that ended, would never get better by waiting.
+            *) echo "deploy/remote: $status" >&2; exit 1 ;;
+        esac
+    fi
     case "$status" in
-        Pending | InProgress | Delayed) sleep 2 ;;
+        Pending | InProgress | Delayed) ;;
         *) break ;;
     esac
+    if [ "$waited" -ge "$at_most" ]; then
+        echo "deploy/remote: the command has not ended after $at_most seconds" >&2
+        exit 1
+    fi
+    sleep "$every"
+    waited=$((waited + every))
 done
 
 aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
