@@ -120,3 +120,28 @@ def add_web_channel(db, address="https://lab.example/feed.xml", via="feed", org=
         "INSERT INTO channel (org_id, connector, address, via) VALUES (%s, 'web', %s, %s) RETURNING id",
         (org_id, address, via),
     ).fetchone()["id"]
+
+
+FEED = "https://lab.example/feed.xml"
+POST = "https://lab.example/news/new-model"
+
+
+def one(db, sql, *args):
+    rows = db.execute(sql, args).fetchall()
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+def count(db, table):
+    return db.execute(f'SELECT count(*) AS n FROM "{table}"').fetchone()["n"]
+
+
+def lab(net, *entries):
+    """Lab One's feed with these entries, and one article page for each."""
+    net.put(FEED, rss(*entries), type="application/rss+xml")
+
+
+def post(net, path, title="A new model", published="Fri, 27 Nov 2026 09:30:00 +0100", head="", **kw):
+    address = "https://lab.example" + path
+    net.put(address, article(title, head=head))
+    return entry(address, title, published, **kw)

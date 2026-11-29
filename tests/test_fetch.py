@@ -2,21 +2,23 @@ from datetime import datetime
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, PARAGRAPHS, UTC, Clock, Net, add_web_channel, article, entry, rss
-
-FEED = "https://lab.example/feed.xml"
-POST = "https://lab.example/news/new-model"
-
-
-def one(db, sql, *args):
-    rows = db.execute(sql, args).fetchall()
-    assert len(rows) == 1, rows
-    return rows[0]
-
-
-def count(db, table):
-    return db.execute(f'SELECT count(*) AS n FROM "{table}"').fetchone()["n"]
-
+from tests.made_up import (
+    FEED,
+    NOON,
+    PARAGRAPHS,
+    POST,
+    UTC,
+    Clock,
+    Net,
+    add_web_channel,
+    article,
+    count,
+    entry,
+    lab,
+    one,
+    post,
+    rss,
+)
 
 def test_a_feed_and_its_article_become_one_item(db, dsn):
     channel = add_web_channel(db, FEED)
@@ -53,17 +55,6 @@ def test_a_feed_and_its_article_become_one_item(db, dsn):
 
     row = one(db, "SELECT * FROM channel")
     assert (row["last_polled_at"], row["last_ok_at"], row["failures"]) == (NOON, NOON, 0)
-
-
-def lab(net, *entries):
-    """Lab One's feed with these entries, and one article page for each."""
-    net.put(FEED, rss(*entries), type="application/rss+xml")
-
-
-def post(net, path, title="A new model", published="Fri, 27 Nov 2026 09:30:00 +0100", head="", **kw):
-    address = "https://lab.example" + path
-    net.put(address, article(title, head=head))
-    return entry(address, title, published, **kw)
 
 
 def test_a_run_right_after_a_run_polls_nothing(db, dsn):

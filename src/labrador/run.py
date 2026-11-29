@@ -1,6 +1,8 @@
 """One run of fetch."""
 
 from datetime import timedelta
+from functools import partial
+from urllib.parse import urlsplit
 
 import psycopg
 from psycopg.rows import dict_row
@@ -8,8 +10,8 @@ from psycopg.types.json import Jsonb
 
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
-from labrador.http import Fetcher
-from labrador.poll import Poll, Result
+from labrador.http import FetchError, Fetcher
+from labrador.poll import NothingFound, Poll, Result
 
 
 def run(dsn, settings, *, transport=None, clock=None):
@@ -50,22 +52,32 @@ def due(channel, now, settings) -> bool:
 
 def _poll(conn, channel, settings, clock, fetcher):
     started = clock.now()
+    connector = CONNECTORS[channel["connector"]]
+    # A request may go only to the channel's own host and the connector's short list.
+    hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
     poll = Poll(
         channel=channel,
         settings=settings,
         now=started,
         since=started - timedelta(days=settings.first_poll_days),
-        get=fetcher.get,
+        first=channel["last_ok_at"] is None,
+        memory=channel["memory"],
+        get=partial(fetcher.get, hosts=hosts, robots=connector.ROBOTS),
         known=lambda keys: {
             row["key"]
             for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
         },
     )
-    result = CONNECTORS[channel["connector"]].poll(poll)
-    _write(conn, channel, result, started, clock.now())
+    try:
+        result = connector.poll(poll)
+    except FetchError as error:
+        result = Result(failed=True, error=str(error))
+    except NothingFound as error:
+        result = Result(failed=True, error=str(error), kept_page=error.page.body)
+    _write(conn, channel, result, started, clock.now(), poll.first)
 
 
-def _write(conn, channel, result: Result, started, ended):
+def _write(conn, channel, result: Result, started, ended, first):
     """The items, the sightings and the poll's own row, in one short transaction."""
     with conn.transaction():
         new = 0
@@ -89,22 +101,35 @@ def _write(conn, channel, result: Result, started, ended):
                 ),
             ).fetchone()
             new += row is not None
+        sightings = [(f.key, first if f.first_poll is None else f.first_poll) for f in result.found]
+        sightings += [(key, first) for key in result.seen]
+        for key, first_poll in sightings:
+            conn.execute(
+                "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll)"
+                " SELECT id, %s, %s, %s FROM item WHERE key = %s ON CONFLICT DO NOTHING",
+                (channel["id"], ended, first_poll, key),
+            )
         conn.execute(
-            "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll)"
-            " SELECT id, %s, %s, %s FROM item WHERE key = ANY(%s) ON CONFLICT DO NOTHING",
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, kept_page)'
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (
                 channel["id"],
+                started,
                 ended,
-                channel["last_ok_at"] is None,
-                [f.key for f in result.found] + result.seen,
+                "failed" if result.failed else "ok",
+                new,
+                result.error,
+                result.kept_page,
             ),
         )
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items)'
-            " VALUES (%s, %s, %s, 'ok', %s)",
-            (channel["id"], started, ended, new),
-        )
-        conn.execute(
-            "UPDATE channel SET last_polled_at = %s, last_ok_at = %s, failures = 0 WHERE id = %s",
-            (started, started, channel["id"]),
+            "UPDATE channel SET last_polled_at = %s, last_ok_at = %s, failures = %s, memory = %s"
+            " WHERE id = %s",
+            (
+                started,
+                channel["last_ok_at"] if result.failed else started,
+                channel["failures"] + 1 if result.failed else 0,
+                Jsonb(channel["memory"] if result.memory is None else result.memory),
+                channel["id"],
+            ),
         )
