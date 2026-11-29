@@ -56,6 +56,15 @@ class Settings(_Strict):
     late_run_hours: float = 2
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
+    # X's prices for reading, from its pricing page, docs.x.com/x-api/getting-started/pricing,
+    # read on 2026-11-29. A read is charged for each post and each user in the answer, and a
+    # thing asked for again in the same UTC day is not charged again.
+    x_post_usd: float = 0.005
+    x_user_usd: float = 0.010
+    # X lists no price for a request itself. The one-dollar test says whether an empty answer costs.
+    x_request_usd: float = 0
+    # Posts asked for in one page of a timeline. X gives at most 100.
+    x_page_size: int = 100
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
     rate_limit_wait_seconds: float = 60
     # The time cap of one request.

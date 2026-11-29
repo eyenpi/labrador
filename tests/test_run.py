@@ -3,9 +3,13 @@
 import json
 import threading
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from labrador.connectors import CONNECTORS
+from labrador.http import KeyRefused
 from labrador.poll import Found, Result
 from labrador.run import run
 from labrador.settings import Settings
@@ -279,3 +283,19 @@ def test_a_refused_key_is_sent_once_even_with_eight_polls_at_once(db, dsn, monke
     assert len([a for a in net.requests if "api.github.example" in a]) == 1
     assert one(db, "SELECT times FROM problem")["times"] == 1
     assert count(db, "fetch") == 1
+
+
+@pytest.mark.parametrize("ending, status", [(RuntimeError("a made-up bug"), "failed"), (KeyRefused("401"), "refused")])
+def test_what_a_paid_poll_spent_is_on_its_row_however_it_ended(db, dsn, monkeypatch, ending, status):
+    def pays_then_ends(poll):
+        poll.purse.left -= Decimal("0.25")
+        raise ending
+
+    monkeypatch.setitem(CONNECTORS, "x", made_up_connector(pays_then_ends))
+    add_channel(db, "x", "LabOne")
+    x_on = Settings(connectors_on=["x"])
+
+    run(dsn, x_on, transport=Net().transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT status, cost FROM "fetch"')
+    assert (poll["status"], poll["cost"]) == (status, Decimal("0.25"))

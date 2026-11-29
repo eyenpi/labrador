@@ -1,7 +1,9 @@
 """What a connector is given for one poll, and what it gives back."""
 
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Callable
 
 from labrador.http import Page
@@ -53,6 +55,27 @@ class NothingFound(Exception):
         self.page = page
 
 
+class OutOfMoney(Exception):
+    """The money left can't pay for a poll's first request, so the poll asked nothing."""
+
+
+class Purse:
+    """The money a paid connector may still spend in this run. One poll at a time spends from it."""
+
+    def __init__(self, left: Decimal):
+        self.left = left
+        # Whether a poll stopped because the money left could not pay for its next request.
+        self.ran_out = False
+        self._lock = threading.Lock()
+
+    def __enter__(self):
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *_):
+        self._lock.release()
+
+
 @dataclass
 class Poll:
     # The channel's row. channel["memory"] is what it remembered from its last poll.
@@ -70,3 +93,5 @@ class Poll:
     get: Callable[..., Page]
     # known(keys) says which of these keys are stored already.
     known: Callable[[list[str]], set[str]]
+    # What a paid connector may spend. None for a connector that costs nothing.
+    purse: Purse | None = None

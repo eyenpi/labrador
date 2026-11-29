@@ -29,6 +29,15 @@ PAGE_DEFAULTS = {
 }
 
 
+# X's prices for reading, as its pricing page lists them, and the most posts it gives in one page.
+X_DEFAULTS = {"x_post_usd": 0.005, "x_user_usd": 0.010, "x_request_usd": 0, "x_page_size": 100}
+
+
+def test_the_x_defaults_are_the_numbers_x_publishes():
+    got = Settings().model_dump()
+    assert {name: got[name] for name in X_DEFAULTS} == X_DEFAULTS
+
+
 def test_the_defaults_are_the_numbers_on_the_page():
     got = Settings().model_dump()
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS

@@ -5,7 +5,9 @@ import math
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from contextlib import nullcontext
+from datetime import timedelta, timezone
+from decimal import Decimal
 from urllib.parse import urlsplit
 
 import psycopg
@@ -16,13 +18,17 @@ from labrador import problems
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
-from labrador.poll import NothingFound, Poll, Result
+from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result
 
 
 log = logging.getLogger("labrador")
 
 # The database lock that one run holds. It is a name, not a limit.
 LOCK = 1_260_611
+
+# X is the one source that costs money. A first poll pays from the budget for first polls,
+# and every other poll from the cap of the day. Each opens its own problem when it runs out.
+X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
 def run(dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown") -> bool:
@@ -60,17 +66,66 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
                 continue
             channels.append(channel)
         fetcher = Fetcher(settings, clock, transport)
+        x_purses = _x_purses(conn, settings, now) if "x" in settings.connectors_on else {}
         # The connectors whose key was refused in this run, and a lock so one poll says so.
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
             polls = [
-                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so)
+                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses)
                 for channel in channels
             ]
             for poll in polls:
                 poll.result()
+        for first, purse in x_purses.items():
+            if purse.ran_out:
+                _write_out_of_money(conn, first, purse, settings, now)
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
+
+
+def _x_purses(conn, settings, now) -> dict[bool, Purse]:
+    """What X may still spend in this run, by whether a poll is a first poll.
+
+    A poll was a first poll when its channel had no poll that worked before it. The day
+    is the UTC day, which is also the day X counts in.
+    """
+    day = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    spent = conn.execute(
+        "SELECT coalesce(sum(f.cost) FILTER (WHERE f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
+        "       coalesce(sum(f.cost) FILTER (WHERE f.started_at > w.first_ok AND f.started_at >= %s), 0) AS day"
+        ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id'
+        ' LEFT JOIN (SELECT channel_id, min(started_at) AS first_ok FROM "fetch" WHERE status = %s'
+        "            GROUP BY channel_id) w USING (channel_id)"
+        " WHERE c.connector = 'x'",
+        (day, "ok"),
+    ).fetchone()
+    return {
+        True: Purse(_usd(settings.x_first_poll_budget_usd) - spent["first"]),
+        False: Purse(_usd(settings.x_daily_cap_usd) - spent["day"]),
+    }
+
+
+def _usd(setting: float) -> Decimal:
+    return Decimal(str(setting))
+
+
+def _write_out_of_money(conn, first, purse, settings, now):
+    """X stopped a poll for want of money. One problem says so."""
+    if first:
+        limit = _usd(settings.x_first_poll_budget_usd)
+        what = f"X has spent ${limit - purse.left:.3f} of its ${limit:.3f} budget for first polls."
+        to_try = (
+            "Raise x_first_poll_budget_usd. Until then X channels that have had no first poll wait,"
+            " and a first poll that was cut short keeps the history it read."
+        )
+    else:
+        limit = _usd(settings.x_daily_cap_usd)
+        what = f"X has spent ${limit - purse.left:.3f} of its ${limit:.3f} cap for {now:%Y-%m-%d}, UTC."
+        to_try = (
+            "Nothing: X channels wait and start again by themselves the next day, UTC."
+            " If X reaches its cap often, raise x_daily_cap_usd."
+        )
+    problems.opened(conn, X_PROBLEMS[first], connector="x", what=what, since=now, to_try=to_try)
 
 
 def due(channel, now, settings) -> bool:
@@ -102,13 +157,15 @@ def due(channel, now, settings) -> bool:
     return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
+def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
     """One poll of one channel: all its requests first, then one short transaction."""
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
         return
     started = clock.now()
     first = channel["last_ok_at"] is None
+    # A paid poll spends from its purse alone, from its first request to its write.
+    purse = x_purses[first] if channel["connector"] == "x" else None
     # A request may go only to the channel's own host and the connector's short list.
     hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
     asked = False
@@ -128,7 +185,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
         asked = True
         return page
 
-    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn, purse or nullcontext():
+        before = purse.left if purse else 0
+
+        def cost():
+            """What a paid poll paid from its purse, however it ended."""
+            return before - purse.left if purse else 0
+
         try:
             poll = Poll(
                 channel=channel,
@@ -142,14 +205,19 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
                     row["key"]
                     for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
                 },
+                purse=purse,
             )
             result = connector.poll(poll)
+        except OutOfMoney as out:
+            # Nothing was asked. The channel is not marked, and waits until there is money.
+            log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], out)
+            return
         except KeyRefused as refusal:
             # The whole connector pauses, and the first poll to be refused says so, once.
             with saying_so:
                 if channel["connector"] not in refused:
                     refused.add(channel["connector"])
-                    _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now())
+                    _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now(), cost())
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
         except HostLeft as left:
@@ -168,12 +236,17 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
             # A fault in one connector fails its own poll and no other.
             log.exception("channel %s %s", channel["id"], channel["address"])
             result = Result(failed=True, error=f"{type(error).__name__}: {error}")
+        if purse:
+            result.cost = cost()
         try:
             new = _write(conn, channel, result, started, clock.now(), first, settings)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
-            result = Result(failed=True, error=f"the poll could not be stored: {error}")
+            result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
             new = _write(conn, channel, result, started, clock.now(), first, settings)
+        if purse and not result.failed:
+            # A paid poll that worked shows its purse has money again.
+            problems.cleared(conn, X_PROBLEMS[first], clock.now(), connector=channel["connector"])
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -184,12 +257,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
     )
 
 
-def _write_refused(conn, channel, key_name, error, started, ended):
+def _write_refused(conn, channel, key_name, error, started, ended, cost):
     """A refused key is the connector's problem. The channel's own count is left alone."""
     with conn.transaction():
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error) VALUES (%s, %s, %s, %s, %s)',
-            (channel["id"], started, ended, "refused", error),
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost)'
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (channel["id"], started, ended, "refused", error, cost),
         )
         problems.opened(
             conn,

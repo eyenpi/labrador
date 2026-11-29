@@ -6,7 +6,7 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the nine tables, the seed command, one run of fetch, five of the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face), the status command, and the dev environment on AWS.
+Built so far: the nine tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, X), the status command, and the dev environment on AWS.
 
 ## Commands
 
@@ -55,6 +55,7 @@ Everything under `infra/` except `plan` changes AWS, so ask first.
 | `src/labrador/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
 | `src/labrador/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
 | `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
+| `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. It needs `X_BEARER_TOKEN`, and it costs money, so it is off in every settings file until its one-dollar test. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |
