@@ -128,7 +128,8 @@ def test_a_repository_and_its_releases_become_items(db, dsn):
     net = Net()
     listed = repo("lab-one/model-kit", pushed="2026-11-28T10:00:00Z", created="2026-11-25T09:30:00Z", stars=12)
     repos(net, "orgs/lab-one", [listed])
-    put(net, f"{API}/repos/lab-one/model-kit/readme", readme("lab-one/model-kit", "# Model Kit\n\nTools for Mödel Seven.\n"))
+    text = "# Model Kit\n\nTools for Mödel Seven, with examples.\n\n## Install\n\npip install model-kit\n"
+    put(net, f"{API}/repos/lab-one/model-kit/readme", readme("lab-one/model-kit", text))
     releases(
         net,
         "lab-one/model-kit",
@@ -149,7 +150,7 @@ def test_a_repository_and_its_releases_become_items(db, dsn):
     kit = found["gh:repo:lab-one/model-kit"]
     assert kit["address"] == "https://github.com/lab-one/model-kit"
     assert kit["title"] == "lab-one/model-kit"
-    assert kit["text"] == "# Model Kit\n\nTools for Mödel Seven.\n"
+    assert kit["text"] == "# Model Kit\n\nTools for Mödel Seven, with examples.\n\n## Install\n\npip install model-kit\n"
     # A repository is published when it is made.
     assert kit["published_at"] == datetime(2026, 11, 25, 9, 30, tzinfo=UTC)
     assert kit["published_date_only"] is False
