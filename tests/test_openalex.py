@@ -379,7 +379,7 @@ def test_a_channel_whose_address_is_not_an_institution_or_author_id_fails_withou
     assert api.requests == []
 
 
-def test_when_arxiv_fails_the_poll_fails_and_the_next_run_tries_again(db, dsn):
+def test_a_paper_whose_abstract_arxiv_can_not_give_waits_for_the_next_run(db, dsn):
     add_channel(db, "openalex", LAB)
     net, clock = Net(), Clock(NOON)
     api = OpenAlex(net)
@@ -391,12 +391,12 @@ def test_when_arxiv_fails_the_poll_fails_and_the_next_run_tries_again(db, dsn):
     poll = one(db, 'SELECT status, error FROM "fetch"')
     assert poll["status"] == "failed"
     assert "503 from " + ARXIV + "2611.00002" in poll["error"]
-    # An item is never changed, so a paper is not stored without the abstract it should have.
-    assert count(db, "item") == 0
+    # An item is never changed, so the paper is not stored without the abstract it should have. The other one is.
+    assert keys(db) == ["doi:10.5555/made-up.1"]
 
     on_arxiv(net, "2611.00002", "An abstract from arXiv.")
     clock.forward(hours=1)
     run(dsn, ONE_TRY, transport=api.transport, clock=clock)
 
-    assert polls(db) == [("failed", 0), ("ok", 2)]
+    assert polls(db) == [("failed", 1), ("ok", 1)]
     assert one(db, "SELECT text FROM item WHERE key = 'arxiv:2611.00002'")["text"] == "An abstract from arXiv."

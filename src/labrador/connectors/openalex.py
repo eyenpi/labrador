@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import feedparser
 
-from labrador.http import Failed
+from labrador.http import Failed, FetchError
 from labrador.poll import Found, Poll, Result
 
 # APIs are used under their own terms, so no robots rules. The key is optional, and it goes to OpenAlex only.
@@ -40,10 +40,16 @@ def poll(poll: Poll) -> Result:
         page += 1
     # A work stored before is only seen again. Its abstract is not asked for again.
     known = poll.known(list(works))
-    return Result(
-        found=[_found(poll, work) for key, work in works.items() if key not in known],
-        seen=sorted(known),
-    )
+    result = Result(seen=sorted(known))
+    for key, work in works.items():
+        if key in known:
+            continue
+        try:
+            result.found.append(_found(poll, work))
+        except FetchError as error:
+            # An item is never changed, so a paper whose abstract arXiv can't give now waits for the next poll.
+            result.failed, result.error = True, str(error)
+    return result
 
 
 def _since(poll: Poll) -> date:
