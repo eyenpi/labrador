@@ -5,11 +5,13 @@ An abstract that OpenAlex lacks is read from arXiv by the paper's id.
 """
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import feedparser
 
+from labrador.http import Failed
 from labrador.poll import Found, Poll, Result
 
 # APIs are used under their own terms, so no robots rules. The key is optional, and it goes to OpenAlex only.
@@ -25,6 +27,8 @@ PAGE = 100
 
 def poll(poll: Poll) -> Result:
     owner = poll.channel["address"]
+    if not re.fullmatch(r"[IA]\d+", owner):
+        raise Failed(f"{owner} is not an OpenAlex institution or author id")
     listing = f"https://api.openalex.org/works?filter={FILTERS[owner[0]]}:{owner},from_publication_date:{_since(poll)}"
     works, page = {}, 1
     while True:

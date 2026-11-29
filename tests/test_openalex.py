@@ -6,7 +6,7 @@ import httpx
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, keys, polls
+from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_channel, count, keys, one, polls
 
 LAB = "I4200000001"
 # A unit of the lab, such as its research group, has the lab in its lineage.
@@ -361,3 +361,42 @@ def test_the_key_goes_to_openalex_only_as_a_bearer_token_and_the_connector_works
     assert polls(db) == [("ok", 1), ("ok", 1)]
     # Addresses are written into errors, logs and rows, so the key is never part of one.
     assert not [a for a in [str(r.url) for r in api.requests] + net.requests if "made-up-key" in a]
+
+
+def test_a_channel_whose_address_is_not_an_institution_or_author_id_fails_without_a_request(db, dsn):
+    wrong = ["W7100000001", "https://openalex.org/I4200000001", "I4200000001,type:article"]
+    for address in wrong:
+        add_channel(db, "openalex", address)
+    api = OpenAlex(Net())
+
+    run(dsn, Settings(), transport=api.transport, clock=Clock(NOON))
+
+    rows = db.execute('SELECT c.address, f.status, f.error FROM "fetch" f JOIN channel c ON c.id = f.channel_id')
+    for row in rows:
+        assert row["status"] == "failed"
+        assert row["address"] + " is not an OpenAlex institution or author id" in row["error"]
+    assert count(db, "fetch") == 3
+    assert api.requests == []
+
+
+def test_when_arxiv_fails_the_poll_fails_and_the_next_run_tries_again(db, dsn):
+    add_channel(db, "openalex", LAB)
+    net, clock = Net(), Clock(NOON)
+    api = OpenAlex(net)
+    api.add(work(1, doi="10.5555/made-up.1"), work(2, arxiv="2611.00002", abstract=None))
+    net.put(ARXIV + "2611.00002", status=503)
+
+    run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+
+    poll = one(db, 'SELECT status, error FROM "fetch"')
+    assert poll["status"] == "failed"
+    assert "503 from " + ARXIV + "2611.00002" in poll["error"]
+    # An item is never changed, so a paper is not stored without the abstract it should have.
+    assert count(db, "item") == 0
+
+    on_arxiv(net, "2611.00002", "An abstract from arXiv.")
+    clock.forward(hours=1)
+    run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+
+    assert polls(db) == [("failed", 0), ("ok", 2)]
+    assert one(db, "SELECT text FROM item WHERE key = 'arxiv:2611.00002'")["text"] == "An abstract from arXiv."
