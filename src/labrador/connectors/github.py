@@ -1,0 +1,106 @@
+"""GitHub. An owner's repositories are listed by last push, and each one pushed inside the window gives its releases."""
+
+import base64
+import json
+from datetime import datetime
+from itertools import count
+from urllib.parse import urlencode
+
+from labrador.http import Failed, KeyRefused
+from labrador.poll import Found, Poll, Result
+
+API = "https://api.github.com"
+# GitHub's API is used under its own terms, with a token that reads public repositories.
+HOSTS = ("api.github.com",)
+ROBOTS = False
+KEY = "GITHUB_TOKEN"
+
+# A channel's address is org/<name> or user/<login>.
+OWNERS = {"org": "orgs", "user": "users"}
+
+
+def poll(poll: Poll) -> Result:
+    # Without its key GitHub allows too few requests, so a missing key pauses the connector.
+    if not poll.key:
+        raise KeyRefused(f"{KEY} is not in the environment")
+    kind, _, name = poll.channel["address"].partition("/")
+    if kind not in OWNERS or not name:
+        raise Failed(f"{poll.channel['address']} is not org/<name> or user/<login>")
+    repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
+    known = poll.known([_repo_key(repo) for repo in repos])
+    found, failures = [], []
+    for repo in repos:
+        full_name = repo["full_name"]
+        try:
+            # The README is read once, when the repository is new.
+            if _repo_key(repo) not in known:
+                found.append(_repo(repo, _readme(poll, full_name)))
+            releases = _in_window(poll, f"repos/{full_name}/releases", "published_at")
+            found += [_release(full_name, release) for release in releases]
+        except Failed as failure:
+            # What could not be read waits for the next poll, which reads the window again.
+            failures.append(str(failure))
+    known |= poll.known([one.key for one in found])
+    result = Result(found=[one for one in found if one.key not in known], seen=sorted(known))
+    if failures:
+        # The poll counts as failed only when no repository could be read.
+        result.failed = len(failures) == len(repos)
+        result.error = f"{len(failures)} of {len(repos)} repositories could not be read, the first: {failures[0]}"
+    return result
+
+
+def _repo_key(repo: dict) -> str:
+    return f"gh:repo:{repo['full_name']}"
+
+
+def _repo(repo: dict, readme: str | None) -> Found:
+    return Found(
+        key=_repo_key(repo),
+        address=repo["html_url"],
+        record=repo,
+        title=repo["full_name"],
+        text=readme,
+        published_at=_utc(repo["created_at"]),
+    )
+
+
+def _release(full_name: str, release: dict) -> Found:
+    return Found(
+        key=f"gh:release:{full_name}@{release['tag_name']}",
+        address=release["html_url"],
+        record=release,
+        # A release with no name goes by its tag, as on GitHub's own page.
+        title=release["name"] or release["tag_name"],
+        text=release["body"],
+        published_at=_utc(release["published_at"]),
+    )
+
+
+def _in_window(poll: Poll, path: str, when: str, **params) -> list[dict]:
+    """The entries of a list whose time `when` is inside the window.
+
+    GitHub gives the list newest first, a page at a time. Paging stops at an empty
+    page or at a page whose last entry is past the window.
+    """
+    entries = []
+    for page in count(1):
+        listed = json.loads(poll.get(f"{API}/{path}?" + urlencode({**params, "page": page}), bearer=poll.key).body)
+        entries += [entry for entry in listed if _utc(entry[when]) >= poll.since]
+        if not listed or _utc(listed[-1][when]) < poll.since:
+            return entries
+
+
+def _readme(poll: Poll, full_name: str) -> str | None:
+    """The repository's README, from the JSON GitHub gives by default. None when it has none."""
+    try:
+        page = poll.get(f"{API}/repos/{full_name}/readme", bearer=poll.key)
+    except Failed as failure:
+        if failure.status == 404:
+            return None
+        raise
+    return base64.b64decode(json.loads(page.body)["content"]).decode("utf-8", "replace")
+
+
+def _utc(value: str) -> datetime:
+    """GitHub gives its times in UTC, as 2026-11-27T15:00:00Z."""
+    return datetime.fromisoformat(value)
