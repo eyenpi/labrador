@@ -57,6 +57,18 @@ variable "keep_data" {
   type        = bool
 }
 
+variable "status_port" {
+  description = "The port of the status page on the server. The same number as status_port in src/labrador/settings.py"
+  type        = number
+  default     = 8080
+}
+
+variable "status_password_version" {
+  description = "Raise by one to make a new password for the status page"
+  type        = number
+  default     = 1
+}
+
 variable "log_days" {
   type    = number
   default = 30

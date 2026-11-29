@@ -32,6 +32,7 @@ def main(argv=None) -> int:
     fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
+    commands.add_parser("setting", help="print one setting of this environment").add_argument("name")
     commands.add_parser("serve", help="serve the status page, behind the password in STATUS_PASSWORD")
     adding = commands.add_parser("add-org", help="add a lab or an evaluator")
     adding.add_argument("name")
@@ -54,6 +55,13 @@ def main(argv=None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if args.command == "timer":
         print(calendar(settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
+        return 0
+    if args.command == "setting":
+        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+        if args.name not in type(loaded).model_fields:
+            print(f"setting: there is no setting named {args.name}", file=sys.stderr)
+            return 1
+        print(getattr(loaded, args.name))
         return 0
     dsn = os.environ["DATABASE_URL"]
 

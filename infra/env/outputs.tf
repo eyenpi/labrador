@@ -16,3 +16,8 @@ output "github_role" {
 output "image_store" {
   value = data.aws_ecr_repository.images.repository_url
 }
+
+output "status_page" {
+  description = "The address of the status page"
+  value       = "https://${aws_cloudfront_distribution.status.domain_name}/"
+}

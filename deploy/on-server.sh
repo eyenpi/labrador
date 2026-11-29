@@ -66,9 +66,29 @@ AccuracySec=1s
 WantedBy=timers.target
 UNIT
 
+# The status page. Its port is a setting, so the program says which.
+port=$(labrador setting status_port)
+cat > /etc/systemd/system/labrador-status.service <<UNIT
+[Unit]
+Description=The labrador status page
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="DOCKER_ARGS=--publish $port:$port"
+ExecStart=/usr/local/bin/labrador serve
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 systemctl daemon-reload
 systemctl enable --quiet labrador-fetch.timer
 systemctl restart labrador-fetch.timer
+systemctl enable --quiet labrador-status.service
+systemctl restart labrador-status.service
 
 labrador status
 running=$(labrador status | head -1)

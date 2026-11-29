@@ -43,3 +43,14 @@ def test_check_from_the_command_line_prints_the_reasons_and_ends_with_an_error_c
     assert "check: The program runs 3f2c1ab, and the commit that was pushed or shipped is 0000000." in out
     assert "check: No run started by the timer has finished yet." in out
     assert out.rstrip().endswith("check: failed")
+
+
+def test_a_setting_can_be_read_from_the_command_line(server, capsys):
+    # The server scripts ask the program for a number, so it is written in one place.
+    assert main(["setting", "status_port"]) == 0
+    assert capsys.readouterr().out.strip() == "8080"
+    assert main(["setting", "first_poll_days"]) == 0
+    assert capsys.readouterr().out.strip() == "7.0"
+
+    assert main(["setting", "no_such_setting"]) == 1
+    assert "no_such_setting" in capsys.readouterr().err

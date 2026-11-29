@@ -73,11 +73,23 @@ resource "aws_subnet" "db" {
   tags              = { Name = "${local.name}-db-${count.index}" }
 }
 
-# No way in at all. A shell is opened through Session Manager, which the server calls out to.
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+# One way in: the status page's port, and only for CloudFront. A shell is opened through
+# Session Manager, which the server calls out to.
 resource "aws_security_group" "server" {
   name        = "${local.name}-server"
   description = "The server. Nothing comes in."
   vpc_id      = aws_vpc.net.id
+  ingress {
+    description     = "The status page, from CloudFront only"
+    from_port       = var.status_port
+    to_port         = var.status_port
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
+  }
   egress {
     description = "Out to the sources and to AWS"
     from_port   = 0
@@ -145,6 +157,65 @@ resource "aws_ssm_parameter" "database_url" {
   type             = "SecureString"
   value_wo         = "postgresql://labrador:${ephemeral.random_password.db.result}@${aws_db_instance.db.address}:5432/labrador?sslmode=require"
   value_wo_version = var.db_password_version
+}
+
+# ---------- Status page ----------
+
+# The page's password is made here and written straight to Parameter Store. It is never
+# in Terraform's state. Raise status_password_version to make a new one. To read it:
+#   aws ssm get-parameter --with-decryption --name /labrador/<env>/STATUS_PASSWORD
+ephemeral "random_password" "status" {
+  length  = 24
+  special = false
+}
+
+resource "aws_ssm_parameter" "status_password" {
+  name             = "/labrador/${var.env}/STATUS_PASSWORD"
+  description      = "The password of the status page"
+  type             = "SecureString"
+  value_wo         = ephemeral.random_password.status.result
+  value_wo_version = var.status_password_version
+}
+
+data "aws_cloudfront_cache_policy" "none" {
+  name = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all" {
+  name = "Managed-AllViewerExceptHostHeader"
+}
+
+# The page is reached over HTTPS through CloudFront, which keeps nothing and hands
+# every request, with its password, to the program.
+resource "aws_cloudfront_distribution" "status" {
+  enabled     = true
+  comment     = "${local.name} status page"
+  price_class = "PriceClass_100"
+
+  origin {
+    origin_id   = "server"
+    domain_name = aws_instance.server.public_dns
+    custom_origin_config {
+      http_port              = var.status_port
+      https_port             = 443
+      origin_protocol_policy = "http-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id         = "server"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD"]
+    cached_methods           = ["GET", "HEAD"]
+    cache_policy_id          = data.aws_cloudfront_cache_policy.none.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all.id
+  }
+
+  restrictions {
+    geo_restriction { restriction_type = "none" }
+  }
+  viewer_certificate { cloudfront_default_certificate = true }
 }
 
 # ---------- Bucket and logs ----------
