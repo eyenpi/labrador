@@ -78,7 +78,7 @@ def test_the_number_of_failures_before_a_problem_is_a_setting(db, dsn):
 
 def test_a_channel_that_has_failed_for_months_is_still_tried_every_six_hours(db, dsn):
     broken = add_web_channel(db, FEED)
-    fine = add_web_channel(db, "https://other.example/feed.xml", org="Other Lab")
+    add_web_channel(db, "https://other.example/feed.xml", org="Other Lab")
     db.execute("UPDATE channel SET failures = 5000, last_polled_at = %s WHERE id = %s", (NOON, broken))
     net, clock = Net(), Clock(NOON)
     net.put(FEED, status=404)
