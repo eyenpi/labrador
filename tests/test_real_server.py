@@ -1,6 +1,7 @@
-"""A run stopped in the middle loses nothing, and the next run repeats the unfinished channels.
+"""Tests against a real server on this machine.
 
-This one uses the real command, a real server on this machine and a real kill.
+A run stopped in the middle loses nothing, and the next run repeats the unfinished
+channels: the real command, and a real kill. And a request has a time cap.
 """
 
 import os
@@ -13,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from labrador.run import run
+from labrador.settings import Settings
 from tests.made_up import add_web_channel, article, count, entry, one, rss
 
 
@@ -35,6 +38,19 @@ def site():
             if self.path == "/slow/post":
                 reached.set()
                 release.wait(60)
+            if self.path == "/drip/feed.xml":
+                # A server that never finishes: one byte now and then, for a long time.
+                self.send_response(200)
+                self.send_header("Content-Type", "application/rss+xml")
+                self.end_headers()
+                try:
+                    for _ in range(100):
+                        self.wfile.write(b" ")
+                        self.wfile.flush()
+                        time.sleep(0.1)
+                except OSError:
+                    pass
+                return
             if self.path not in pages:
                 self.send_error(404)
                 return
@@ -105,3 +121,14 @@ def test_a_run_killed_in_the_middle_loses_nothing_and_the_next_run_finishes_it(d
     assert [(p["channel_id"], p["status"], p["new_items"]) for p in polls] == [(quick, "ok", 1), (slow, "ok", 1)]
     assert sorted(r["title"] for r in db.execute("SELECT title FROM item")) == ["A quick post", "A slow post"]
     assert site.asked.count("/quick/feed.xml") == 1
+
+
+def test_a_request_has_a_time_cap_even_when_the_bytes_keep_coming(db, dsn, site):
+    add_web_channel(db, f"http://127.0.0.1:{site.port}/drip/feed.xml")
+    started = time.monotonic()
+
+    run(dsn, Settings(request_seconds=0.5, retry_waits_seconds=[]))
+
+    assert time.monotonic() - started < 5
+    poll = one(db, 'SELECT status, error FROM "fetch"')
+    assert poll["status"] == "failed" and "timeout" in poll["error"]
