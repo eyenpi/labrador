@@ -81,21 +81,26 @@ def test_status_shows_the_last_run_that_finished(db, dsn):
     assert "LATE" not in text
 
 
-def test_status_marks_the_last_run_when_no_run_has_finished_for_two_hours(db, dsn):
-    a_run(db, NOON - timedelta(hours=3), started_by="person")
-    a_run(db, None)   # one that never finished
+def test_status_marks_it_when_no_run_started_by_the_timer_has_finished_for_two_hours(db, dsn):
+    a_run(db, NOON - timedelta(hours=3))
+    # A run a person started does not show that the timer works, and neither does a run that never ended.
+    a_run(db, NOON - timedelta(minutes=9), started_by="person")
+    a_run(db, None)
 
     text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
 
     # It stands above everything else but the version.
-    assert text.splitlines()[2] == "LATE: no run has finished since 2026-11-29 09:00 UTC. A run is late after 2 hours."
+    assert text.splitlines()[2] == (
+        "LATE: no run started by the timer has finished since 2026-11-29 09:00 UTC. A run is late after 2 hours."
+    )
+    assert "Last run finished 2026-11-29 11:51 UTC, started by a person" in text
     # The limit is a setting.
     assert "LATE" not in report(dsn, Settings(late_run_hours=4), commit="3f2c1ab", now=NOON)
 
 
 def test_status_marks_it_when_no_run_has_ever_finished(db, dsn):
     text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
-    assert text.splitlines()[2] == "LATE: no run has finished yet."
+    assert text.splitlines()[2] == "LATE: no run started by the timer has finished yet."
 
 
 def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(db, dsn):

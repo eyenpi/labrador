@@ -57,12 +57,12 @@ def test_the_page_shows_the_version_and_the_open_problems_first_in_red(db, dsn, 
 
 def test_the_page_shows_a_late_run_in_red_and_says_so_when_all_is_well(db, dsn, page):
     # No run has finished yet.
-    assert '<section class="red">LATE: no run has finished yet.' in page().text
+    assert '<section class="red">LATE: no run started by the timer has finished yet.' in page().text
 
     add_web_channel(db, FEED)
     net = Net()
     lab(net, post(net, "/news/new-model"))
-    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON), started_by="timer")
 
     html = page().text
     assert 'class="red"' not in html
@@ -90,3 +90,11 @@ def test_the_page_answers_one_address_and_one_method(page):
 def test_the_page_does_not_start_without_a_password(dsn):
     with pytest.raises(ValueError):
         make_server(dsn, Settings(), commit="3f2c1ab", password="", port=0, now=lambda: NOON)
+
+
+def test_no_method_gets_past_the_password_or_names_the_software(page):
+    for method in ("HEAD", "POST", "OPTIONS"):
+        answer = page(password=None, method=method)
+        assert answer.status_code in (401, 405, 501)
+        assert "Python" not in answer.headers.get("server", "")
+    assert "Python" not in page().headers.get("server", "")

@@ -268,3 +268,83 @@ def test_a_quiet_problem_on_a_channel_that_is_no_longer_judged_closes(db, dsn):
     run(dsn, Settings(connectors_on=["web"]), transport=Net().transport, clock=Clock(NOON))
 
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == NOON
+
+
+def test_a_site_that_breaks_shows_as_one_problem_and_not_as_quiet_too(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    daily_posts(net, range(1, 12))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # The feed breaks. Days later the site is both failing and, by its dates, quiet.
+    net.put(FEED, status=404)
+    for _ in range(24 * 6):
+        clock.forward(hours=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    kinds = [p["kind"] for p in db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL")]
+    assert kinds == ["channel_failing"]
+
+
+def test_a_site_whose_parser_broke_early_is_still_found_quiet_in_the_end(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    # Five posts in ten days, then nothing more: all we ever saw of this site.
+    daily_posts(net, [4, 11, 12, 13, 14])
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert quiet_problems(db) == []
+
+    clock.forward(days=60)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert len(quiet_problems(db)) == 1
+
+
+def test_a_post_dated_in_the_future_does_not_switch_the_check_off(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    daily_posts(net, [-90, *range(3, 12)])   # one entry dated three months ahead
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    clock.forward(days=10)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert len(quiet_problems(db)) == 1
+
+
+def test_new_items_with_no_date_show_that_a_site_is_not_quiet(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    dated = [post(net, f"/news/day-{n}", f"Post of day {n}", NOON - timedelta(days=n, hours=3)) for n in range(3, 12)]
+    lab(net, *dated)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert len(quiet_problems(db)) == 1
+
+    # The site goes on publishing, now with no dates on its entries.
+    undated = [post(net, "/news/undated", "A post with no date", None)]
+    lab(net, *undated, *dated)
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'site_quiet'")["cleared_at"] == clock.now()
+
+
+def test_a_problem_on_a_channel_that_was_paused_meanwhile_closes_at_the_next_run(db, dsn):
+    channel = add_web_channel(db, FEED)
+    # The channel was paused while its poll was still going, so the poll's problem came after the pause.
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (channel,))
+    db.execute(
+        "INSERT INTO problem (kind, channel_id, what, since, try) VALUES ('channel_failing', %s, '404', %s, 'look')",
+        (channel, NOON),
+    )
+    # The same for a connector whose channels are all paused: nothing would ever try its key again.
+    paused = add_channel(db, "github", "org/lab-one")
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (paused,))
+    db.execute(
+        "INSERT INTO problem (kind, connector, what, since, try) VALUES ('key_refused', 'github', '401', %s, 'look')", (NOON,)
+    )
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    assert count(db, "problem") == 2
+    assert db.execute("SELECT count(*) AS n FROM problem WHERE cleared_at IS NULL").fetchone()["n"] == 0

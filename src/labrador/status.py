@@ -40,6 +40,10 @@ def read(dsn: str, settings, now) -> Status:
         last_run = conn.execute(
             "SELECT ended_at, started_by FROM run WHERE ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1"
         ).fetchone()
+        # Only a run the timer started shows that the timer works. A run a person starts must not hide a stopped timer.
+        by_timer = conn.execute(
+            "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer'"
+        ).fetchone()["at"]
         problems = conn.execute(
             "SELECT p.*, c.connector AS channel_connector, c.address FROM problem p"
             " LEFT JOIN channel c ON c.id = p.channel_id WHERE p.cleared_at IS NULL ORDER BY p.since"
@@ -54,13 +58,13 @@ def read(dsn: str, settings, now) -> Status:
         items = conn.execute("SELECT count(*) AS n FROM item").fetchone()["n"]
         last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch"').fetchone()["at"]
 
-    # No run has finished for the late-run limit.
+    # No run started by the timer has finished for the late-run limit.
     late = None
-    if last_run is None:
-        late = "LATE: no run has finished yet."
-    elif now - last_run["ended_at"] > timedelta(hours=settings.late_run_hours):
+    if by_timer is None:
+        late = "LATE: no run started by the timer has finished yet."
+    elif now - by_timer > timedelta(hours=settings.late_run_hours):
         late = (
-            f"LATE: no run has finished since {_when(last_run['ended_at'])}."
+            f"LATE: no run started by the timer has finished since {_when(by_timer)}."
             f" A run is late after {settings.late_run_hours:g} hours."
         )
     counts = [
