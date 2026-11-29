@@ -6,6 +6,7 @@ from datetime import datetime
 from itertools import count
 from urllib.parse import urlencode
 
+from labrador.http import Failed
 from labrador.poll import Found, Poll, Result
 
 API = "https://api.github.com"
@@ -22,15 +23,25 @@ def poll(poll: Poll) -> Result:
     kind, _, name = poll.channel["address"].partition("/")
     repos = _in_window(poll, f"{OWNERS[kind]}/{name}/repos", "pushed_at", sort="pushed", direction="desc")
     known = poll.known([f"gh:repo:{repo['full_name']}" for repo in repos])
-    found = []
+    found, failures = [], []
     for repo in repos:
         full_name = repo["full_name"]
-        # The README is read once, when the repository is new.
-        if f"gh:repo:{full_name}" not in known:
-            found.append(_repo(repo, _readme(poll, full_name)))
-        found += [_release(full_name, release) for release in _in_window(poll, f"repos/{full_name}/releases", "published_at")]
+        try:
+            # The README is read once, when the repository is new.
+            new = [] if f"gh:repo:{full_name}" in known else [_repo(repo, _readme(poll, full_name))]
+            listed = _in_window(poll, f"repos/{full_name}/releases", "published_at")
+        except Failed as failure:
+            # The repository waits for the next poll, which reads the window again.
+            failures.append(str(failure))
+            continue
+        found += new + [_release(full_name, release) for release in listed]
     known |= poll.known([one.key for one in found])
-    return Result(found=[one for one in found if one.key not in known], seen=sorted(known))
+    result = Result(found=[one for one in found if one.key not in known], seen=sorted(known))
+    if failures:
+        # The poll counts as failed only when no repository could be read.
+        result.failed = len(failures) == len(repos)
+        result.error = f"{len(failures)} of {len(repos)} repositories could not be read, the first: {failures[0]}"
+    return result
 
 
 def _repo(repo: dict, readme: str | None) -> Found:
@@ -71,9 +82,14 @@ def _in_window(poll: Poll, path: str, when: str, **params) -> list[dict]:
 
 
 def _readme(poll: Poll, full_name: str) -> str | None:
-    """The repository's README, from the JSON GitHub gives by default."""
-    answer = json.loads(poll.get(f"{API}/repos/{full_name}/readme", bearer=poll.key).body)
-    return base64.b64decode(answer["content"]).decode("utf-8", "replace")
+    """The repository's README, from the JSON GitHub gives by default. None when it has none."""
+    try:
+        page = poll.get(f"{API}/repos/{full_name}/readme", bearer=poll.key)
+    except Failed as failure:
+        if failure.status == 404:
+            return None
+        raise
+    return base64.b64decode(json.loads(page.body)["content"]).decode("utf-8", "replace")
 
 
 def _utc(value: str) -> datetime:

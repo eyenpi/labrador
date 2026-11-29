@@ -235,3 +235,74 @@ def test_a_second_poll_and_a_second_channel_add_nothing_and_do_not_read_a_readme
     # Each channel that lists a thing has a sighting of it.
     seen = db.execute("SELECT channel_id, count(*) AS n FROM sighting GROUP BY channel_id ORDER BY channel_id")
     assert [(s["channel_id"], s["n"]) for s in seen] == [(org, 2), (user, 2)]
+
+
+def test_a_repository_with_no_readme_is_stored_without_text(db, dsn):
+    add_channel(db, "github", "org/lab-one")
+    net = Net()
+    repos(net, "orgs/lab-one", [repo("lab-one/empty", "2026-11-28T10:00:00Z")])
+    put(net, f"{API}/repos/lab-one/empty/readme", {"message": "Not Found", "status": "404"}, status=404)
+    releases(net, "lab-one/empty")
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    empty = items(db)["gh:repo:lab-one/empty"]
+    assert (empty["text"], empty["error"]) == (None, None)
+    assert polls(db) == [("ok", 1)]
+
+
+def test_a_repository_that_can_not_be_read_waits_for_the_next_poll_and_the_rest_is_stored(db, dsn):
+    one = add_channel(db, "github", "org/lab-one")
+    two = add_channel(db, "github", "org/lab-two", org="Lab Two")
+    net, clock = Net(), Clock(NOON)
+    broken = {"message": "Server Error"}
+    repos(
+        net,
+        "orgs/lab-one",
+        [
+            repo("lab-one/good", "2026-11-28T10:00:00Z"),
+            repo("lab-one/flaky-readme", "2026-11-27T10:00:00Z"),
+            repo("lab-one/flaky-releases", "2026-11-26T10:00:00Z"),
+        ],
+    )
+    for name in ("good", "flaky-releases"):
+        put(net, f"{API}/repos/lab-one/{name}/readme", readme(f"lab-one/{name}", f"# {name}\n"))
+    put(net, f"{API}/repos/lab-one/flaky-readme/readme", broken, status=500)
+    releases(net, "lab-one/good", [release("lab-one/good", "r1", "2026-11-27T15:00:00Z")])
+    releases(net, "lab-one/flaky-readme")
+    put(net, f"{API}/repos/lab-one/flaky-releases/releases?page=1", broken, status=502)
+    # Lab Two has one repository, and it can't be read.
+    repos(net, "orgs/lab-two", [repo("lab-two/lonely", "2026-11-28T10:00:00Z")])
+    put(net, f"{API}/repos/lab-two/lonely/readme", broken, status=500)
+    releases(net, "lab-two/lonely")
+
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    assert sorted(items(db)) == ["gh:release:lab-one/good@r1", "gh:repo:lab-one/good"]
+    first = {p["channel_id"]: p for p in db.execute('SELECT * FROM "fetch"')}
+    assert (first[one]["status"], first[one]["new_items"]) == ("ok", 2)
+    assert "500" in first[one]["error"] and "lab-one/flaky-readme" in first[one]["error"]
+    assert (first[two]["status"], first[two]["new_items"]) == ("failed", 0)
+    assert "lab-two/lonely" in first[two]["error"]
+
+    put(net, f"{API}/repos/lab-one/flaky-readme/readme", readme("lab-one/flaky-readme", "# flaky-readme\n"))
+    releases(net, "lab-one/flaky-releases", [release("lab-one/flaky-releases", "r2", "2026-11-26T15:00:00Z")])
+    put(net, f"{API}/repos/lab-two/lonely/readme", readme("lab-two/lonely", "# lonely\n"))
+    clock.forward(days=1)
+    run(dsn, WEEK, transport=net.transport, clock=clock)
+
+    found = items(db)
+    assert sorted(found) == [
+        "gh:release:lab-one/flaky-releases@r2",
+        "gh:release:lab-one/good@r1",
+        "gh:repo:lab-one/flaky-readme",
+        "gh:repo:lab-one/flaky-releases",
+        "gh:repo:lab-one/good",
+        "gh:repo:lab-two/lonely",
+    ]
+    assert found["gh:repo:lab-one/flaky-readme"]["text"] == "# flaky-readme\n"
+    second = db.execute('SELECT channel_id, status, new_items, error FROM "fetch" WHERE id > %s', (max(p["id"] for p in first.values()),))
+    assert sorted((p["channel_id"], p["status"], p["new_items"], p["error"]) for p in second) == [
+        (one, "ok", 3, None),
+        (two, "ok", 1, None),
+    ]
