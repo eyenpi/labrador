@@ -151,3 +151,67 @@ def test_an_empty_listing_fails_the_poll_and_keeps_the_answer(db, dsn):
     poll = one(db, 'SELECT status, error, kept_page FROM "fetch"')
     assert poll["status"] == "failed"
     assert bytes(poll["kept_page"]) == b"[]"
+
+
+def test_a_card_that_can_not_be_fetched_is_not_written_and_the_next_poll_tries_again(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    listing(net, model("flaky"), model("fine"))
+    net.put(card_address("flaky"), status=500)
+    put_card(net, "fine")
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/fine"]
+    # One card was read, so the one that failed does not count against the channel.
+    assert polls(db) == [("ok", 1)]
+    assert "500" in one(db, 'SELECT error FROM "fetch"')["error"]
+
+    put_card(net, "flaky")
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    late = one(db, "SELECT i.text, i.error, s.first_poll FROM item i JOIN sighting s ON s.item_id = i.id"
+                   " WHERE i.key = %s", "hf:lab-one/flaky")
+    assert (late["text"], late["error"]) == (card("flaky"), None)
+    # It was listed on the first poll, so it is not news.
+    assert late["first_poll"] is True
+
+
+def test_after_the_tries_a_model_is_stored_without_its_card_and_a_poll_where_every_card_failed_fails(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    listing(net, model("flaky"))
+    net.put(card_address("flaky"), status=500)
+
+    two_tries = Settings(retry_waits_seconds=[], article_tries=2)
+    for _ in range(2):
+        run(dsn, two_tries, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+
+    assert polls(db) == [("failed", 0), ("failed", 1)]
+    item = one(db, "SELECT * FROM item")
+    assert (item["key"], item["text"]) == ("hf:lab-one/flaky", None)
+    assert "500" in item["error"]
+    assert one(db, "SELECT first_poll FROM sighting")["first_poll"] is True
+
+
+def test_a_429_on_a_card_ends_the_poll_and_keeps_what_it_read(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    listing(net, model("first"), model("flaky"), model("second"))
+    put_card(net, "first")
+    net.put(card_address("flaky"), status=500)
+    net.put(card_address("second"), status=429)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/first"]
+    assert polls(db) == [("failed", 1)]
+    assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]
+
+    # A 429 uses up no try: after more of them than the tries, the card is still read.
+    for _ in range(3):
+        clock.forward(days=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    put_card(net, "second")
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert one(db, "SELECT text FROM item WHERE key = %s", "hf:lab-one/second")["text"] == card("second")
