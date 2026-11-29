@@ -95,15 +95,23 @@ def test_a_403_404_or_410_on_the_channels_own_address_is_a_failure_with_no_more_
     assert one(db, "SELECT failures FROM channel")["failures"] == 1
 
 
-def test_a_429_with_a_short_wait_is_waited_out(db, dsn):
+@pytest.mark.parametrize(
+    "retry_after, waited",
+    [
+        ("5", 5),
+        # The wait may also be given as the time to come back at. NOON is 12:00:00 on this day.
+        ("Sun, 29 Nov 2026 12:00:30 GMT", 30),
+    ],
+)
+def test_a_429_with_a_short_wait_is_waited_out(db, dsn, retry_after, waited):
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     good = good_feed(net)
-    net.put_all(FEED, [answer(status=429, headers={"Retry-After": "5"}), good])
+    net.put_all(FEED, [answer(status=429, headers={"Retry-After": retry_after}), good])
 
     run(dsn, Settings(), transport=net.transport, clock=clock)
 
-    assert clock.sleeps == [5]
+    assert clock.sleeps == [waited]
     assert one(db, 'SELECT status FROM "fetch"')["status"] == "ok"
     assert count(db, "item") == 1
 
@@ -313,3 +321,30 @@ def test_a_3xx_that_names_no_other_address_is_a_failure(db, dsn):
 
     poll = one(db, 'SELECT status, error FROM "fetch"')
     assert poll["status"] == "failed" and f"300 from {FEED}" in poll["error"]
+
+
+def test_a_429_leaves_the_host_under_both_its_names(db, dsn):
+    add_web_channel(db, "https://www.lab.example/feed.xml")
+    add_web_channel(db, "https://lab.example/research/feed.xml")
+    net = Net()
+    net.put("https://www.lab.example/feed.xml", status=429)
+    net.put("https://lab.example/research/feed.xml", rss(post(net, "/news/new-model")), type="application/rss+xml")
+
+    run(dsn, Settings(polls_at_once=1), transport=net.transport, clock=Clock(NOON))
+
+    assert net.asked("https://www.lab.example/feed.xml") == 1
+    assert net.asked("https://lab.example/research/feed.xml") == 0
+    assert count(db, "item") == 0
+
+
+def test_a_429_that_keeps_coming_ends_with_the_host_left(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=429, headers={"Retry-After": "5"})
+
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # A short wait is waited out on each of the three more tries, and then the host is left.
+    assert clock.sleeps == [5, 5, 5]
+    assert net.asked(FEED) == 4
+    assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]

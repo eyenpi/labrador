@@ -1,7 +1,7 @@
 """The request rules. Every request fetch makes goes through here."""
 
+import asyncio
 import threading
-import time
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -50,14 +50,12 @@ class Fetcher:
     def __init__(self, settings, clock, transport=None):
         self.settings = settings
         self.clock = clock
-        self.client = httpx.Client(
-            transport=transport,
-            headers={"User-Agent": settings.client_name},
-            timeout=settings.request_seconds,
-        )
+        self.transport = transport
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._left: set[str] = set()
+        # Keys a source has refused in this run. They are not sent again.
+        self._refused: set[str] = set()
         self._robots: dict[str, RobotFileParser | Failed] = {}
         self._last_asked: dict[str, datetime] = {}
 
@@ -76,9 +74,10 @@ class Fetcher:
         robots rules apply. bearer is the source's key. pause is the least time, in
         seconds, between two requests to the host.
         """
+        allowed = {_host(name) for name in hosts}
         for _ in range(self.settings.redirects + 1):
-            host = urlsplit(address).hostname or ""
-            if not any(_same_host(host, allowed) for allowed in hosts):
+            host = _host(urlsplit(address).hostname or "")
+            if host not in allowed:
                 raise Skipped(f"{address} is on {host}, which this channel may not ask")
             if robots and not self._robots_for(address, hosts).can_fetch(AGENT, address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
@@ -126,6 +125,8 @@ class Fetcher:
         for tries, wait in enumerate([*self.settings.retry_waits_seconds, None], start=1):
             if host in self._left:
                 raise HostLeft(f"429 earlier in this run, so {host} is left until the next run")
+            if bearer in self._refused:
+                raise KeyRefused(f"the key was refused earlier in this run, so {address} was not asked")
             if pause and host in self._last_asked:
                 since_last = (self.clock.now() - self._last_asked[host]).total_seconds()
                 if since_last < pause:
@@ -148,6 +149,7 @@ class Fetcher:
                         raise HostLeft(f"429 from {address}, so {host} is left until the next run")
                     wait = asked
                 elif status == 401 and bearer:
+                    self._refused.add(bearer)
                     raise KeyRefused(f"401 from {address}: the key is wrong or expired")
                 elif status < 500:
                     raise Failed(f"{status} from {address}", status)
@@ -159,32 +161,40 @@ class Fetcher:
             self.clock.sleep(wait)
 
     def _once(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
-        """One request, under the size cap and the time cap. Only a 2xx body is read."""
+        """One request, under the time cap: connecting, the headers and the body together."""
+        try:
+            return asyncio.run(asyncio.wait_for(self._read(address, bearer), self.settings.request_seconds))
+        except TimeoutError:
+            raise httpx.ReadTimeout(f"{address} took over {self.settings.request_seconds} seconds") from None
+
+    async def _read(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
+        """The request itself, under the size cap. Only a 2xx body is read."""
         cap = int(self.settings.largest_body_mb * 1024 * 1024)
         over = Skipped(f"{address} is over {self.settings.largest_body_mb} MB")
-        deadline = time.monotonic() + self.settings.request_seconds
-        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
-        with self.client.stream("GET", address, headers=headers) as response:
-            if not response.is_success:
-                return response, b""
-            kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if not _known_type(kind):
-                raise Skipped(f"{address} is of an unknown type, {kind or 'none given'}")
-            if int(response.headers.get("content-length", "0") or 0) > cap:
-                raise over
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > cap:
+        headers = {"User-Agent": self.settings.client_name}
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        # A client of its own, so that the time cap can end the request by closing it.
+        async with httpx.AsyncClient(transport=self.transport, timeout=self.settings.request_seconds) as client:
+            async with client.stream("GET", address, headers=headers) as response:
+                if not response.is_success:
+                    return response, b""
+                kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                if not _known_type(kind):
+                    raise Skipped(f"{address} is of an unknown type, {kind or 'none given'}")
+                if int(response.headers.get("content-length", "0") or 0) > cap:
                     raise over
-                if time.monotonic() > deadline:
-                    raise httpx.ReadTimeout(f"{address} took over {self.settings.request_seconds} seconds")
-            return response, bytes(body)
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > cap:
+                        raise over
+                return response, bytes(body)
 
 
-def _same_host(a: str, b: str) -> bool:
-    """www.lab.example and lab.example are one host."""
-    return a.lower().removeprefix("www.") == b.lower().removeprefix("www.")
+def _host(name: str) -> str:
+    """One name for a host: www.lab.example and lab.example are the same one."""
+    return name.lower().removeprefix("www.")
 
 
 def _known_type(kind: str) -> bool:
