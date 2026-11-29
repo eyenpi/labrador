@@ -1,0 +1,153 @@
+"""Hugging Face: the newest models of a lab's organisation, each with its model card."""
+
+import json
+from datetime import datetime
+
+from labrador.run import run
+from labrador.settings import Settings
+from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_channel, keys, one, polls
+
+ORG = "lab-one"
+LISTING = "https://huggingface.co/api/models?author=lab-one&sort=createdAt&direction=-1&limit=100"
+
+
+def model(name, created="2026-11-27T09:30:00.000Z"):
+    """One model as the listing gives it."""
+    return {
+        "_id": "6a1f0c2b9e8d7c6b5a493827",
+        "id": f"{ORG}/{name}",
+        "likes": 12,
+        "private": False,
+        "downloads": 340,
+        "tags": ["transformers", "safetensors", "text-generation", "license:apache-2.0", "region:us"],
+        "pipeline_tag": "text-generation",
+        "library_name": "transformers",
+        "createdAt": created,
+        "modelId": f"{ORG}/{name}",
+    }
+
+
+def card(name):
+    return (
+        "---\nlicense: apache-2.0\npipeline_tag: text-generation\n---\n\n"
+        f"# {name}\n\n{name} is a made-up model from Lab One. It writes code and answers questions.\n"
+    )
+
+
+def card_address(name):
+    return f"https://huggingface.co/{ORG}/{name}/resolve/main/README.md"
+
+
+def put_card(net, name, body=None):
+    """The card answers with a redirect to a cache address on the same host, as the real one does."""
+    cached = f"/api/resolve-cache/models/{ORG}/{name}/7ffa9a043d54d1be65afb281eddf0ffbe629385b/README.md"
+    net.put(card_address(name), "Temporary Redirect.", status=307, type="text/plain; charset=utf-8",
+            headers={"location": cached})
+    net.put("https://huggingface.co" + cached, card(name) if body is None else body, type="text/plain; charset=utf-8")
+
+
+def listing(net, *models, address=LISTING):
+    net.put(address, json.dumps(list(models)), type="application/json; charset=utf-8")
+
+
+def test_the_newest_models_and_their_cards_become_items(db, dsn):
+    channel = add_channel(db, "huggingface", ORG)
+    net = Net()
+    listed = model("one-model-7b", "2026-11-27T09:30:00.000Z")
+    listing(net, listed)
+    put_card(net, "one-model-7b")
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    item = one(db, "SELECT * FROM item")
+    assert item["key"] == "hf:lab-one/one-model-7b"
+    assert item["address"] == "https://huggingface.co/lab-one/one-model-7b"
+    assert item["title"] == "lab-one/one-model-7b"
+    assert item["text"] == card("one-model-7b")
+    assert item["published_at"] == datetime(2026, 11, 27, 9, 30, tzinfo=UTC)
+    assert item["published_date_only"] is False
+    assert item["first_seen_at"] == NOON
+    # The listing's own record, with the counts and tags of that moment.
+    assert item["record"] == listed
+    assert item["raw_page"] is None and item["error"] is None
+
+    sighting = one(db, "SELECT * FROM sighting")
+    assert (sighting["item_id"], sighting["channel_id"], sighting["first_poll"]) == (item["id"], channel, True)
+    assert polls(db) == [("ok", 1)]
+    # An API is used under its own terms, not a site's robots rules.
+    assert net.asked("https://huggingface.co/robots.txt") == 0
+
+
+def test_the_settings_say_how_many_models_are_read_and_how_far_back_a_first_poll_reaches(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net = Net()
+    listing(
+        net,
+        model("two-days", "2026-11-27T12:00:00.000Z"),
+        model("ten-days", "2026-11-19T12:00:00.000Z"),
+        address=LISTING.replace("limit=100", "limit=3"),
+    )
+    put_card(net, "two-days")
+    put_card(net, "ten-days")
+
+    run(dsn, Settings(huggingface_newest_models=3, first_poll_days=7), transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["hf:lab-one/two-days"]
+    assert net.asked(card_address("ten-days")) == 0
+
+
+def test_a_second_poll_adds_only_what_is_new_and_reads_no_card_twice(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    old = model("old", "2026-11-27T12:00:00.000Z")
+    listing(net, old)
+    put_card(net, "old")
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    clock.forward(days=1)
+    listing(net, model("fresh", "2026-11-30T08:00:00.000Z"), old)
+    put_card(net, "fresh")
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    assert polls(db) == [("ok", 1), ("ok", 1)]
+    assert net.asked(LISTING) == 2
+    assert net.asked(card_address("old")) == 1
+    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
+    assert {m["key"]: m["first_poll"] for m in marks} == {"hf:lab-one/old": True, "hf:lab-one/fresh": False}
+
+
+def test_a_model_with_no_card_or_a_card_that_can_not_be_read_is_stored_without_text(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net = Net()
+    listing(net, model("no-card"), model("closed"), model("elsewhere"), model("open"))
+    net.put(card_address("no-card"), "Entry not found", status=404, type="text/plain; charset=utf-8",
+            headers={"x-error-code": "EntryNotFound"})
+    net.put(card_address("closed"), "Access to model lab-one/closed is restricted.", status=401,
+            type="text/plain; charset=utf-8", headers={"x-error-code": "GatedRepo"})
+    net.put(card_address("elsewhere"), status=302, headers={"location": "https://files.hf.example/elsewhere/README.md"})
+    put_card(net, "open")
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert polls(db) == [("ok", 4)]
+    rows = {r["key"]: r for r in db.execute("SELECT key, text, error FROM item")}
+    assert rows["hf:lab-one/open"]["text"] == card("open")
+    assert rows["hf:lab-one/no-card"]["text"] is None
+    assert "no model card" in rows["hf:lab-one/no-card"]["error"]
+    assert rows["hf:lab-one/closed"]["text"] is None
+    assert "401" in rows["hf:lab-one/closed"]["error"]
+    assert rows["hf:lab-one/elsewhere"]["text"] is None
+    assert "files.hf.example" in rows["hf:lab-one/elsewhere"]["error"]
+
+
+def test_an_empty_listing_fails_the_poll_and_keeps_the_answer(db, dsn):
+    # Hugging Face answers an organisation name it does not know with an empty list.
+    add_channel(db, "huggingface", ORG)
+    net = Net()
+    listing(net)
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    poll = one(db, 'SELECT status, error, kept_page FROM "fetch"')
+    assert poll["status"] == "failed"
+    assert bytes(poll["kept_page"]) == b"[]"
