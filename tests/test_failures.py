@@ -132,8 +132,12 @@ def test_a_429_with_a_long_wait_or_none_given_leaves_the_host_for_the_run(db, ds
     assert [a for a in net.requests if "lab.example" in a and "robots" not in a] == [FEED]
     assert net.asked("https://other.example/feed.xml") == 1
     polls = db.execute('SELECT channel_id, status, error FROM "fetch" ORDER BY channel_id').fetchall()
-    assert [(p["channel_id"], p["status"]) for p in polls] == [(first, "failed"), (second, "failed"), (other, "failed")]
-    assert "429" in polls[0]["error"] and "429" in polls[1]["error"] and "404" in polls[2]["error"]
+    # The channel whose own listing met the 429 failed, like any other failure.
+    # The channel on that host that was never asked is not marked at all, and stays due.
+    assert [(p["channel_id"], p["status"]) for p in polls] == [(first, "failed"), (other, "failed")]
+    assert "429" in polls[0]["error"] and "404" in polls[1]["error"]
+    untouched = one(db, "SELECT last_polled_at, failures FROM channel WHERE id = %s", second)
+    assert (untouched["last_polled_at"], untouched["failures"]) == (None, 0)
 
     # The next run goes to the host again.
     good_feed(net)
@@ -323,6 +327,7 @@ def test_a_429_leaves_the_host_under_both_its_names(db, dsn):
     assert net.asked("https://www.lab.example/feed.xml") == 1
     assert net.asked("https://lab.example/research/feed.xml") == 0
     assert count(db, "item") == 0
+    assert count(db, "fetch") == 1
 
 
 def test_a_429_that_keeps_coming_ends_with_the_host_left(db, dsn):

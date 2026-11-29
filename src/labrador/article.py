@@ -108,8 +108,8 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
     # The articles that failed before, with a count for each.
     failed = {key: before for key, before in poll.channel["memory"].get("failed", {}).items() if key in new}
     result = Result(seen=sorted(known))
-    worked, failures = 0, []
-    for key, one in new.items():
+    worked, failures, left = 0, [], None
+    for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
         page, article, error = None, Article(), None
         try:
@@ -122,9 +122,13 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
             # Skipped on purpose and stored. It is not an article that failed.
             error = str(skipped)
             worked += 1
-        except HostLeft as left:
-            # The articles not read yet wait for the next run, with no try used up.
-            result.failed, result.error = True, str(left)
+        except HostLeft as host_left:
+            # The listing was read, so the poll is fine and keeps what it read. The articles
+            # not read wait for the next poll: no try used up, and still found on this poll.
+            waiting = list(new)[position:]
+            for later in waiting:
+                failed.setdefault(later, {"tries": 0, "first_poll": poll.first})
+            left = f"{host_left}, and {len(waiting)} articles wait for the next poll"
             break
         except Failed as failure:
             failures.append(str(failure))
@@ -149,9 +153,11 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
                 first_poll=before["first_poll"],
             )
         )
-    if failures and not result.failed:
+    notes = [left] if left else []
+    if failures:
         # A failed article counts against the channel only when every article failed.
         result.failed = not worked
-        result.error = f"{len(failures)} of {len(failures) + worked} articles failed, the first: {failures[0]}"
+        notes.insert(0, f"{len(failures)} of {len(failures) + worked} articles failed, the first: {failures[0]}")
+    result.error = ". ".join(notes) or None
     result.memory = {"failed": failed} if failed else {}
     return result

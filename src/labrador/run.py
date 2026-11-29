@@ -6,7 +6,6 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from functools import partial
 from urllib.parse import urlsplit
 
 import psycopg
@@ -16,7 +15,7 @@ from psycopg.types.json import Jsonb
 from labrador import problems
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
-from labrador.http import FetchError, Fetcher, KeyRefused
+from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
 from labrador.poll import NothingFound, Poll, Result
 
 
@@ -101,17 +100,34 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
         return
     started = clock.now()
     first = channel["last_ok_at"] is None
+    # A request may go only to the channel's own host and the connector's short list.
+    hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
+    asked = False
+
+    def get(address, **how):
+        """One request of this poll. It notes whether the poll has asked a source for anything."""
+        nonlocal asked
+        try:
+            page = fetcher.get(address, hosts=hosts, robots=connector.ROBOTS, **how)
+        except HostLeft as left:
+            # A host that was left earlier in the run is not asked.
+            asked = asked or left.asked
+            raise
+        except Exception:
+            asked = True
+            raise
+        asked = True
+        return page
+
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         try:
-            # A request may go only to the channel's own host and the connector's short list.
-            hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
             poll = Poll(
                 channel=channel,
                 settings=settings,
                 since=started - timedelta(days=settings.first_poll_days),
                 first=first,
                 key=os.environ.get(connector.KEY) if connector.KEY else None,
-                get=partial(fetcher.get, hosts=hosts, robots=connector.ROBOTS),
+                get=get,
                 known=lambda keys: {
                     row["key"]
                     for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
@@ -126,6 +142,14 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so):
                     _write_refused(conn, channel, connector.KEY, str(refusal), started, clock.now())
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
+        except HostLeft as left:
+            if not asked:
+                # The host was left before this channel asked it anything. The channel is
+                # not marked at all, and stays due.
+                log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], left)
+                return
+            # A 429 that stopped the channel's own listing is a failure like any other.
+            result = Result(failed=True, error=str(left))
         except FetchError as error:
             result = Result(failed=True, error=str(error))
         except NothingFound as error:
