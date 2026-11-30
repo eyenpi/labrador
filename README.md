@@ -20,7 +20,7 @@ The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`.
 
 `./check` runs the tests against a throwaway PostgreSQL in Docker. It needs Docker and [uv](https://docs.astral.sh/uv/). It exits with 0 when every test passed, and with an error code when a test failed or no test ran.
 
-`./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, when a channel that is on has never been polled, or when the filter is on and an item seen before the late-run limit has no result under the current versions. It prints the open problems. It needs the AWS sign-in.
+`./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, when a channel that is on has never been polled, or when the filter is on, items have waited for it longer than the late-run limit, and Jev has answered no item within that limit. It prints the open problems. It needs the AWS sign-in.
 
 The program is one command.
 
@@ -33,7 +33,7 @@ The program is one command.
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
 | `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X, watched pages and listing pages are left alone |
-| `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, four at a time. The filter writes each result as soon as it decides it |
+| `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, 16 at a time. The filter writes each result as soon as it decides it |
 | `labrador filter --case <number>` | The filter on a case: only the items its channels published inside its window. It uses Jev's stored answers, and asks Jev first about an item that has none. It decides again in code, and looks for repeats among the case's items only. It prints each item's result and reason, and whether every event of the case was kept, and writes nothing for the case |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
@@ -65,7 +65,7 @@ Everything under `infra/` except `plan` changes AWS, so ask first.
 
 ## The status page
 
-The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. Below them it counts each result of the filter's last run, for each connector. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
+The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. Below them it says how many items wait for the filter, and counts each result of its last run, for each connector. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
 
 - `infra/tf dev output status_page` prints its address.
 - The browser asks for a name and a password. Any name works. The password is in Parameter Store, and this prints it: `aws ssm get-parameter --profile labrador --with-decryption --name /labrador/dev/STATUS_PASSWORD --query Parameter.Value --output text`

@@ -41,7 +41,7 @@ FILTER_DEFAULTS = {
     "link_repeat_from": 0.5,
     "repeat_days": 14,
     "words_to_jev": 1500,
-    "jev_at_once": 4,
+    "jev_at_once": 16,
     "jev_daily_cap": 50_000,
     "jev_tries": 3,
     "jev_failing_hours": 1,

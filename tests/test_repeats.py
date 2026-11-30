@@ -7,8 +7,9 @@ DAY0 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
 WORDS = [f"w{n}" for n in range(40)]
 
 
-def item(id, key, text="", days=0, record=None, first_item=None):
-    return {"id": id, "key": key, "text": text, "record": record or {}, "when": DAY0 + timedelta(days=days), "first_item": first_item}
+def item(id, key, text="", days=0, record=None, first_item=None, title=None):
+    return {"id": id, "key": key, "title": title, "text": text, "record": record or {},
+            "when": DAY0 + timedelta(days=days), "first_item": first_item}
 
 
 def run(todo, *items, settings=Settings()):
@@ -69,9 +70,14 @@ def test_overlap_is_looked_for_only_in_the_days_before():
     assert run([1], item(1, "a", copy, days=3), item(2, "b", copy)) == {1: (2, "overlap")}
 
 
-def test_a_short_text_is_compared_whole():
+def test_a_short_text_is_compared_whole_with_its_title():
     assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "release   1.2", days=1)) == {2: (1, "overlap")}
     assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "Release 1.3", days=1)) == {}
+    # Two repositories' releases that both say "Bug fixes." are not repeats. The same release seen twice is.
+    tool = item(1, "gh:release:lab/tool@v2", "Bug fixes.", title="v2")
+    cli = item(2, "gh:release:lab/cli@v7", "Bug fixes.", days=1, title="v7")
+    again = item(3, "gh:release:lab/tool@v2.0", "Bug fixes.", days=2, title="v2")
+    assert run([2, 3], tool, cli, again) == {3: (1, "overlap")}
 
 
 def test_two_items_with_no_text_are_not_repeats():

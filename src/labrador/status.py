@@ -10,6 +10,9 @@ from html import escape
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador import filter as labrador_filter
+from labrador.questions import load
+
 
 @dataclass
 class Status:
@@ -69,6 +72,7 @@ def read(dsn: str, settings, now) -> Status:
             " FROM filter_result r WHERE r.run_at = (SELECT max(run_at) FROM filter_result)"
             " GROUP BY 1, 2, 3"
         ).fetchall()
+        backlog = len(labrador_filter.waiting(conn, settings, load())) if settings.filter_on else 0
 
     # No run started by the timer has finished for the late-run limit.
     late = None
@@ -87,6 +91,8 @@ def read(dsn: str, settings, now) -> Status:
     if last_run:
         by = "the timer" if last_run["started_by"] == "timer" else "a person"
         counts.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
+    if backlog:
+        counts.append(f"{numbered(backlog, 'item')} wait{'s' if backlog == 1 else ''} for the filter")
     if filtered:
         by_connector = {}
         for row in sorted(filtered, key=lambda r: (r["connector"] or "~", RESULTS.index(r["result"]))):

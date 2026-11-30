@@ -129,7 +129,7 @@ def test_items_go_to_jev_oldest_first(dsn, db):
     assert jev.asked == ["Oldest", "Undated", "Newest"]
 
 
-def test_items_go_to_jev_four_at_a_time(dsn, db):
+def test_items_go_to_jev_the_setting_s_number_at_a_time(dsn, db):
     from tests.made_up_jev import slow
 
     web = add_channel(db, "web", "https://lab.example/feed.xml", "feed")
@@ -137,7 +137,7 @@ def test_items_go_to_jev_four_at_a_time(dsn, db):
     for n in range(10):
         add_item(db, web, f"k{n}", f"Post {n}")
         jev.put(f"Post {n}", slow(KEPT))
-    go(dsn, jev)
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_at_once=4))
     assert jev.most_in_flight == 4
     assert count(db, "filter_result") == 10
 

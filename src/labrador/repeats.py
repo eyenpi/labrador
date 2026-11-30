@@ -2,7 +2,8 @@
 
 An item repeats an earlier one when more than a share of its five-word runs (the setting
 repeat_overlap) appear in an item from the days before it (repeat_days). A text too short
-for a run is compared whole. An item that links to an earlier one may be its repeat: it is
+for a run is compared whole, together with its title, so that two releases that both say
+"Bug fixes." are not repeats. An item that links to an earlier one may be its repeat: it is
 when Jev says the item mainly points, which the decision reads.
 
 Earlier means by the item's time, and by its number when two times are the same. Of two
@@ -83,7 +84,8 @@ def first_items(todo, items: dict, settings) -> dict[int, tuple[int, str]]:
         if i["id"] not in runs:
             words = _words(i["text"])
             runs[i["id"]] = _runs(words, settings.repeat_run_words)
-            whole[i["id"]] = " ".join(words)
+            # An item with no text is compared with nothing.
+            whole[i["id"]] = " ".join(_words(i.get("title")) + words) if words else ""
         return runs[i["id"]], whole[i["id"]]
 
     def overlaps(x, y) -> bool:

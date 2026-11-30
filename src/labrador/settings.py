@@ -112,7 +112,7 @@ class Settings(_Strict):
     # Words of an item's text that Jev reads, after the title.
     words_to_jev: int = Field(1500, ge=1)
     # Requests to Jev at once.
-    jev_at_once: int = Field(4, ge=1)
+    jev_at_once: int = Field(16, ge=1)
     # Most items sent to Jev in one UTC day.
     jev_daily_cap: int = 50_000
     # Tries in a run before an item that Jev can't answer is kept without answers.

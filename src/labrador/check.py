@@ -27,21 +27,25 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
                 f"The last run started by the timer finished at {last:%Y-%m-%d %H:%M UTC},"
                 f" which is more than {settings.late_run_hours:g} hours ago."
             )
-        # Every item has one result of the filter, but for those seen since the last run could take them.
-        unfiltered = (
-            labrador_filter.waiting(conn, settings, load(), seen_before=now - timedelta(hours=settings.late_run_hours))
-            if settings.filter_on else []
-        )
+        # Items that wait for the filter are wrong only when Jev has answered none of them lately.
+        # A backlog that shrinks, as after a change to the questions, is shown on the status page.
+        limit = now - timedelta(hours=settings.late_run_hours)
+        unfiltered = labrador_filter.waiting(conn, settings, load(), seen_before=limit) if settings.filter_on else []
+        last_answer = conn.execute(
+            "SELECT max(decided_at) AS at FROM filter_result WHERE tokens IS NOT NULL"
+        ).fetchone()["at"]
+        if last_answer and last_answer >= limit:
+            unfiltered = []
         never = conn.execute(
             "SELECT connector, address FROM channel"
             " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",
             (settings.connectors_on,),
         ).fetchall()
     if unfiltered:
-        before = now - timedelta(hours=settings.late_run_hours)
+        since = f"since {last_answer:%Y-%m-%d %H:%M UTC}" if last_answer else "yet"
         reasons.append(
-            f"{len(unfiltered)} item{'s' if len(unfiltered) > 1 else ''} seen before {before:%Y-%m-%d %H:%M UTC}"
-            f" {'have' if len(unfiltered) > 1 else 'has'} no result of the filter under the current versions."
+            f"{len(unfiltered)} item{'s' if len(unfiltered) > 1 else ''} seen before {limit:%Y-%m-%d %H:%M UTC}"
+            f" wait{'' if len(unfiltered) > 1 else 's'} for the filter, and Jev has answered no item {since}."
         )
     if never:
         names = ", ".join(f"{c['connector']} {c['address']}" for c in never)

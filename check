@@ -4,8 +4,8 @@
 #   check dev    reads the dev environment and changes nothing in it
 # check dev fails when dev does not run the commit that was pushed to main, when no run
 # started by the timer has finished within the late-run limit, when a channel that is
-# on has never been polled, or when the filter is on and an item older than that limit has
-# no result. It prints the open problems.
+# on has never been polled, or when items have waited for the filter longer than that limit
+# and Jev has answered none within it. It prints the open problems.
 set -euo pipefail
 cd "$(dirname "$0")"
 

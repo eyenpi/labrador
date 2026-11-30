@@ -163,3 +163,13 @@ def test_a_problem_of_the_filter_says_it_is_the_filter_s(db, dsn):
     problems.opened(db, problems.JEV_FAILING, what="Jev has given no answer since 2026-11-29 11:00 UTC.",
                     since=NOON, to_try="Look at TypeSafe's status page.")
     assert "  the filter" in report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()
+
+
+def test_status_shows_how_many_items_wait_for_the_filter(db, dsn):
+    from tests.test_filter_run import add_item
+
+    web = add_web_channel(db, FEED)
+    add_item(db, web, "a", "Model Two")
+    add_item(db, web, "b", "Office move")
+    assert "2 items wait for the filter" in report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()
+    assert "wait for the filter" not in report(dsn, Settings(filter_on=False), commit="3f2c1ab", now=NOON)
