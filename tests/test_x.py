@@ -225,22 +225,25 @@ def test_a_refused_key_pauses_the_whole_connector_and_a_missing_key_asks_nothing
     # The first 401 stops the connector: the other channel is not asked.
     assert len(net.requests) == 1
     assert polls(db) == [("refused", 0)]
-    problem = one(db, "SELECT kind, connector, what FROM problem")
+    problem = one(db, "SELECT kind, connector, what FROM problem WHERE kind <> 'x_stream_away'")
     assert (problem["kind"], problem["connector"]) == ("key_refused", "x")
     assert "made-up-bearer" not in json.dumps(problem)
 
     db.execute('DELETE FROM "fetch"')
-    db.execute("DELETE FROM problem")
+    db.execute("DELETE FROM problem WHERE kind <> 'x_stream_away'")
     monkeypatch.delenv("X_BEARER_TOKEN")
     run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
 
     assert len(net.requests) == 1
     assert polls(db) == [("refused", 0)]
-    assert "X_BEARER_TOKEN" in one(db, "SELECT what FROM problem")["what"]
+    assert "X_BEARER_TOKEN" in one(db, "SELECT what FROM problem WHERE kind <> 'x_stream_away'")["what"]
 
 
 ADA = user("1550000000000000001", "AdaExample", name="Ada Example")
 
+
+# A run also opens a problem while posts on X are held and the deletion stream is away. These
+# tests hold posts with no stream, and are about the money problems, so they read the others.
 
 def followed(net, clock, db, dsn):
     """Two accounts, each with its first poll done at NOON, holding one post."""
@@ -276,7 +279,7 @@ def test_the_daily_cap_stops_x_channels_until_the_next_day_and_opens_one_problem
     assert len(today) == 1 and today[0]["cost"] == Decimal("0.01")
     waiting = ada if asked["LabOne"] else lab
     assert one(db, "SELECT last_polled_at FROM channel WHERE id = %s", waiting)["last_polled_at"] == NOON
-    problem = one(db, "SELECT * FROM problem")
+    problem = one(db, "SELECT * FROM problem WHERE kind <> 'x_stream_away'")
     assert (problem["kind"], problem["connector"], problem["channel_id"]) == ("x_daily_cap", "x", None)
     assert "$0.010 of its $0.030" in problem["what"] and problem["try"]
     assert problem["cleared_at"] is None
@@ -286,13 +289,13 @@ def test_the_daily_cap_stops_x_channels_until_the_next_day_and_opens_one_problem
     before = len(net.requests)
     run(dsn, capped, transport=net.transport, clock=clock)
     assert len(net.requests) == before
-    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] is None
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind <> 'x_stream_away'")["cleared_at"] is None
 
     # The next day, UTC, it is read and the problem closes.
     clock.time = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
     run(dsn, capped, transport=net.transport, clock=clock)
     assert len(net.requests) == before + 1
-    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind <> 'x_stream_away'")["cleared_at"] == clock.now()
     assert count(db, "item") == 6
 
 
@@ -317,7 +320,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     assert net.asked(timeline_address(LAB["id"], 8, "page2token", **WEEK_BACK)) == 0
     # The second account's first poll could not be paid for, so it asked nothing and waits.
     assert [a for a in net.requests if "AdaExample" in a or ADA["id"] in a] == []
-    problem = one(db, "SELECT * FROM problem")
+    problem = one(db, "SELECT * FROM problem WHERE kind <> 'x_stream_away'")
     assert (problem["kind"], problem["connector"]) == ("x_first_poll_budget", "x")
     assert "$0.050 of its $0.050" in problem["what"]
 
@@ -331,7 +334,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     assert polls(db) == [("ok", 8), ("ok", 1)]
     assert not [a for a in net.requests if "until_id" in a or "page2token" in a]
     assert [a for a in net.requests if "AdaExample" in a] == []
-    assert one(db, "SELECT kind, cleared_at FROM problem") == {"kind": "x_first_poll_budget", "cleared_at": None}
+    assert one(db, "SELECT kind, cleared_at FROM problem WHERE kind <> 'x_stream_away'") == {"kind": "x_first_poll_budget", "cleared_at": None}
 
     # With a larger budget the second account has its first poll, and the problem closes.
     timeline(net, ADA, [[post("1862000000000000950", "2026-11-29T20:00:00.000Z", "Hello.", ADA["id"])]],
@@ -340,7 +343,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     run(dsn, budget.model_copy(update={"x_first_poll_budget_usd": 1}), transport=net.transport, clock=clock)
 
     assert "x:post:1862000000000000950" in keys(db)
-    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind <> 'x_stream_away'")["cleared_at"] == clock.now()
 
 
 def test_a_later_poll_cut_short_by_the_cap_is_finished_by_the_next_poll_without_asking_twice(db, dsn):
@@ -357,7 +360,7 @@ def test_a_later_poll_cut_short_by_the_cap_is_finished_by_the_next_poll_without_
     assert count(db, "item") == 2 + 10
     assert polls(db)[2:] == [("ok", 10)]
     assert net.asked(timeline_address(LAB["id"], 10, "page2token", since_id="1862000000000000400")) == 0
-    assert one(db, "SELECT kind FROM problem")["kind"] == "x_daily_cap"
+    assert one(db, "SELECT kind FROM problem WHERE kind <> 'x_stream_away'")["kind"] == "x_daily_cap"
 
     # The next day the posts between the last one held before and the oldest one read come first,
     # then what is new since the newest one read.
@@ -503,14 +506,14 @@ def test_the_budget_problem_closes_when_no_channel_waits_for_a_first_poll_any_mo
 
     # The first poll was cut short, kept what it read, and counts as done.
     assert polls(db) == [("ok", 6)]
-    assert one(db, "SELECT kind, cleared_at FROM problem") == {"kind": "x_first_poll_budget", "cleared_at": None}
+    assert one(db, "SELECT kind, cleared_at FROM problem WHERE kind <> 'x_stream_away'") == {"kind": "x_first_poll_budget", "cleared_at": None}
 
     # The next day the channel is read from the cap for the day. Nobody waits for the budget.
     timeline(net, LAB, [[]], since_id="1862000000000000406")
     clock.forward(days=1)
     run(dsn, tight, transport=net.transport, clock=clock)
 
-    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind <> 'x_stream_away'")["cleared_at"] == clock.now()
 
 
 def test_an_account_x_refuses_to_show_fails_the_poll_and_is_not_read_as_empty(db, dsn):
@@ -555,7 +558,7 @@ def test_a_money_problem_closes_when_x_is_switched_off(db, dsn):
     # X is not among the connectors that are on, so no channel waits for money any more.
     run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
 
-    assert [p["cleared_at"] for p in db.execute("SELECT cleared_at FROM problem")] == [NOON, NOON]
+    assert [p["cleared_at"] for p in db.execute("SELECT cleared_at FROM problem WHERE kind <> 'x_stream_away'")] == [NOON, NOON]
 
 
 def test_a_run_of_chosen_channels_leaves_the_money_problems_as_they_are(db, dsn):

@@ -44,7 +44,6 @@ def serve(dsn, settings, *, transport=None, clock=None, stop=lambda: False) -> N
     headers = {"Authorization": f"Bearer {key}", "User-Agent": settings.client_name}
     timeout = httpx.Timeout(settings.request_seconds, read=settings.x_stream_silence_seconds)
     wait = settings.x_stream_first_wait_seconds
-    started = clock.now()
     with (
         psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn,
         httpx.Client(transport=transport, headers=headers, timeout=timeout) as client,
@@ -55,29 +54,14 @@ def serve(dsn, settings, *, transport=None, clock=None, stop=lambda: False) -> N
                 subscribed = set()
                 subscribe(client, conn, subscribed)
                 _connection(client, conn, settings, clock, subscribed)
+                # It was open, however it ended, so the waits start again from the first.
                 wait = settings.x_stream_first_wait_seconds
             except (Away, httpx.HTTPError) as away:
-                log.warning("deletions: the stream is away: %s", away)
-                _say_away(conn, settings, clock.now(), started, str(away))
+                log.warning("deletions: the stream could not be opened: %s", away)
             if stop():
                 return
             clock.sleep(wait)
             wait = min(wait * 2, settings.x_stream_longest_wait_seconds)
-
-
-def _say_away(conn, settings, now, started, why) -> None:
-    """A stream away for longer than the setting opens a problem. It closes when the stream is back."""
-    last = conn.execute("SELECT max(alive_at) AS at FROM x_stream").fetchone()["at"] or started
-    if now - last < timedelta(minutes=settings.x_stream_down_minutes):
-        return
-    problems.opened(
-        conn,
-        problems.X_STREAM_AWAY,
-        what=f"X's stream of deleted posts has been away since {last:%Y-%m-%d %H:%M} UTC. Its last answer: {why}",
-        since=last,
-        to_try="Read the log of labrador-deletions on the server. The service connects again by itself,"
-        " and when it is back it looks up again every held post, so that what was deleted meanwhile goes.",
-    )
 
 
 def subscribe(client, conn, subscribed: set) -> None:
@@ -86,6 +70,10 @@ def subscribe(client, conn, subscribed: set) -> None:
     subscribed holds the accounts known to have theirs. X is asked only when an account is not
     among them. A paused channel keeps its subscription: its posts stay held, and X's terms
     still hold for them.
+
+    The posts held of an account that gets its subscription now went unwatched until then, so
+    they wait to be looked up again. One that X refuses is tried again at the next upkeep, and
+    holds up no other.
     """
     wanted = {
         row["user_id"]
@@ -109,8 +97,14 @@ def subscribe(client, conn, subscribed: set) -> None:
             json={"event_type": "post.delete", "filter": {"user_id": user_id}, "tag": TAG},
         )
         if made.status_code != 200:
-            raise Away(f"a subscription could not be made: {made.status_code} {made.text[:300]}")
+            log.warning("deletions: X refused a subscription: %s %s", made.status_code, made.text[:300])
+            continue
         subscribed.add(user_id)
+        conn.execute(
+            "INSERT INTO x_recheck (item_id) SELECT s.item_id FROM sighting s JOIN channel c ON c.id = s.channel_id"
+            " WHERE c.connector = 'x' AND c.memory->>'user_id' = %s ON CONFLICT DO NOTHING",
+            (user_id,),
+        )
 
 
 def _connection(client, conn, settings, clock, subscribed) -> None:
@@ -144,14 +138,14 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
                 (POST_KEY + "%", now - gap),
             )
         problems.cleared(conn, problems.X_STREAM_AWAY, now)
-        look_up_again(client, conn, settings, now)
-        # While the stream is open, new X accounts get their subscriptions, and posts that wait
-        # for money are looked up when a new day brings it.
+        # While the stream is open, posts that wait are looked up, and new X accounts get their
+        # subscriptions. Their posts are looked up at the next upkeep, once X has made them.
         upkeep = now + timedelta(minutes=settings.x_subscribe_every_minutes)
         # The time of the last line is written about once a minute, and when the stream ends.
         alive = written = now
         why = "it ended"
         try:
+            look_up_again(client, conn, settings, now)
             for line in answer.iter_lines():
                 alive = clock.now()
                 if alive - written >= timedelta(seconds=settings.x_stream_silence_seconds):
@@ -161,12 +155,16 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
                 if done:
                     log.info("deletions: %s", done)
                 if alive >= upkeep:
-                    subscribe(client, conn, subscribed)
                     look_up_again(client, conn, settings, alive)
+                    try:
+                        subscribe(client, conn, subscribed)
+                    except Away as away:
+                        # The stream itself is fine. The upkeep tries again next time.
+                        log.warning("deletions: %s", away)
                     upkeep = alive + timedelta(minutes=settings.x_subscribe_every_minutes)
         except httpx.HTTPError as error:
             why = f"{type(error).__name__}: {error}"
-            raise Away(why) from error
+            log.warning("deletions: the stream broke: %s", why)
         finally:
             conn.execute(
                 "UPDATE x_stream SET alive_at = %s, ended_at = %s, why = %s WHERE id = %s",
@@ -196,11 +194,12 @@ def handle(conn, line: str) -> str | None:
 
 
 # What X says about a post it no longer gives: deleted, from an account that is gone or
-# protected now. Any other error, such as a failing server, removes nothing.
+# protected now. X's errors have come from both its hosts, so only the end is read. Any other
+# error, such as a failing server, removes nothing.
 NO_LONGER_GIVEN = (
-    "https://api.x.com/2/problems/resource-not-found",
-    "https://api.x.com/2/problems/resource-unavailable",
-    "https://api.x.com/2/problems/not-authorized-for-resource",
+    "/2/problems/resource-not-found",
+    "/2/problems/resource-unavailable",
+    "/2/problems/not-authorized-for-resource",
 )
 
 
@@ -218,13 +217,13 @@ def look_up_again(client, conn, settings, now) -> None:
     if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (X_MONEY,)).fetchone()["mine"]:
         return
     try:
-        price = usd(settings.x_post_usd)
+        price, request = usd(settings.x_post_usd), usd(settings.x_request_usd)
         left = x_money(conn, settings, now)[False].left
         # X charges for a post once in a UTC day, so a post first read today costs nothing more.
         today = utc_day(now)
         while True:
             waiting = conn.execute("SELECT count(*) AS n FROM x_recheck").fetchone()["n"]
-            size = min(settings.x_lookup_ids, int(left // price))
+            size = min(settings.x_lookup_ids, int((left - request) // price))
             if not waiting:
                 problems.cleared(conn, problems.X_RECHECK_WAITS, now)
                 return
@@ -255,11 +254,11 @@ def look_up_again(client, conn, settings, now) -> None:
             no_longer = {
                 error.get("resource_id") or error.get("value")
                 for error in body.get("errors", [])
-                if error.get("type") in NO_LONGER_GIVEN and error.get("resource_type") == "tweet"
+                if str(error.get("type", "")).endswith(NO_LONGER_GIVEN)
             }
             answered = given | no_longer
             gone = [row for row in rows if row["post_id"] in no_longer]
-            cost = price * sum(row["post_id"] in given and row["first_seen_at"] < today for row in rows)
+            cost = request + price * sum(row["post_id"] in given and row["first_seen_at"] < today for row in rows)
             with conn.transaction():
                 for row in gone:
                     remove(conn, row["post_id"])

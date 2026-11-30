@@ -89,8 +89,8 @@ class Settings(_Strict):
     x_stream_silence_seconds: float = Field(60, gt=0)
     # The wait before connecting again, doubled after each failure in a row, up to the longest.
     x_stream_first_wait_seconds: float = Field(5, gt=0)
-    x_stream_longest_wait_seconds: float = Field(320, gt=0)
-    # A stream away for this long opens a problem.
+    x_stream_longest_wait_seconds: float = Field(60, gt=0)
+    # While posts on X are held and the stream has been away this long, a run of fetch opens a problem.
     x_stream_down_minutes: float = Field(15, gt=0)
     # How often an open stream makes sure every X account we know has its subscription.
     x_subscribe_every_minutes: float = Field(10, gt=0)

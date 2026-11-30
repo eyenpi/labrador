@@ -213,19 +213,22 @@ if [ -n "$port" ]; then
     fi
 fi
 
-# The deletion service runs on this image, or ended because there is no X key. A failed one stops the deploy.
+# The deletion service runs on this image, or it ended well because there is no X key. Anything
+# else stops the deploy: one that failed, or one that keeps failing and starting again.
 if [ -n "$restart" ]; then
     # Its container takes a moment to start.
     for _ in $(seq "$page_start"); do
         deletions=$(systemctl is-active labrador-deletions.service || true)
         serving=$(docker inspect --format '{{.Config.Image}}' labrador-deletions 2>/dev/null || true)
-        stale=no
-        if [ "$deletions" = active ] && [ "$serving" != "$image" ]; then stale=yes; fi
-        [ "$stale" = yes ] || break
+        result=$(systemctl show --property=Result --value labrador-deletions.service)
+        well=no
+        if [ "$deletions" = active ] && [ "$serving" = "$image" ]; then well=yes; fi
+        if [ "$deletions" = inactive ] && [ "$result" = success ]; then well=yes; fi
+        [ "$well" = no ] || break
         sleep 1
     done
     echo "The deletion service is $deletions${serving:+, on ${serving##*:}}"
-    if [ "$deletions" = failed ] || [ "$stale" = yes ]; then
+    if [ "$well" = no ]; then
         journalctl --unit labrador-deletions.service --lines 20 --no-pager >&2 || true
         exit 1
     fi

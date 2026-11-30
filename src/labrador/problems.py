@@ -11,6 +11,8 @@ X_FIRST_POLL_BUDGET = "x_first_poll_budget"
 # Held posts wait to be looked up again on X for want of money, and the deletion stream is away.
 X_RECHECK_WAITS = "x_recheck_waits"
 X_STREAM_AWAY = "x_stream_away"
+# Where a problem that has no channel and no connector is, for a person to read.
+PLACES = {X_RECHECK_WAITS: "X's deletion service", X_STREAM_AWAY: "X's deletion service"}
 
 
 def opened(conn, kind, *, what, since, to_try, channel_id=None, connector=None, times=None):
@@ -134,4 +136,30 @@ def nobody_left(conn, settings, now) -> None:
         "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL"
         " AND NOT connector IN (SELECT connector FROM channel WHERE NOT paused AND connector = ANY(%s))",
         (now, settings.connectors_on),
+    )
+
+
+def deletions_away(conn, settings, now) -> None:
+    """While posts on X are held, the deletion service must keep X's stream open. When its last line
+    is older than the setting, one problem opens, whatever kept it away: a crash, no key, a version
+    from before the service. The service closes it when the stream is back.
+
+    Before the stream was ever open, the time it is away from is when the first post was stored.
+    """
+    away = conn.execute(
+        "SELECT coalesce((SELECT max(alive_at) FROM x_stream),"
+        " (SELECT min(first_seen_at) FROM item WHERE key LIKE 'x:post:%')) AS since"
+    ).fetchone()["since"]
+    if away is None or now - away < timedelta(minutes=settings.x_stream_down_minutes):
+        return
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM item WHERE key LIKE 'x:post:%') AS held").fetchone()["held"]:
+        return
+    opened(
+        conn,
+        X_STREAM_AWAY,
+        what=f"Posts on X are held, and X's stream of deleted posts has been away since {away:%Y-%m-%d %H:%M} UTC."
+        " A post deleted on X meanwhile stays held.",
+        since=away,
+        to_try="Look at labrador-deletions on the server: systemctl status labrador-deletions, and its log."
+        " When the stream is back, the service looks up again every held post it did not watch.",
     )

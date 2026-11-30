@@ -61,21 +61,21 @@ def opened(net):
     return sum(address.startswith(STREAM) for address in net.requests)
 
 
-def subscription(user_id, sub_id="2127387201873027072"):
-    return {"created_at": "2026-11-30T13:00:08.000Z", "event_type": "post.delete", "filter": {"user_id": user_id},
-            "subscription_id": sub_id, "tag": "labrador", "updated_at": "2026-11-30T13:00:08.000Z"}
+def subscription(user_id, sub_id="1900000000000000001"):
+    return {"created_at": "2026-11-28T09:00:00.000Z", "event_type": "post.delete", "filter": {"user_id": user_id},
+            "subscription_id": sub_id, "tag": "labrador", "updated_at": "2026-11-28T09:00:00.000Z"}
 
 
 def subscribed(net, *user_ids):
     """The subscriptions X lists for the app."""
-    subs = [subscription(user_id, f"21273872018730270{n:02d}") for n, user_id in enumerate(user_ids)]
+    subs = [subscription(user_id, f"19000000000000001{n:02d}") for n, user_id in enumerate(user_ids)]
     net.put(SUBSCRIPTIONS, json.dumps({"data": subs, "meta": {"result_count": len(subs)}}), type=JSON)
 
 
 def deleted(post_id, author_id=LAB_ID):
     """A post.delete event, one line of the stream."""
     return json.dumps({"data": {
-        "event_uuid": "-2781149976877970683",
+        "event_uuid": "-1000000000000000001",
         "created_at": "2026-11-29T12:05:00.304Z",
         "filter": {"user_id": author_id},
         "event_type": "post.delete",
@@ -116,8 +116,11 @@ def test_a_deleted_post_that_we_never_held_changes_nothing(db, dsn):
     hold(db, lab, "1862000000000000400")
     subscribed(net := Net(), LAB_ID)
     before = db.execute("SELECT * FROM item").fetchall(), db.execute("SELECT * FROM sighting").fetchall()
-    # Another account's id, and an id that only begins like the one we hold.
-    net.put_all(STREAM, [stream(deleted("1862000000000000999"), deleted("186200000000000040"))])
+    # Another account's id, an id that only begins like the one we hold, and another kind of event
+    # about the post we hold.
+    created = json.loads(deleted("1862000000000000400"))
+    created["data"]["event_type"] = "post.create"
+    net.put_all(STREAM, [stream(deleted("1862000000000000999"), deleted("186200000000000040"), json.dumps(created))])
 
     serve(dsn, net)
 
@@ -169,10 +172,10 @@ class Breaks(httpx.SyncByteStream):
         raise self.error
 
 
-# What X answered while a new subscription was being made, as the one-dollar test saw it.
+# What X answers while a new subscription is being made, in the form the one-dollar test saw.
 PROVISIONING = httpx.Response(503, json={
     "title": "ConnectionException",
-    "detail": "Your subscription change is currently being provisioned, please try again in a minute.",
+    "detail": "A made-up line: the new subscription is not ready, try again later.",
     "connection_issue": "ProvisioningSubscription",
     "type": "https://api.twitter.com/2/problems/streaming-connection",
 })
@@ -211,11 +214,12 @@ def look_up(*post_ids):
     return f"{API}/tweets?ids=" + ",".join(post_ids)
 
 
-def gone(post_id):
-    """X's answer about a post it no longer gives, in the shape of its documentation."""
+def gone(post_id, host="api.x.com", problem="resource-not-found"):
+    """X's answer about a post it does not give, in the shape of its documentation. X's errors have come
+    from both of its hosts: its documentation says api.x.com, and the stream's 503 said api.twitter.com."""
     return {"value": post_id, "detail": f"Could not find tweet with ids: [{post_id}].", "title": "Not Found Error",
             "resource_type": "tweet", "parameter": "ids", "resource_id": post_id,
-            "type": "https://api.x.com/2/problems/resource-not-found"}
+            "type": f"https://{host}/2/problems/{problem}"}
 
 
 def found(post_id):
@@ -226,21 +230,29 @@ def test_after_a_long_absence_every_held_post_is_looked_up_again_and_those_x_no_
     lab = x_channel(db)
     hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(days=1))
     hold(db, lab, "1862000000000000040", seen_at=NOON - timedelta(hours=2))
+    hold(db, lab, "1862000000000000030", seen_at=NOON - timedelta(hours=2))
+    hold(db, lab, "1862000000000000020", seen_at=NOON - timedelta(hours=2))
     hold(db, lab, "1862000000000000900", seen_at=NOON - timedelta(minutes=2))
     # Away for 10 minutes, longer than the gap X's own sending again is trusted for.
     was_away(db, NOON - timedelta(minutes=10))
     subscribed(net := Net(), LAB_ID)
-    net.put(look_up("1862000000000000040", "1862000000000000400"),
-            json.dumps({"data": [found("1862000000000000400")], "errors": [gone("1862000000000000040")]}), type=JSON)
+    net.put(look_up("1862000000000000020", "1862000000000000030", "1862000000000000040", "1862000000000000400"),
+            json.dumps({"data": [found("1862000000000000400")], "errors": [
+                gone("1862000000000000040"),
+                gone("1862000000000000030", host="api.twitter.com"),
+                # An error that says nothing of the post itself.
+                gone("1862000000000000020", problem="client-forbidden"),
+            ]}), type=JSON)
     net.put_all(stream_from(NOON - timedelta(minutes=11)), [stream("")])
 
     serve(dsn, net)
 
     # The post stored 2 minutes ago went unwatched for less than the gap, and is not looked up.
-    assert keys(db) == ["x:post:1862000000000000400", "x:post:1862000000000000900"]
-    assert count(db, "x_recheck") == 0
+    # The one X said nothing clear about stays, and waits to be looked up again.
+    assert keys(db) == ["x:post:1862000000000000020", "x:post:1862000000000000400", "x:post:1862000000000000900"]
+    assert [r["item_id"] for r in db.execute("SELECT item_id FROM x_recheck")] == [4]
     # X charges for a post once in a UTC day. The one given was first read yesterday, so it is paid for.
-    assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 2, "gone": 1, "cost": Decimal("0.005")}
+    assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 4, "gone": 2, "cost": Decimal("0.005")}
 
 
 def test_a_post_first_read_today_costs_nothing_to_look_up_again(db, dsn):
@@ -303,20 +315,42 @@ def test_a_look_up_spends_only_the_cap_of_the_day_and_the_rest_waits_for_the_nex
     assert keys(db) == ["x:post:1862000000000000040", "x:post:1862000000000000300", "x:post:1862000000000000400"]
 
 
-def test_a_stream_away_for_long_opens_a_problem_that_closes_when_it_is_back(db, dsn):
-    x_channel(db)
+def test_a_run_opens_a_problem_while_posts_are_held_and_the_stream_is_away_and_it_closes_when_it_is_back(db, dsn):
+    lab = x_channel(db)
+    hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(hours=1))
     was_away(db, NOON - timedelta(minutes=20))
-    subscribed(net := Net(), LAB_ID)
-    net.put_all(stream_from(NOON - timedelta(minutes=21)), [PROVISIONING, stream("")])
 
-    serve(dsn, net, connections=2)
+    # A run of fetch sees it, whatever kept the service away: a crash, no key, an older version.
+    run(dsn, X_ON, transport=Net().transport, clock=Clock(NOON))
 
     away = one(db, "SELECT kind, what, since, cleared_at FROM problem")
     assert away["kind"] == "x_stream_away"
     assert away["since"] == NOON - timedelta(minutes=20)
-    assert "ProvisioningSubscription" in away["what"]
+    assert "2026-11-29 11:40 UTC" in away["what"]
+
+    subscribed(net := Net(), LAB_ID)
+    net.put_all(stream_from(NOON - timedelta(minutes=21)), [PROVISIONING, stream("")])
+    serve(dsn, net, connections=2)
+
     # Back after the first wait.
-    assert away["cleared_at"] == NOON + timedelta(seconds=5)
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == NOON + timedelta(seconds=5)
+
+
+def test_a_run_says_nothing_while_the_stream_is_alive_no_post_is_held_or_the_first_posts_are_new(db, dsn):
+    lab = x_channel(db)
+    # No post held, and the stream long gone: nothing to watch.
+    was_away(db, NOON - timedelta(hours=3))
+    run(dsn, X_ON, transport=Net().transport, clock=Clock(NOON))
+    # Posts held, the stream alive a minute ago.
+    hold(db, lab, "1862000000000000400")
+    was_away(db, NOON - timedelta(minutes=1))
+    run(dsn, X_ON, transport=Net().transport, clock=Clock(NOON))
+    assert count(db, "problem") == 0
+    # The first posts ever, stored a few minutes ago, before the service first connected.
+    db.execute("DELETE FROM x_stream")
+    db.execute("UPDATE item SET first_seen_at = %s", (NOON - timedelta(minutes=3),))
+    run(dsn, X_ON, transport=Net().transport, clock=Clock(NOON))
+    assert count(db, "problem") == 0
 
 
 class Lines(httpx.SyncByteStream):
@@ -394,6 +428,68 @@ def test_a_stream_away_for_longer_than_x_is_asked_to_reach_back_is_opened_from_n
     lab = x_channel(db)
     was_away(db, NOON - timedelta(hours=3))
     subscribed(net := Net(), LAB_ID)
+    net.put_all(STREAM, [stream("")])
+
+    serve(dsn, net)
+
+    assert net.asked(STREAM) == 1
+
+
+def test_after_a_stream_that_worked_breaks_the_wait_starts_again_from_the_first(db, dsn):
+    x_channel(db)
+    subscribed(net := Net(), LAB_ID)
+    net.put_all(STREAM, [
+        PROVISIONING,
+        PROVISIONING,
+        httpx.Response(200, stream=Breaks(""), headers={"content-type": JSON}),
+    ])
+    net.put_all(stream_from(NOON + timedelta(seconds=15) - timedelta(minutes=1)), [stream("")])
+
+    clock = serve(dsn, net, connections=4)
+
+    assert clock.sleeps == [5, 10, 5]
+
+
+def test_an_account_that_gets_its_subscription_has_its_held_posts_looked_up_once_the_stream_is_open(db, dsn):
+    lab = x_channel(db)
+    # Its first poll stored a post before the service could subscribe to it. The stream itself
+    # was alive a minute ago, so no gap sends the post to be looked up.
+    hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(minutes=30))
+    was_away(db, NOON - timedelta(minutes=1))
+    made = []
+
+    def listed_or_made(request):
+        if request.method == "POST":
+            made.append(json.loads(request.content)["filter"]["user_id"])
+            return httpx.Response(200, json={"data": {"subscription": subscription(made[-1])}})
+        return httpx.Response(200, json={"data": [], "meta": {"result_count": 0}})
+
+    net = Net()
+    net.answers[SUBSCRIPTIONS] = listed_or_made
+    net.put(look_up("1862000000000000400"), json.dumps({"data": [found("1862000000000000400")]}), type=JSON)
+    net.put_all(stream_from(NOON - timedelta(minutes=2)), [stream("")])
+
+    serve(dsn, net)
+
+    assert made == [LAB_ID]
+    assert net.asked(look_up("1862000000000000400")) == 1
+    # First read today, so free.
+    assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 1, "gone": 0, "cost": Decimal("0")}
+
+
+def test_an_account_x_will_not_subscribe_to_does_not_keep_the_stream_closed_for_the_others(db, dsn):
+    x_channel(db, "LabOne", LAB_ID)
+    x_channel(db, "LabTwo", "1500000000000000002", org="Lab Two")
+
+    def listed_or_made(request):
+        if request.method == "POST":
+            if json.loads(request.content)["filter"]["user_id"] == LAB_ID:
+                return httpx.Response(400, json={"title": "Invalid Request", "detail": "A made-up refusal."})
+            return httpx.Response(200, json={"data": {"subscription": subscription("1500000000000000002")}})
+        return httpx.Response(200, json={"data": [], "meta": {"result_count": 0}})
+
+    net = Net()
+    net.answers[SUBSCRIPTIONS] = listed_or_made
     net.put_all(STREAM, [stream("")])
 
     serve(dsn, net)

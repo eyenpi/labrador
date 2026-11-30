@@ -185,6 +185,7 @@ def run(
                 else:
                     problems.cleared(conn, kind, now, connector="x")
             problems.nobody_left(conn, settings, clock.now())
+            problems.deletions_away(conn, settings, clock.now())
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 
