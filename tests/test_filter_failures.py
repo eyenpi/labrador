@@ -128,6 +128,7 @@ def test_jev_failing_for_an_hour_opens_one_problem_that_closes_by_itself(dsn, db
     go(dsn, jev, Settings(jev_retry_seconds=0, jev_retries=0), clock=clock)
     problem = open_problems(db)["jev_failing"]
     assert problem["since"] == NOON - timedelta(minutes=10)
+    assert problem["what"].startswith("Jev has answered no item since 2026-11-29 11:50 UTC. The last failure: TypeSafeInternalServerError: POST https://api.typesafe.ai/v1/systemone: 503")
     jev.put("Post 0", KEPT), jev.put("Post 1", KEPT)
     clock.forward(hours=1)
     go(dsn, jev, QUICK, clock=clock)
@@ -147,3 +148,70 @@ def test_the_day_s_cap_holds_the_rest_until_the_next_day(dsn, db):
     clock.forward(days=1)
     go(dsn, jev, capped, clock=clock)
     assert sorted(results(db)) == ["Post 0", "Post 1", "Post 2"] and open_problems(db) == {}
+
+
+def test_an_item_that_gets_a_5xx_while_others_pass_waits_for_the_next_run(dsn, db):
+    setup(db, 4)
+    jev = Jev()
+    jev.put("Post 1", down(503))
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_retries=2))
+    # The library tried it three times, and the run did not send it again.
+    assert jev.asked.count("Post 1") == 3
+    assert sorted(results(db)) == ["Post 0", "Post 2", "Post 3"]
+    jev.put("Post 1", KEPT)
+    go(dsn, jev, QUICK)
+    assert results(db)["Post 1"] == [("kept", "kept: done, first hand, measured")]
+
+
+def test_items_that_jev_refuses_do_not_hold_up_the_others(dsn, db):
+    # Four items at the head of the queue that Jev answers with a 400, then four good ones.
+    setup(db, 8)
+    jev = Jev()
+    for i in range(4):
+        jev.put(f"Post {i}", too_long())
+    go(dsn, jev, QUICK)
+    assert sorted(results(db)) == [f"Post {i}" for i in range(8)]
+    assert [r for i in range(4) for r in results(db)[f"Post {i}"]] == [("kept", "kept: could not be filtered")] * 4
+    assert open_problems(db) == {}
+
+
+def test_when_jev_refuses_every_item_none_is_marked_and_the_run_ends(dsn, db):
+    # The same 400 for everything is no fault of the items, such as a broken question.
+    setup(db, 3)
+    jev = Jev()
+    for i in range(3):
+        jev.put(f"Post {i}", too_long())
+    go(dsn, jev, QUICK)
+    assert count(db, "filter_result") == 0
+    assert sorted(jev.asked) == sorted([f"Post {i}" for i in range(3)] * 3)
+
+
+def test_429s_that_keep_coming_end_the_run_and_the_items_wait(dsn, db):
+    setup(db, 2)
+    clock = Clock()
+    jev = Jev()
+    jev.put("Post 0", busy(30))
+    jev.put("Post 1", busy(30))
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_busy_run_seconds=100), clock=clock)
+    assert sum(clock.sleeps) <= 100 and count(db, "filter_result") == 0
+
+
+def test_after_the_day_s_cap_an_item_that_needs_no_request_still_gets_its_result(dsn, db):
+    setup(db, 2)
+    web = db.execute("SELECT id FROM channel").fetchone()["id"]
+    add_item(db, web, "empty", None, text=None, published=NOON)
+    jev = Jev()
+    # One at a time, so the cap is reached before the empty item, the newest, comes up.
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_daily_cap=1, jev_at_once=1))
+    assert results(db)[None] == [("routine", "routine: nothing to read")]
+    assert len(results(db)) == 2
+
+
+def test_the_filter_s_problems_close_when_it_is_turned_off(dsn, db):
+    setup(db, 1)
+    jev = Jev()
+    jev.put("Post 0", refused())
+    go(dsn, jev, QUICK)
+    assert "jev_key_refused" in open_problems(db)
+    go(dsn, jev, Settings(filter_on=False))
+    assert open_problems(db) == {}

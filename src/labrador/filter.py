@@ -4,6 +4,7 @@ Models observe, code decides. Jev answers eleven yes-or-no questions about the t
 with the probability of yes, and the result is arithmetic on those answers here.
 """
 
+import bisect
 import logging
 import re
 from collections import Counter, deque
@@ -20,7 +21,7 @@ from labrador import problems
 from labrador.cases import TIMED, item_time, window_of
 from labrador.keys import forms, item_key
 from labrador.clock import Clock
-from labrador.jev import Busy, Failed, Jev, KeyRefused
+from labrador.jev import Busy, Down, Failed, Jev, KeyRefused
 from labrador.questions import EFFECTS, load
 from labrador.repeats import first_items
 
@@ -31,7 +32,7 @@ LOCK = 2_060_611
 # The settings that decide a result. A change to any of them is a new version of the settings.
 DECIDING = (
     "off_topic_below", "says_nothing_below", "keep_from", "named_from", "repeat_overlap", "link_repeat_from",
-    "repeat_days", "words_to_jev",
+    "repeat_run_words", "repeat_days", "words_to_jev",
 )
 NOTHING_TO_READ = "routine: nothing to read"
 COULD_NOT = "kept: could not be filtered"
@@ -148,6 +149,9 @@ def run(dsn, settings, *, key, transport=None, clock=None, questions=None, only=
             return False
         if not settings.filter_on:
             log.info("filter: off in the settings")
+            # Nothing would ever close the filter's problems while it is off.
+            for kind in (problems.JEV_KEY_REFUSED, problems.JEV_FAILING, problems.JEV_DAILY_CAP):
+                problems.cleared(conn, kind, clock.now())
             return True
         conn.execute("SET TIME ZONE 'UTC'")
         Run(conn, settings, key, transport, clock, questions).go(only)
@@ -193,11 +197,22 @@ class Run:
             (self.version.questions, self.version.model, Jsonb(self.version.settings)),
         ):
             items[row["item_id"]]["first_item"] = row["first_item_id"]
-        start = min(items[n]["when"] for n in todo) - timedelta(days=self.settings.repeat_days)
+        # An item can be compared with one that waits when it lies in the days before it. Only
+        # those texts are read, so an old item that waits does not bring the whole table with it.
+        # Records are read only for posts on X, the one record links are taken from.
+        window = timedelta(days=self.settings.repeat_days)
+        ends = sorted(items[n]["when"] for n in todo)
         todo = set(todo)
-        wanted = [n for n, i in items.items() if i["when"] >= start or n in todo]
+
+        def near(i):
+            after = bisect.bisect_left(ends, i["when"])
+            return after < len(ends) and ends[after] - window <= i["when"]
+
+        wanted = [n for n, i in items.items() if n in todo or near(i)]
         for row in self.conn.execute(
-            "SELECT id, address, title, text, record FROM item WHERE id = ANY(%s)", (wanted,)
+            "SELECT id, address, title, text, CASE WHEN key LIKE 'x:post:%%' THEN record ELSE '{}' END AS record"
+            " FROM item WHERE id = ANY(%s)",
+            (wanted,),
         ):
             items[row["id"]].update(row)
         return items
@@ -212,7 +227,11 @@ class Run:
         sent_today = self.conn.execute(
             "SELECT count(*) AS n FROM filter_result WHERE tokens IS NOT NULL AND decided_at >= %s", (day,)
         ).fetchone()["n"]
-        at_once, tries, jev, capped = settings.jev_at_once, Counter(), None, False
+        at_once, jev, capped = settings.jev_at_once, None, False
+        # Requests in this run that Jev answered with a refusal of the item, and the items whose tries ran out.
+        tries, spent = Counter(), []
+        # Whether Jev answered anything in this run, the items it was asked about, and the time waited for 429s.
+        answered, tried, waited, last_failure = False, [], 0.0, None
         while queue:
             batch = []
             while queue and len(batch) < at_once:
@@ -222,24 +241,21 @@ class Run:
                     self._write(item, Decision("routine", NOTHING_TO_READ, None))
                 elif item["id"] in stored:
                     self._write(item, decide(stored[item["id"]], settings, firsts.get(item["id"])), stored[item["id"]])
+                elif sent_today + len(batch) >= settings.jev_daily_cap:
+                    # It waits for the next day. The items that need no request go on.
+                    capped = True
                 else:
                     batch.append((item, state))
             if not batch:
                 continue
-            room = settings.jev_daily_cap - sent_today
-            if room < len(batch):
-                capped = True
-                queue.extendleft(reversed([item for item, _ in batch[max(room, 0):]]))
-                batch = batch[: max(room, 0)]
-                if not batch:
-                    break
             if jev is None:
                 try:
                     jev = Jev(settings, self.key, self.questions, self.transport)
                 except KeyRefused as refusal:
                     self._key_refused(refusal)
                     return
-            passed, failed, busy, refused = 0, [], [], None
+            tried += [item for item, _ in batch]
+            passed, refusals, down, busy, refused = 0, [], [], [], None
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 asked = {pool.submit(jev.ask, state): item for item, state in batch}
                 for done in as_completed(asked):
@@ -250,8 +266,10 @@ class Run:
                         refused = refusal
                     except Busy as answer_was:
                         busy.append((item, answer_was.wait))
+                    except Down as failure:
+                        down.append((item, failure))
                     except Failed as failure:
-                        failed.append((item, failure))
+                        refusals.append((item, failure))
                     else:
                         passed += 1
                         sent_today += 1
@@ -259,35 +277,43 @@ class Run:
                         decision = decide(answer.answers, settings, firsts.get(item["id"]))
                         self._write(item, decision, answer.answers, answer.tokens)
             if passed:
+                answered = True
                 problems.cleared(self.conn, problems.JEV_KEY_REFUSED, self.clock.now())
                 problems.cleared(self.conn, problems.JEV_FAILING, self.clock.now())
             if refused:
                 self._key_refused(refused)
                 return
+            last_failure = next((str(f) for _, f in down + refusals), last_failure)
             if busy:
-                # The items wait their turn again, and use up no try.
-                queue.extendleft(reversed([item for item, _ in busy + failed]))
+                # The items Jev refused or was too busy for come again, and use up no try.
+                queue.extendleft(reversed([item for item, _ in busy + refusals]))
                 wait = max((w if w is not None else settings.jev_busy_wait_seconds) for _, w in busy)
-                if wait > settings.jev_busy_longest_seconds:
+                if wait > settings.jev_busy_longest_seconds or waited + wait > settings.jev_busy_run_seconds:
                     log.warning("filter: Jev asks to wait %s seconds. The rest wait for the next run", wait)
-                    return
+                    break
                 self.clock.sleep(wait)
-                at_once = max(1, at_once // 2)
+                waited += wait
+                at_once = max(1, int(at_once * settings.jev_busy_share))
                 continue
-            if failed and not passed and any(not tries[item["id"]] for item, _ in failed):
-                # Every request of the batch failed, and an item among them had not failed before:
-                # Jev is down, not these items. They wait. An item that failed before while others
-                # passed fails on its own, and uses up its tries.
-                log.warning("filter: Jev gave no answer, the first failure: %s", failed[0][1])
-                self._maybe_failing([item for item, _ in batch])
-                return
-            for item, failure in failed:
+            if down and not passed and not refusals:
+                # No request of the batch got an answer: Jev is down. The run ends and the items wait.
+                log.warning("filter: Jev gave no answer, the first failure: %s", down[0][1])
+                break
+            # An item with no answer while others got one waits for the next run. An item Jev
+            # refused comes again at the end of the queue, until its tries run out.
+            for item, failure in refusals:
                 tries[item["id"]] += 1
-                if tries[item["id"]] >= settings.jev_tries:
-                    log.warning("filter: item %s could not be filtered: %s", item["id"], failure)
-                    self._write(item, Decision("kept", COULD_NOT, None))
-                else:
+                if tries[item["id"]] < settings.jev_tries:
                     queue.append(item)
+                else:
+                    spent.append((item, failure))
+        # An item Jev refused at every try while it answered others is kept with no answers. When
+        # Jev answered nothing in the whole run, the refusals are no fault of the items: they wait.
+        for item, failure in spent if answered else ():
+            log.warning("filter: item %s could not be filtered: %s", item["id"], failure)
+            self._write(item, Decision("kept", COULD_NOT, None))
+        if tried and not answered:
+            self._maybe_failing(tried, last_failure)
         if capped:
             problems.opened(
                 self.conn, problems.JEV_DAILY_CAP, since=self.clock.now(),
@@ -319,7 +345,7 @@ class Run:
             to_try="Put a working TYPESAFE_API_KEY in Parameter Store. The filter starts again by itself when Jev answers.",
         )
 
-    def _maybe_failing(self, tried):
+    def _maybe_failing(self, tried, failure):
         """Jev has failed for the setting's hours when it has answered nothing for that long, and
         an item it was just asked about has waited that long. Before that, the items only wait."""
         last = self.conn.execute(
@@ -331,7 +357,7 @@ class Run:
         if now - since >= timedelta(hours=self.settings.jev_failing_hours):
             problems.opened(
                 self.conn, problems.JEV_FAILING, since=since,
-                what=f"Jev has given no answer since {since:%Y-%m-%d %H:%M UTC}.",
+                what=f"Jev has answered no item since {since:%Y-%m-%d %H:%M UTC}. The last failure: {failure or 'a 429'}.",
                 to_try="Look at TypeSafe's status page. The items wait, and the filter starts again by itself when Jev answers.",
             )
 
@@ -376,7 +402,7 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
             timed = item_time(row, window.named.get(row["key"]))
             if timed and window.holds(timed[0]):
                 inside[row["id"]] = {**row, "when": timed[0], "first_item": None}
-    run(dsn, settings, key=key, transport=transport, clock=clock, questions=questions, only=list(inside))
+    asked = run(dsn, settings, key=key, transport=transport, clock=clock, questions=questions, only=list(inside))
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         for row in conn.execute(
             "SELECT id, address, title, text, record FROM item WHERE id = ANY(%s)", (list(inside),)
@@ -415,5 +441,7 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
             missed.append(f"{event['what']}, not held inside the window")
         elif decided[held].result != "kept":
             missed.append(f"{event['what']}, {decided[held].reason}")
+    if not asked:
+        lines.append("Another run of the filter holds the lock, so Jev was not asked about items with no answers.")
     lines.append(f"Every event of case {number} was kept." if not missed else f"Not kept: {'; '.join(missed)}.")
     return lines, not missed

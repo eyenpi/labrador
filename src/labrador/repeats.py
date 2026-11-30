@@ -19,7 +19,6 @@ from datetime import timedelta
 from labrador.keys import forms, item_key
 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
-RUN = 5
 
 
 def links(item) -> set[str]:
@@ -53,11 +52,11 @@ def _words(text) -> list[str]:
     return (text or "").lower().split()
 
 
-def _runs(words: list[str]) -> set[int] | None:
-    """The item's five-word runs, or None when its text is too short for one."""
-    if len(words) < RUN:
+def _runs(words: list[str], n: int) -> set[int] | None:
+    """The item's runs of n words, or None when its text is too short for one."""
+    if len(words) < n:
         return None
-    return {hash(tuple(words[i : i + RUN])) for i in range(len(words) - RUN + 1)}
+    return {hash(tuple(words[i : i + n])) for i in range(len(words) - n + 1)}
 
 
 def first_items(todo, items: dict, settings) -> dict[int, tuple[int, str]]:
@@ -83,7 +82,7 @@ def first_items(todo, items: dict, settings) -> dict[int, tuple[int, str]]:
     def text_of(i):
         if i["id"] not in runs:
             words = _words(i["text"])
-            runs[i["id"]] = _runs(words)
+            runs[i["id"]] = _runs(words, settings.repeat_run_words)
             whole[i["id"]] = " ".join(words)
         return runs[i["id"]], whole[i["id"]]
 

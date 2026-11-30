@@ -32,7 +32,7 @@ def good(values: dict, *, model=MODEL, tokens=4321, leave_out=()) -> httpx2.Resp
 
 
 def refused() -> httpx2.Response:
-    return httpx2.Response(401, json={"detail": {"error_type": "authentication_error", "message": "Cannot authenticate with the server. Please check your API key and try again."}})
+    return httpx2.Response(401, json={"detail": {"error_type": "authentication_error", "message": "The made-up key was not taken."}})
 
 
 def too_long() -> httpx2.Response:

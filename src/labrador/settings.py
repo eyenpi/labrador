@@ -105,6 +105,8 @@ class Settings(_Strict):
     repeat_overlap: float = Field(0.85, gt=0, le=1)
     # A link to an item we hold makes a repeat only when pointer_only is at least this: the item mainly points.
     link_repeat_from: float = Field(0.5, ge=0, le=1)
+    # The length of a run of words that overlap is counted in. A text shorter than one run is compared whole.
+    repeat_run_words: int = Field(5, ge=1)
     # How far back, in days, overlap is looked for.
     repeat_days: float = 14
     # Words of an item's text that Jev reads, after the title.
@@ -128,6 +130,10 @@ class Settings(_Strict):
     # the longest ends the run, and the items wait for the next one.
     jev_busy_wait_seconds: float = Field(10, ge=0)
     jev_busy_longest_seconds: float = Field(60, ge=0)
+    # After a 429, this share of the requests go at once, never fewer than one. And the most a
+    # run waits for 429s in all: past it, the run ends and the items wait for the next one.
+    jev_busy_share: float = Field(0.5, gt=0, le=1)
+    jev_busy_run_seconds: float = Field(300, ge=0)
     # The connectors whose items are sent to Jev. X's terms, read on 30 November 2026, allow it.
     jev_connectors: list[Connector] = ["web", "page", "openalex", "github", "huggingface", "x"]
     # Items labelled: the tuning set, the check set (kept, and dropped or routine), repeats, second labels.

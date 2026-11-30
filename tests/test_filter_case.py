@@ -88,3 +88,15 @@ def test_a_repeat_is_looked_for_among_the_case_s_items_only(dsn, db):
 def test_a_case_that_does_not_exist_says_so(dsn, db):
     lines, every = go(dsn, Jev(), number=9)
     assert (lines, every) == (["There is no case 9."], False)
+
+
+def test_a_case_says_so_when_another_run_holds_the_lock(dsn, db):
+    import psycopg
+
+    from labrador.filter import LOCK
+
+    lab(db)
+    with psycopg.connect(dsn, autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (LOCK,))
+        lines, every = go(dsn, Jev())
+    assert "Another run of the filter holds the lock, so Jev was not asked about items with no answers." in lines

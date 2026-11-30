@@ -46,6 +46,10 @@ FILTER_DEFAULTS = {
     "jev_tries": 3,
     "jev_failing_hours": 1,
     "jev_connectors": ["web", "page", "openalex", "github", "huggingface", "x"],
+    # Not on the page: numbers that were written in the code before.
+    "repeat_run_words": 5,
+    "jev_busy_share": 0.5,
+    "jev_busy_run_seconds": 300,
     "label_tuning": 200,
     "label_check_kept": 300,
     "label_check_dropped": 300,

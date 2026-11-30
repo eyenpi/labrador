@@ -9,7 +9,10 @@ from decimal import Decimal
 
 from typesafe_sdk import (
     RetryPolicy,
+    TypeSafeAPIConnectionError,
+    TypeSafeAPIError,
     TypeSafeAuthenticationError,
+    TypeSafeInternalServerError,
     TypeSafeClient,
     TypeSafeError,
     TypeSafePermissionDeniedError,
@@ -29,8 +32,12 @@ class Busy(Exception):
         self.wait = wait
 
 
+class Down(Exception):
+    """No answer from Jev after the library's tries: a timeout, a lost connection or a 5xx. The item is not at fault."""
+
+
 class Failed(Exception):
-    """No usable answer for this item: no answer after the library's tries, a refusal, or an answer that lacks something."""
+    """Jev answered, and not with what the filter can use: a 4xx, or an answer that lacks something."""
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,12 @@ class Jev:
             raise KeyRefused(f"TypeSafe refused the key: {error.status}") from None
         except TypeSafeRateLimitError as error:
             raise Busy(error.retry_after_ms / 1000 if error.retry_after_ms is not None else None) from None
+        except (TypeSafeInternalServerError, TypeSafeAPIConnectionError) as error:
+            raise Down(f"{type(error).__name__}: {error}") from None
+        except TypeSafeAPIError as error:
+            if error.status == 408:
+                raise Down(f"{type(error).__name__}: {error}") from None
+            raise Failed(f"{type(error).__name__}: {error}") from None
         except TypeSafeError as error:
             raise Failed(f"{type(error).__name__}: {error}") from None
         if response.model != self.settings.jev_model:

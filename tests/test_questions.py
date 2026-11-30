@@ -1,3 +1,5 @@
+import hashlib
+
 import pytest
 
 from labrador.questions import FILE, load
@@ -51,3 +53,12 @@ def test_a_file_that_is_not_the_eleven_questions_is_refused(tmp_path, change):
     f.write_text(change(GOOD))
     with pytest.raises(ValueError):
         load(f)
+
+
+# The file's text, by version. A change to the file without a new version would use old answers
+# under new words. Raise the version in the file, then add its line here.
+SEEN = {2: "a8a84a6c0a7eaab24de0a399308472684e17314103e4ec993c8183e1ac719228"}
+
+
+def test_a_change_to_the_questions_comes_with_a_new_version():
+    assert SEEN.get(load().version) == hashlib.sha256(FILE.read_bytes()).hexdigest()
