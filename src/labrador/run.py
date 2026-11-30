@@ -30,17 +30,37 @@ LOCK = 1_260_611
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
-def run(dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown") -> bool:
+class CantPoll(Exception):
+    """The one channel a run was asked for can't be polled. The message says why."""
+
+
+def run(
+    dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown", every=False, only=None
+) -> bool:
     """One run of fetch. False when another run holds the lock, and then nothing is done.
 
     started_by is timer or person, and commit is the commit the program was built from.
     The run leaves both in its row, with its start and its end.
+
+    A run polls the channels that are due. With every, it polls each channel that is on,
+    due or not. With only, the number of a channel, it polls that channel, due or not,
+    and no other.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         # The lock is the session's, so it goes when the run ends, however it ends.
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
+        on = [name for name in settings.connectors_on if name in CONNECTORS]
+        if only is not None:
+            # Said before the run starts, so that a channel that can't be polled leaves no run.
+            asked_for = conn.execute("SELECT connector, paused FROM channel WHERE id = %s", (only,)).fetchone()
+            if asked_for is None:
+                raise CantPoll(f"There is no channel {only}.")
+            if asked_for["paused"]:
+                raise CantPoll(f"Channel {only} is paused. Resume it first.")
+            if asked_for["connector"] not in on:
+                raise CantPoll(f"Channel {only} reads {asked_for['connector']}, which is switched off in the settings.")
         now = clock.now()
         this_run = conn.execute(
             "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
@@ -55,10 +75,11 @@ def run(dsn, settings, *, transport=None, clock=None, started_by="person", commi
         }
         channels = []
         for channel in conn.execute(
-            "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s) ORDER BY id",
-            ([name for name in settings.connectors_on if name in CONNECTORS],),
+            "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
+            " AND (%s::int IS NULL OR id = %s) ORDER BY id",
+            (on, only, only),
         ):
-            if not due(channel, now, settings):
+            if not every and only is None and not due(channel, now, settings):
                 continue
             # A connector whose key was refused stays paused. One channel tries the key.
             if channel["connector"] in paused and any(c["connector"] == channel["connector"] for c in channels):

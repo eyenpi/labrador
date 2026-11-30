@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from labrador import db, evaluate, settings
 from labrador import register
 from labrador.check import wrong
-from labrador.run import run
+from labrador.run import CantPoll, run
 from labrador.seed import SeedError, known, seed
 from labrador.status import report
 from labrador.status_page import make_server
@@ -36,7 +36,11 @@ def main(argv=None) -> int:
     loading = commands.add_parser("known", help="load the known items, in place of what the table held")
     loading.add_argument("folder", type=Path, help="the folder with known_items.csv")
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
-    fetching.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
+    # The timer polls what is due. Only a person asks for more.
+    how = fetching.add_mutually_exclusive_group()
+    how.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
+    how.add_argument("--now", action="store_true", help="poll every channel that is on, due or not")
+    how.add_argument("--channel", type=int, help="poll this one channel, by its number, due or not")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -111,7 +115,12 @@ def main(argv=None) -> int:
             print(f"known: {error}", file=sys.stderr)
             return 1
     elif args.command == "fetch":
-        ran = run(dsn, _settings(), started_by="timer" if args.timer else "person", commit=commit)
+        started_by = "timer" if args.timer else "person"
+        try:
+            ran = run(dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel)
+        except CantPoll as error:
+            print(f"fetch: {error}", file=sys.stderr)
+            return 1
         if not ran:
             print("Another run holds the lock. Nothing done.")
     elif args.command == "check":

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from labrador.cli import main
 from labrador.run import run
 from labrador.settings import Settings
 from tests.made_up import add_web_channel, article, count, entry, one, rss
@@ -142,3 +143,33 @@ def test_a_request_has_a_time_cap_even_when_the_bytes_keep_coming(db, dsn, site,
     assert time.monotonic() - started < 5
     poll = one(db, 'SELECT status, error FROM "fetch"')
     assert poll["status"] == "failed" and "timeout" in poll["error"]
+
+
+def test_the_command_polls_now_or_one_channel_when_asked(db, dsn, tmp_path, site, monkeypatch, capsys):
+    settings = tmp_path / "settings.toml"
+    settings.write_text("")
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(settings))
+    quick = add_web_channel(db, f"http://127.0.0.1:{site.port}/quick/feed.xml")
+
+    assert main(["fetch"]) == 0
+    # Not due again for a day, so a plain run asks nothing.
+    assert main(["fetch"]) == 0
+    assert site.asked.count("/quick/feed.xml") == 1
+
+    assert main(["fetch", "--now"]) == 0
+    assert site.asked.count("/quick/feed.xml") == 2
+    assert main(["fetch", "--channel", str(quick)]) == 0
+    assert site.asked.count("/quick/feed.xml") == 3
+    assert [r["started_by"] for r in db.execute("SELECT started_by FROM run ORDER BY id")] == ["person"] * 4
+    capsys.readouterr()
+
+    # A channel that can't be polled ends with an error code and the reason.
+    assert main(["fetch", "--channel", "999"]) == 1
+    assert "There is no channel 999" in capsys.readouterr().err
+    # The timer polls what is due, and nothing else.
+    for more in (["--now"], ["--channel", str(quick)]):
+        with pytest.raises(SystemExit):
+            main(["fetch", "--timer", *more])
+    assert site.asked.count("/quick/feed.xml") == 3
+    assert count(db, "run") == 4

@@ -22,6 +22,7 @@ The program is one command.
 | `labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
 | `labrador known <folder>` | Fills `known_item` from `known_items.csv`, in place of what it held. Only the evaluation reads it |
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
+| `labrador fetch --now`, `fetch --channel <channel>` | One run that polls every channel that is on, or one channel by its number, due or not |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |

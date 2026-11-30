@@ -11,7 +11,7 @@ import pytest
 from labrador.connectors import CONNECTORS
 from labrador.http import KeyRefused
 from labrador.poll import Found, Result
-from labrador.run import run
+from labrador.run import CantPoll, run
 from labrador.settings import Settings
 from tests.made_up import FEED, NOON, Clock, Net, add_channel, add_web_channel, answer, count, lab, one, post, rss
 
@@ -401,3 +401,73 @@ def test_half_of_a_character_pair_which_json_can_carry_and_the_database_cant_is_
     item = one(db, "SELECT title, text, record FROM item")
     assert item["title"] == item["text"] == item["record"]["text"]
     assert item["text"].startswith("A post that ends in half an emoji ") and "\ud83d" not in item["text"]
+
+
+def test_a_run_asked_to_poll_now_polls_every_channel_that_is_on_due_or_not(db, dsn):
+    add_web_channel(db, FEED)
+    # Not polled, asked for or not: a paused channel, and one whose connector is switched off.
+    paused = add_web_channel(db, "https://paused.example/feed.xml", org="Paused")
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (paused,))
+    add_channel(db, "x", "LabOne")
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # An hour later the channel is not due: a web channel is read once a day.
+    clock.forward(hours=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    assert net.asked(FEED) == 1
+
+    lab(net, post(net, "/news/new-model"), post(net, "/news/second", "A second post"))
+    assert run(dsn, Settings(), transport=net.transport, clock=clock, every=True) is True
+
+    # It is a poll like any other: it has its row, it stores what is new, and the channel's day starts again.
+    assert net.asked(FEED) == 2
+    assert [(p["status"], p["new_items"]) for p in db.execute('SELECT status, new_items FROM "fetch" ORDER BY id')] == [("ok", 1), ("ok", 1)]
+    assert one(db, "SELECT last_polled_at FROM channel WHERE address = %s", FEED)["last_polled_at"] == clock.now()
+    assert one(db, "SELECT started_by FROM run ORDER BY id DESC LIMIT 1")["started_by"] == "person"
+    assert net.asked("https://paused.example/feed.xml") == 0
+    assert [a for a in net.requests if "api.x.com" in a] == []
+
+
+def test_a_run_asked_for_one_channel_polls_that_channel_due_or_not_and_no_other(db, dsn):
+    news = add_web_channel(db, FEED)
+    research = "https://lab.example/research/feed.xml"
+    add_web_channel(db, research)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    net.put(research, rss(post(net, "/research/paper", "A paper")), type="application/rss+xml")
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    # A channel added since then has never been polled, so it is due.
+    waiting = "https://lab.example/blog/feed.xml"
+    add_web_channel(db, waiting)
+    net.put(waiting, rss(post(net, "/blog/a", "A")), type="application/rss+xml")
+
+    clock.forward(hours=1)
+    assert run(dsn, Settings(), transport=net.transport, clock=clock, only=news) is True
+
+    assert (net.asked(FEED), net.asked(research), net.asked(waiting)) == (2, 1, 0)
+    assert [p["channel_id"] for p in db.execute('SELECT channel_id FROM "fetch" ORDER BY id DESC LIMIT 1')] == [news]
+    assert count(db, "fetch") == 3
+
+
+@pytest.mark.parametrize(
+    "which, said",
+    [
+        ("a number no channel has", "There is no channel 999"),
+        ("a paused channel", "is paused"),
+        ("a channel of a connector that is off", "x, which is switched off"),
+    ],
+)
+def test_one_channel_that_cant_be_polled_is_refused_with_the_reason_and_nothing_is_done(db, dsn, which, said):
+    feed = add_web_channel(db, FEED)
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (feed,))
+    posts = add_channel(db, "x", "LabOne")
+    number = {"a number no channel has": 999, "a paused channel": feed, "a channel of a connector that is off": posts}[which]
+    net = Net()
+
+    with pytest.raises(CantPoll, match=said):
+        run(dsn, Settings(), transport=net.transport, clock=Clock(NOON), only=number)
+
+    assert net.requests == []
+    assert (count(db, "run"), count(db, "fetch")) == (0, 0)
