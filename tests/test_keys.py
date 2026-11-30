@@ -37,6 +37,11 @@ ITEM_KEYS = {
     "https://huggingface.co/lab-one/model-seven": "hf:lab-one/model-seven",
     "https://x.com/LabOne/status/1234567890": "x:post:1234567890",
     "https://twitter.com/LabOne/status/1234567890": "x:post:1234567890",
+    # A DOI reads the same in any case, and OpenAlex gives it in lower case.
+    "https://doi.org/10.1234/Lab.One-7": "doi:10.1234/lab.one-7",
+    "https://dx.doi.org/10.1234/lab.one-7": "doi:10.1234/lab.one-7",
+    "https://openalex.org/W4400000001": "openalex:W4400000001",
+    "https://openalex.org/works/W4400000001": "openalex:W4400000001",
     # Any other address is a web page, in its fixed form.
     "https://github.com/lab-one/tool/security/advisories": "https://github.com/lab-one/tool/security/advisories",
     "https://huggingface.co/blog/lab-one/a-post": "https://huggingface.co/blog/lab-one/a-post",

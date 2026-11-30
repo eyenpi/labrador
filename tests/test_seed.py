@@ -1,6 +1,6 @@
+import re
 from datetime import date
 
-import psycopg
 import pytest
 
 from labrador.seed import SeedError, known, seed
@@ -101,14 +101,42 @@ def test_known_again_replaces_what_the_table_held(db, dsn, seed_folder):
     ]
 
 
-def test_a_file_the_database_refuses_leaves_the_known_items_as_they_were(db, dsn, seed_folder):
-    known(dsn, seed_folder)
-    (seed_folder / "known_items.csv").write_text(
-        "list,event,title,date,primary_address,other_addresses\n"
-        "marketing,1,Lab One hires a marketer,2026-11-21,https://lab.example/news/marketer,\n"
-    )
+KNOWN_HEADER = "list,event,title,date,primary_address,other_addresses\n"
+# Each file that can't be loaded, with what the error names.
+REFUSED_KNOWN_FILES = {
+    "a list the table does not take": (
+        KNOWN_HEADER + "marketing,1,Lab One hires a marketer,2026-11-21,https://lab.example/news/marketer,\n",
+        "known_items.csv, line 2",
+    ),
+    "a date that is not a date": (
+        KNOWN_HEADER
+        + "investment,1,Lab One opens an office,2026-11-21,https://lab.example/news/office,\n"
+        + "investment,2,Lab One hires a marketer,2026-11,https://lab.example/news/marketer,\n",
+        "known_items.csv, line 3",
+    ),
+    "the same event twice": (
+        KNOWN_HEADER
+        + "investment,1,Lab One opens an office,2026-11-21,https://lab.example/news/office,\n"
+        + "investment,1,Lab One opens an office again,2026-11-22,https://lab.example/news/office-2,\n",
+        "known_items.csv, line 3",
+    ),
+    "a column that is missing": (
+        "list,event,title,date,primary_address\n"
+        "investment,1,Lab One opens an office,2026-11-21,https://lab.example/news/office\n",
+        "known_items.csv, line 2: no column 'other_addresses'",
+    ),
+}
 
-    with pytest.raises(psycopg.errors.CheckViolation):
+
+@pytest.mark.parametrize("what", REFUSED_KNOWN_FILES)
+def test_a_known_file_that_cant_be_loaded_names_its_line_and_leaves_the_known_items_as_they_were(
+    db, dsn, seed_folder, what
+):
+    known(dsn, seed_folder)
+    text, named = REFUSED_KNOWN_FILES[what]
+    (seed_folder / "known_items.csv").write_text(text)
+
+    with pytest.raises(SeedError, match=re.escape(named)):
         known(dsn, seed_folder)
 
     assert count(db, "known_item") == 3

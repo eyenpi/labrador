@@ -28,8 +28,8 @@ def web_key(address: str) -> str:
 def item_key(address: str) -> str:
     """The key of the item at an address, whichever connector finds it.
 
-    A paper on arXiv, a repository or a release on GitHub, a model on Hugging Face and a
-    post on X are keyed by their connectors. Every other address is a web page.
+    A paper, a repository or a release on GitHub, a model on Hugging Face and a post on X
+    are keyed by their connectors. Every other address is a web page.
     """
     parts = urlsplit(address.strip())
     host = (parts.hostname or "").lower().removeprefix("www.")
@@ -37,6 +37,11 @@ def item_key(address: str) -> str:
     if host == "arxiv.org" and len(path) == 2 and path[0] in ("abs", "pdf"):
         # A paper keeps its key through its versions.
         return "arxiv:" + path[1].removesuffix(".pdf").split("v")[0]
+    if host in ("doi.org", "dx.doi.org") and path:
+        # A DOI reads the same in any case, and OpenAlex gives it in lower case.
+        return "doi:" + "/".join(path).lower()
+    if host == "openalex.org" and path and path[-1].startswith("W"):
+        return "openalex:" + path[-1]
     if host == "github.com" and len(path) == 2:
         return f"gh:repo:{path[0]}/{path[1]}"
     if host == "github.com" and len(path) == 5 and path[2:4] == ["releases", "tag"]:

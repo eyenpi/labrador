@@ -75,6 +75,7 @@ def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server
         "Gap from published to first seen, on live items",
         "Polls that failed",
         "Items with no text, and items with no published time",
+        "X spend, by our own count: $0.00 over 0 polls",
     ]
 
 

@@ -28,6 +28,13 @@ def _rows(folder: Path, name: str) -> list[dict]:
     return [{k: v.strip() for k, v in row.items()} for row in rows]
 
 
+def _reason(refused: Exception) -> str:
+    """Why a row was refused, in the database's own words when it was the database."""
+    if isinstance(refused, KeyError):
+        return f"no column {refused}"
+    return getattr(getattr(refused, "diag", None), "message_primary", None) or str(refused)
+
+
 def seed(dsn: str, folder: Path) -> dict[str, int]:
     """Write every row or none. Returns the number of rows in each table."""
     with psycopg.connect(dsn) as conn:
@@ -86,8 +93,7 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
                 )
         except (psycopg.Error, KeyError) as refused:
             # A value the tables do not take, or a column the file lacks.
-            reason = getattr(getattr(refused, "diag", None), "message_primary", None) or f"no column {refused}"
-            raise SeedError(f"{file}: {reason}") from None
+            raise SeedError(f"{file}: {_reason(refused)}") from None
         return {
             table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES
         }
@@ -95,20 +101,25 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
 
 def known(dsn: str, folder: Path) -> int:
     """Fill known_item from known_items.csv, in place of what it held. Returns the number of rows."""
-    rows = _rows(folder, "known_items.csv")
+    file = "known_items.csv"
+    rows = _rows(folder, file)
     with psycopg.connect(dsn) as conn:
         conn.execute("DELETE FROM known_item")
-        for row in rows:
-            conn.execute(
-                "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (
-                    row["list"],
-                    row["event"],
-                    row["title"],
-                    date.fromisoformat(row["date"]) if row["date"] else None,
-                    row["primary_address"] or None,
-                    row["other_addresses"].split(),
-                ),
-            )
+        for number, row in enumerate(rows, start=2):
+            try:
+                conn.execute(
+                    "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses)"
+                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    (
+                        row["list"],
+                        row["event"],
+                        row["title"],
+                        date.fromisoformat(row["date"]) if row["date"] else None,
+                        row["primary_address"] or None,
+                        row["other_addresses"].split(),
+                    ),
+                )
+            except (psycopg.Error, KeyError, ValueError) as refused:
+                # A value the table does not take, a column the file lacks, or a date that is not one.
+                raise SeedError(f"{file}, line {number}: {_reason(refused)}") from None
     return len(rows)

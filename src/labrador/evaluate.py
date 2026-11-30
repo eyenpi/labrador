@@ -1,7 +1,7 @@
 """The evaluation of fetch: the numbers a person reads. It changes nothing in the database."""
 
 from collections import Counter
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import urlsplit
 
 import psycopg
@@ -13,6 +13,21 @@ from labrador.http import FetchError, Fetcher
 from labrador.keys import item_key
 from labrador.poll import NothingFound, Poll
 from labrador.status import numbered, plain
+
+# The hosts of the addresses that a connector's items have. A channel of these connectors
+# is a name at its source, and not an address.
+READS = {
+    "openalex": ("arxiv.org", "doi.org", "openalex.org"),
+    "github": ("github.com",),
+    "huggingface": ("huggingface.co",),
+    "x": ("x.com", "twitter.com"),
+}
+# Keys that GitHub and Hugging Face spell in their own case, while their addresses read in any.
+ANY_CASE = ("gh:", "hf:")
+# Keys of things dated by when they were made, which can be long before they were made public.
+DATED_BY_MAKING = ("gh:repo:", "hf:")
+# The world's time zones reach from 12 hours behind UTC to 14 hours ahead of it.
+BEHIND, AHEAD = timedelta(hours=12), timedelta(hours=14)
 
 
 def report(dsn: str, settings, *, clock=None, transport=None) -> str:
@@ -32,6 +47,7 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
             _gaps(conn, settings),
             _failed_polls(conn, settings),
             _parsed(conn, settings),
+            _x_spend(conn),
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
 
@@ -49,62 +65,120 @@ def _site(address: str) -> str:
     return (urlsplit(address).hostname or "").removeprefix("www.")
 
 
+def _entries(n: int) -> str:
+    return "1 entry" if n == 1 else f"{n} entries"
+
+
+def _starts(day: date) -> datetime:
+    """The first moment of a date of the list, in the zone furthest ahead."""
+    return datetime.combine(day, time(), timezone.utc) - AHEAD
+
+
+def _on(published: datetime, date_only: bool, day: date) -> bool:
+    """Whether a published time falls on a date of the list.
+
+    The list's dates name no time zone, so the date in any zone counts. A published date
+    with no time has no zone either, and must be the same date.
+    """
+    if date_only:
+        return published.date() == day
+    return _starts(day) <= published < _starts(day) + AHEAD + timedelta(days=1) + BEHIND
+
+
+def _stored(conn, keys: list[str]):
+    """The stored item of the first of these keys that has one."""
+    loose = [key.lower() for key in keys if key.startswith(ANY_CASE)]
+    found = {}
+    for row in conn.execute(
+        "SELECT key, published_at, published_date_only FROM item WHERE key = ANY(%s) OR lower(key) = ANY(%s)",
+        (keys, loose),
+    ):
+        found[row["key"]] = row
+        if row["key"].startswith(ANY_CASE):
+            found[row["key"].lower()] = row
+    return next((found[key] for key in [*keys, *loose] if key in found), None)
+
+
 def _known(conn, settings, now) -> list[str]:
     """Known events found, and for each miss what the data shows."""
     # The first-poll window reaches back from the first poll this environment made.
     first = conn.execute('SELECT min(started_at) AS at FROM "fetch"').fetchone()["at"] or now
     window = (first - timedelta(days=settings.first_poll_days)).date()
-    sites = Counter(
-        _site(row["address"])
-        for row in conn.execute(
-            "SELECT address FROM channel WHERE NOT paused AND connector = ANY(%s)", (settings.connectors_on,)
-        )
-    )
+    sites = Counter()
+    for channel in conn.execute(
+        "SELECT connector, address FROM channel WHERE NOT paused AND connector = ANY(%s)", (settings.connectors_on,)
+    ):
+        sites.update(READS.get(channel["connector"]) or [_site(channel["address"])])
     events = conn.execute("SELECT * FROM known_item ORDER BY id").fetchall()
-    found, right, missed, other_date = 0, 0, [], []
+    right, missed, other_date, no_date = 0, [], [], []
     for event in events:
         addresses = [a for a in [event["primary_address"], *event["other_addresses"]] if a]
-        # The key the item has, whichever connector finds it. A watched page's items are
-        # keyed by the page and the time we saw each change, so the page itself counts too.
+        # The key the item has, whichever connector finds it. The primary source comes
+        # first, then the other addresses in their order.
         keys = [item_key(address) for address in addresses]
-        stored = {
-            row["key"].split("#")[0] if row["key"] not in keys else row["key"]: row["published_at"]
-            for row in conn.execute(
-                "SELECT key, published_at FROM item WHERE key = ANY(%s) OR split_part(key, '#', 1) = ANY(%s)"
-                " ORDER BY first_seen_at DESC",
-                (keys, keys),
+        day = event["date"]
+        name = f'{event["list"]} {event["event"]}, {day or "no date"}, "{event["title"]}".'
+        item = _stored(conn, keys)
+        if item:
+            published = item["published_at"]
+            if not day:
+                no_date.append(f"{name} The list gives no date.")
+            elif not published:
+                no_date.append(f"{name} Stored with no published time.")
+            elif _on(published, item["published_date_only"], day):
+                right += 1
+            else:
+                stated = published.date() if item["published_date_only"] else _when(published)
+                other_date.append(f"{name} Stored as published {stated}.")
+            continue
+        # A watched page's items are keyed by the page and the time we saw each change.
+        # Its first poll stores the page as it stood, which is no find of a later event.
+        changes = conn.execute(
+            "SELECT i.first_seen_at,"
+            " EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.first_poll) AS first_poll"
+            " FROM item i WHERE split_part(i.key, '#', 1) = ANY(%s) AND i.key LIKE '%%#%%' ORDER BY i.first_seen_at",
+            (keys,),
+        ).fetchall()
+        caught = next(
+            (c for c in changes if not c["first_poll"] and (not day or c["first_seen_at"] >= _starts(day))), None
+        )
+        if caught:
+            no_date.append(
+                f"{name} A change to a watched page, first seen {caught['first_seen_at'].date()}."
+                " A watched page gives no published time."
             )
-        }
-        name = f'{event["list"]} {event["event"]}, {event["date"] or "no date"}, "{event["title"]}".'
-        # The primary source first, then the other addresses in their order.
-        key = next((key for key in keys if key in stored), None)
-        if key is None:
-            if not addresses:
-                missed.append(f"{name} The list gives no address.")
-                continue
+        elif changes:
+            polled = changes[0]["first_seen_at"].date()
+            if not day:
+                why = "No change to it was stored after that."
+            elif day < polled:
+                why = "A watched page has no past before its first poll."
+            else:
+                why = "No change to it was stored on or after the event's date."
+            missed.append(f"{name} Its address is a watched page, first polled {polled}. {why}")
+        elif not addresses:
+            missed.append(f"{name} The list gives no address.")
+        else:
             hosts = dict.fromkeys(_site(address) for address in addresses)
             on = ", ".join(f"{sites[host] or 'none'} on {host}" for host in hosts)
             line = f"{name} Channels that are on: {on}."
-            if event["date"]:
-                where = "Older than" if event["date"] < window else "Inside"
-                line += f" {where} the first-poll window, which reaches back to {window}."
+            if day:
+                where = "Older than" if day < window else "Inside"
+                line += f" {where} the first-poll window, which reaches back to {window} from the first poll made here."
             missed.append(line)
-            continue
-        found += 1
-        published = stored[key]
-        if event["date"] and published and published.date() == event["date"]:
-            right += 1
-        else:
-            stated = f"Stored as published {published.date()}." if published else "Stored with no published time."
-            other_date.append(f"{name} {stated}")
     lines = [
-        f"Known events found: {found} of {len(events)}, {right} with the right published date",
+        f"Known events found: {right + len(other_date) + len(no_date)} of {len(events)},"
+        f" {right} with the right published date",
         "  Whether we catch what we know matters. Every miss gets a reason.",
+        "  A published time is right when it falls on the list's date in some time zone.",
     ]
-    if missed:
-        lines += ["  Missed:", *(f"    {line}" for line in missed)]
-    if other_date:
-        lines += ["  Found with another published date:", *(f"    {line}" for line in other_date)]
+    for title, group in (
+        ("Missed", missed),
+        ("Found with another published date", other_date),
+        ("Found with no date to compare", no_date),
+    ):
+        if group:
+            lines += [f"  {title}:", *(f"    {line}" for line in group)]
     return lines
 
 
@@ -134,49 +208,119 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
         except (FetchError, NothingFound) as error:
             lines.append(f"  {channel['address']}: could not be read. {error}")
             continue
-        # An entry with no published time can't be said to be of the last hours.
-        published = {key: one for key, one in entries.items() if one.published}
-        stored = {row["key"] for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(published),))}
-        total_published += len(published)
-        total_stored += len(stored)
-        lines.append(f"  {channel['address']}: {len(published)} published, {len(stored)} stored")
         last_ok = channel["last_ok_at"]
-        for key, one in published.items():
-            if key not in stored:
-                after = ", after the last poll that worked" if last_ok and one.published > last_ok else ""
-                lines.append(f"    Missing {one.address}, published {_when(one.published)}{after}")
+        if not last_ok:
+            n = len(entries)
+            lines.append(
+                f"  {channel['address']}: no poll of it has worked yet,"
+                f" so its {_entries(n)} {'is' if n == 1 else 'are'} not counted"
+            )
+            continue
+        # An entry with no published time can't be said to be of the last hours.
+        dated = {key: one for key, one in entries.items() if one.published}
+        stored = {row["key"] for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(dated),))}
+        waiting = channel["memory"].get("failed", {})
+        missing, since = [], 0
+        for key, one in dated.items():
+            if key in stored:
+                continue
+            if one.published > last_ok:
+                # No poll has had the chance to find it yet.
+                since += 1
+                continue
+            waits = ". It waits for another try" if key in waiting else ""
+            missing.append(f"    Missing {one.address}, published {_when(one.published)}{waits}")
+        published = len(dated) - since
+        total_published += published
+        total_stored += len(stored)
+        lines += [f"  {channel['address']}: {published} published, {len(stored)} stored", *missing]
+        left_out = [
+            f"{n} {what}"
+            for n, what in (
+                (since, "published since the last poll that worked"),
+                (len(entries) - len(dated), "with no published time"),
+            )
+            if n
+        ]
+        if left_out:
+            lines.append(f"    Not counted: {', '.join(left_out)}")
     return [
-        f"Feeds over the last {hours:g} hours: {total_published} entries published, {total_stored} stored",
+        f"Feeds over the last {hours:g} hours: {_entries(total_published)} published, {total_stored} stored",
         "  Gaps. Any difference is a bug.",
         *lines,
     ]
 
 
 def _second_polls(conn) -> list[str]:
-    """Items a poll added after its channel's first poll that worked, though they were
-    published before the last poll before it that worked started. That poll should have
-    found them. A poll that failed read nothing, so it does not count.
+    """What a later poll added though the poll before it could have seen it.
+
+    Every poll after a channel's first reads the channel's window again. So an item such
+    a poll adds, published before the last poll before it that worked started, is one that
+    poll should have found. A poll that failed read nothing, so it does not count.
     """
+    again = conn.execute(
+        'SELECT count(*) AS n FROM "fetch" f WHERE f.status = \'ok\' AND EXISTS'
+        ' (SELECT 1 FROM "fetch" b WHERE b.channel_id = f.channel_id AND b.status = \'ok\' AND b.id < f.id)'
+    ).fetchone()["n"]
     added = conn.execute(
-        "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at, before.started_at"
+        "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at,"
+        " before.started_at, before.error IS NOT NULL AS waited"
         " FROM item i"
         # The sighting made by the poll that added the item.
         " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
         " JOIN channel c ON c.id = s.channel_id"
-        ' CROSS JOIN LATERAL (SELECT max(started_at) AS started_at FROM "fetch"'
-        "     WHERE channel_id = s.channel_id AND status = 'ok' AND ended_at < i.first_seen_at) before"
-        " WHERE i.published_at < before.started_at"
-        " ORDER BY i.first_seen_at, i.key"
+        ' CROSS JOIN LATERAL (SELECT started_at, error FROM "fetch"'
+        "     WHERE channel_id = s.channel_id AND status = 'ok' AND ended_at < i.first_seen_at"
+        "     ORDER BY started_at DESC LIMIT 1) before"
+        # An item that waited since a first poll was found on that poll.
+        " WHERE NOT s.first_poll AND i.published_at < before.started_at"
+        " AND NOT i.published_date_only AND NOT i.key LIKE ANY(%s)"
+        " ORDER BY i.first_seen_at, i.key",
+        ([f"{start}%" for start in DATED_BY_MAKING],),
     ).fetchall()
-    return [
-        f"Items added by a second poll of the same window: {len(added)}",
-        "  Duplicates. Anything above zero is a bug.",
-        *(
+    # A poll that worked and left a note had things that failed or wait. What the next
+    # poll adds then is the article it read on a later try.
+    counted = [row for row in added if not row["waited"]]
+    waited = [row for row in added if row["waited"]]
+    pairs = conn.execute(
+        "SELECT a.key AS with_www, b.key AS without FROM item a"
+        " JOIN item b ON b.key = 'https://' || substr(a.key, length('https://www.') + 1)"
+        " WHERE a.key LIKE 'https://www.%' ORDER BY a.key"
+    ).fetchall()
+
+    def line(row) -> str:
+        return (
             f"    {row['connector']} {row['channel']}: {row['address']}, published {_when(row['published_at'])},"
             f" first seen {_when(row['first_seen_at'])}."
             f" The last poll before it that worked started {_when(row['started_at'])}."
-            for row in added
-        ),
+        )
+
+    lines = [
+        f"Items added by a second poll of the same window: {len(counted)}",
+        "  Duplicates. Anything above zero is a bug.",
+    ]
+    if again:
+        lines += [
+            f"  Every poll after a channel's first reads its window again. There have been {again}.",
+            "  Counted is what such a poll added though it was published before the last poll before it"
+            " that worked started.",
+            *map(line, counted),
+        ]
+        if waited:
+            lines += [
+                f"  Not counted, {numbered(len(waited), 'item')} that poll had left waiting for another try:",
+                *map(line, waited),
+            ]
+        lines.append(
+            "  Not counted either: an item whose date does not say when a poll could first see it. That is a date"
+            " with no time, a repository or a model, which is dated by when it was made, and an item with no date."
+        )
+    else:
+        lines.append("  No channel has had a second poll that worked yet, so the zero says nothing so far.")
+    return [
+        *lines,
+        f"  Stored under two keys that differ only by www.: {len(pairs)}",
+        *(f"    {pair['with_www']} and {pair['without']}" for pair in pairs),
     ]
 
 
@@ -189,35 +333,51 @@ def _by_connector(conn, settings, sql: str, nothing: str, line) -> list[str]:
 def _gaps(conn, settings) -> list[str]:
     """How late we are, for each connector that is on, on items found after a first poll.
 
-    An item counts when the poll that added it was not a first poll, and it has a published
-    time that is not a date with no time.
+    An item is live when the poll that added it was not a first poll. A published date
+    with no time is counted from the start of that day in UTC, and by itself.
     """
-
-    def line(gap) -> str:
-        text = f"{numbered(gap['n'], 'item')}, median {_hours(gap['median'])}, largest {_hours(gap['largest'])}"
-        interval = timedelta(days=getattr(settings.read_every_days, gap["connector"]))
-        if gap["median"] > interval:
-            text += f". The median is over the read interval of {_hours(interval)}"
-        return text
-
-    return [
-        "Gap from published to first seen, on live items",
-        "  How late we are. A median over one read interval gets looked at.",
-        *_by_connector(
-            conn,
-            settings,
-            "SELECT c.connector, count(*) AS n,"
+    found = {
+        (row["connector"], row["kind"]): row
+        for row in conn.execute(
+            "SELECT c.connector,"
+            " CASE WHEN i.published_at IS NULL THEN 'undated' WHEN i.published_date_only THEN 'dated'"
+            "      ELSE 'timed' END AS kind,"
+            " count(*) AS n,"
             " percentile_cont(0.5) WITHIN GROUP (ORDER BY i.first_seen_at - i.published_at) AS median,"
             " max(i.first_seen_at - i.published_at) AS largest"
             " FROM item i"
             # The sighting made by the poll that added the item.
             " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
             " JOIN channel c ON c.id = s.channel_id"
-            " WHERE NOT s.first_poll AND i.published_at IS NOT NULL AND NOT i.published_date_only"
-            " GROUP BY c.connector",
-            "no live items",
-            line,
-        ),
+            " WHERE NOT s.first_poll"
+            " GROUP BY 1, 2"
+        )
+    }
+
+    def gap(connector: str, kind: str, words: str) -> str | None:
+        row = found.get((connector, kind))
+        if not row:
+            return None
+        interval = timedelta(days=getattr(settings.read_every_days, connector))
+        over = f", which is over the read interval of {_hours(interval)}" if row["median"] > interval else ""
+        return (
+            f"{numbered(row['n'], 'item')}{words} median {_hours(row['median'])}{over},"
+            f" largest {_hours(row['largest'])}"
+        )
+
+    def line(connector: str) -> str:
+        undated = found.get((connector, "undated"))
+        parts = [
+            gap(connector, "timed", ","),
+            gap(connector, "dated", " with a date and no time, from the start of that day"),
+            undated and f"{numbered(undated['n'], 'item')} with no published time",
+        ]
+        return ". ".join(part for part in parts if part) or "no live items"
+
+    return [
+        "Gap from published to first seen, on live items",
+        "  How late we are. A median over one read interval gets looked at.",
+        *(f"  {connector}: {line(connector)}" for connector in settings.connectors_on),
     ]
 
 
@@ -247,11 +407,25 @@ def _parsed(conn, settings) -> list[str]:
             settings,
             "SELECT c.connector, count(DISTINCT i.id) AS items,"
             " count(DISTINCT i.id) FILTER (WHERE i.text IS NULL) AS no_text,"
+            # An error beside a text says the text is only what the listing gave.
+            " count(DISTINCT i.id) FILTER (WHERE i.text IS NOT NULL AND i.error IS NOT NULL) AS summary,"
             " count(DISTINCT i.id) FILTER (WHERE i.published_at IS NULL) AS no_time"
             " FROM item i JOIN sighting s ON s.item_id = i.id JOIN channel c ON c.id = s.channel_id"
             " GROUP BY c.connector",
             "no items",
             lambda row: f"{numbered(row['items'], 'item')}, {row['no_text']} with no text,"
-            f" {row['no_time']} with no published time",
+            f" {row['summary']} with only its listing's summary, {row['no_time']} with no published time",
         ),
+    ]
+
+
+def _x_spend(conn) -> list[str]:
+    """What the polls of X channels cost, by the count each poll kept."""
+    spent = conn.execute(
+        'SELECT coalesce(sum(f.cost), 0) AS usd, count(*) AS polls FROM "fetch" f'
+        " JOIN channel c ON c.id = f.channel_id WHERE c.connector = 'x'"
+    ).fetchone()
+    return [
+        f"X spend, by our own count: ${spent['usd']:.2f} over {numbered(spent['polls'], 'poll')}",
+        "  What X cost. The one-dollar test checks this count against X's own bill.",
     ]
