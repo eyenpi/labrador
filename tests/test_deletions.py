@@ -1,8 +1,9 @@
 """Deletions on X: a post deleted on X leaves our store.
 
 The answers are made up in the shape of X's Activity API and posts look-up. The subscription
-answers and the stream's 503 while a subscription is made are the forms the one-dollar test
-saw. No post was deleted during that test, so the post.delete event follows X's documentation.
+answers, the stream's 503 while a subscription is made, its empty line every 20 seconds and
+its 400 for a parameter our account may not use are the forms the one-dollar test saw. No post
+was deleted during that test, so the post.delete event follows X's documentation.
 """
 
 import json
@@ -20,7 +21,7 @@ from labrador.settings import Settings
 from tests.made_up import NOON, Clock, Net, add_channel, count, keys, one
 
 API = "https://api.x.com/2"
-STREAM = f"{API}/activity/stream?backfill_minutes=5"
+STREAM = f"{API}/activity/stream"
 SUBSCRIPTIONS = f"{API}/activity/subscriptions"
 JSON = "application/json; charset=utf-8"
 LAB_ID = "1500000000000000001"
@@ -48,6 +49,16 @@ def hold(db, channel, post_id, seen_at=NOON - timedelta(hours=2)):
         (f"x:post:{post_id}", f"https://x.com/LabOne/status/{post_id}", seen_at, seen_at, Jsonb({"data": {"id": post_id}})),
     ).fetchone()["id"]
     db.execute("INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (%s, %s, %s, true)", (item, channel, seen_at))
+
+
+def stream_from(time):
+    """The stream, asked for what came since the given time."""
+    return f"{STREAM}?start_time={time:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def opened(net):
+    """How many times the stream was asked for, from any time."""
+    return sum(address.startswith(STREAM) for address in net.requests)
 
 
 def subscription(user_id, sub_id="2127387201873027072"):
@@ -84,7 +95,7 @@ def stream(*lines):
 def serve(dsn, net, connections=1, settings=X_ON, clock=None):
     """The service, until the stream has been opened so many times."""
     clock = clock or Clock(NOON)
-    deletions.serve(dsn, settings, transport=net.transport, clock=clock, stop=lambda: net.asked(STREAM) >= connections)
+    deletions.serve(dsn, settings, transport=net.transport, clock=clock, stop=lambda: opened(net) >= connections)
     return clock
 
 
@@ -173,11 +184,9 @@ def test_a_stream_that_breaks_is_opened_again_after_a_wait_that_doubles(db, dsn)
     hold(db, lab, "1862000000000000400")
     hold(db, lab, "1862000000000000040")
     subscribed(net := Net(), LAB_ID)
-    net.put_all(STREAM, [
-        httpx.Response(200, stream=Breaks("", ""), headers={"content-type": JSON}),
-        PROVISIONING,
-        stream("", deleted("1862000000000000040")),
-    ])
+    net.put_all(STREAM, [httpx.Response(200, stream=Breaks("", ""), headers={"content-type": JSON})])
+    # Back, X is asked for what came since a minute before the last line it sent.
+    net.put_all(stream_from(NOON - timedelta(minutes=1)), [PROVISIONING, stream("", deleted("1862000000000000040"))])
 
     clock = serve(dsn, net, connections=3)
 
@@ -219,16 +228,16 @@ def test_after_a_long_absence_every_held_post_is_looked_up_again_and_those_x_no_
     hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(days=1))
     hold(db, lab, "1862000000000000040", seen_at=NOON - timedelta(hours=2))
     hold(db, lab, "1862000000000000900", seen_at=NOON - timedelta(minutes=2))
-    # Away for 10 minutes. X sends again only the last 5 minutes.
+    # Away for 10 minutes, longer than the gap X's own sending again is trusted for.
     was_away(db, NOON - timedelta(minutes=10))
     subscribed(net := Net(), LAB_ID)
     net.put(look_up("1862000000000000040", "1862000000000000400"),
             json.dumps({"data": [found("1862000000000000400")], "errors": [gone("1862000000000000040")]}), type=JSON)
-    net.put_all(STREAM, [stream("")])
+    net.put_all(stream_from(NOON - timedelta(minutes=11)), [stream("")])
 
     serve(dsn, net)
 
-    # The post stored 2 minutes ago was watched by what X sends again, and is not looked up.
+    # The post stored 2 minutes ago went unwatched for less than the gap, and is not looked up.
     assert keys(db) == ["x:post:1862000000000000400", "x:post:1862000000000000900"]
     assert count(db, "x_recheck") == 0
     # X charges for a post once in a UTC day. The one given was first read yesterday, so it is paid for.
@@ -241,25 +250,26 @@ def test_a_post_first_read_today_costs_nothing_to_look_up_again(db, dsn):
     was_away(db, NOON - timedelta(minutes=30))
     subscribed(net := Net(), LAB_ID)
     net.put(look_up("1862000000000000400"), json.dumps({"data": [found("1862000000000000400")]}), type=JSON)
-    net.put_all(STREAM, [stream("")])
+    net.put_all(stream_from(NOON - timedelta(minutes=31)), [stream("")])
 
     serve(dsn, net)
 
     assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 1, "gone": 0, "cost": Decimal("0")}
 
 
-def test_after_an_absence_x_sends_again_nothing_is_looked_up(db, dsn):
+def test_after_a_short_absence_x_is_asked_for_what_came_and_nothing_is_looked_up(db, dsn):
     lab = x_channel(db)
     hold(db, lab, "1862000000000000400")
     was_away(db, NOON - timedelta(minutes=4))
     subscribed(net := Net(), LAB_ID)
-    net.put_all(STREAM, [stream("")])
+    net.put_all(stream_from(NOON - timedelta(minutes=5)), [stream("")])
 
     serve(dsn, net)
 
     assert not [address for address in net.requests if "/tweets?" in address]
     assert keys(db) == ["x:post:1862000000000000400"]
     assert count(db, "x_lookup") == 0
+    assert net.asked(stream_from(NOON - timedelta(minutes=5))) == 1
 
 
 def test_a_look_up_spends_only_the_cap_of_the_day_and_the_rest_waits_for_the_next_day(db, dsn):
@@ -268,6 +278,7 @@ def test_a_look_up_spends_only_the_cap_of_the_day_and_the_rest_waits_for_the_nex
         hold(db, lab, post_id, seen_at=NOON - timedelta(days=1))
     was_away(db, NOON - timedelta(hours=1))
     subscribed(net := Net(), LAB_ID)
+    net.put_all(stream_from(NOON - timedelta(minutes=61)), [stream("")])
     net.put(look_up("1862000000000000040"), json.dumps({"data": [found("1862000000000000040")]}), type=JSON)
     net.put(look_up("1862000000000000040", "1862000000000000300", "1862000000000000400"),
             json.dumps({"data": [found(p) for p in ("1862000000000000040", "1862000000000000300", "1862000000000000400")]}),
@@ -282,7 +293,8 @@ def test_a_look_up_spends_only_the_cap_of_the_day_and_the_rest_waits_for_the_nex
     assert waits["kind"] == "x_recheck_waits" and waits["cleared_at"] is None
     assert waits["what"].startswith("2 held posts on X wait to be looked up again")
 
-    # The next day the stream was away for a day, so every held post is looked up again.
+    # The next day the stream was away for a day, longer than X is asked to reach back, so
+    # every held post is looked up again.
     serve(dsn, net, connections=2, settings=X_ON.model_copy(update={"x_daily_cap_usd": 0.015}),
           clock=Clock(NOON + timedelta(days=1)))
 
@@ -296,7 +308,7 @@ def test_a_stream_away_for_long_opens_a_problem_that_closes_when_it_is_back(db, 
     x_channel(db)
     was_away(db, NOON - timedelta(minutes=20))
     subscribed(net := Net(), LAB_ID)
-    net.put_all(STREAM, [PROVISIONING, stream("")])
+    net.put_all(stream_from(NOON - timedelta(minutes=21)), [PROVISIONING, stream("")])
 
     serve(dsn, net, connections=2)
 
@@ -377,3 +389,14 @@ def test_the_command_without_an_x_key_ends_at_once_and_asks_nothing(dsn, tmp_pat
     assert main(["deletions"]) == 0
 
     assert "X_BEARER_TOKEN" in capsys.readouterr().out
+
+
+def test_a_stream_away_for_longer_than_x_is_asked_to_reach_back_is_opened_from_now(db, dsn):
+    lab = x_channel(db)
+    was_away(db, NOON - timedelta(hours=3))
+    subscribed(net := Net(), LAB_ID)
+    net.put_all(STREAM, [stream("")])
+
+    serve(dsn, net)
+
+    assert net.asked(STREAM) == 1

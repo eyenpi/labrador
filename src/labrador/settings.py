@@ -79,8 +79,12 @@ class Settings(_Strict):
     x_request_usd: float = Field(0, ge=0)
     # Posts asked for in one page of a timeline. X gives at most 100.
     x_page_size: int = Field(100, ge=5, le=100)
-    # The deletion stream. On connecting, X sends again what it sent this many minutes back, 5 at most.
-    x_stream_backfill_minutes: int = Field(5, ge=0, le=5)
+    # The deletion stream. Coming back, it asks X for what came since its last line, if that is no
+    # further back than this. X accepted 2 hours in the one-dollar test.
+    x_stream_reach_back_hours: float = Field(2, ge=0)
+    # Away for longer than this, the stream is followed by a look-up of every held post it did not
+    # watch. A shorter gap, such as a deploy's restart, is left to what X sends again.
+    x_stream_gap_minutes: float = Field(5, ge=0)
     # X sends a line at least every 20 seconds. A stream silent for longer than this is gone.
     x_stream_silence_seconds: float = Field(60, gt=0)
     # The wait before connecting again, doubled after each failure in a row, up to the longest.

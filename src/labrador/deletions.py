@@ -5,9 +5,10 @@ stays open. This service, `labrador deletions`, keeps one subscription for each 
 whose id we know, keeps the stream open, and removes a held post with its sightings when X
 says it was deleted. Each line of the stream says the stream is alive.
 
-When the stream comes back after being away for longer than X sends again on connecting, a
-post may have been deleted meanwhile. Then every held post is looked up again on X, which
-costs money, and those X no longer gives are removed. The look-ups pay from X's cap for the
+Coming back after a gap, the stream asks X for what came since it was last alive. Whether X
+then sends what came is not shown yet, so after a gap longer than a few minutes a post may
+have been deleted unseen. Then every held post that went unwatched is looked up again on X,
+which costs money, and those X no longer gives are removed. The look-ups pay from X's cap for the
 day, and what the money can't cover waits for the next day.
 """
 
@@ -110,14 +111,21 @@ def subscribe(client, conn) -> int:
 
 
 def _connection(client, conn, settings, clock) -> None:
-    """One connection of the stream, from its opening to its end."""
-    address = f"{API}/activity/stream?backfill_minutes={settings.x_stream_backfill_minutes}"
+    """One connection of the stream, from its opening to its end.
+
+    Coming back, it asks X for what came since a little before its last line. Our account may not
+    use X's backfill_minutes, and X accepts start_time.
+    """
+    last = conn.execute("SELECT max(alive_at) AS at FROM x_stream").fetchone()["at"]
+    address = f"{API}/activity/stream"
+    if last and clock.now() - last <= timedelta(hours=settings.x_stream_reach_back_hours):
+        since = last - timedelta(seconds=settings.x_stream_silence_seconds)
+        address += f"?start_time={since:%Y-%m-%dT%H:%M:%SZ}"
     with client.stream("GET", address) as answer:
         if answer.status_code != 200:
             answer.read()
             raise Away(f"{answer.status_code} {answer.text[:300]}")
         now = clock.now()
-        last = conn.execute("SELECT max(alive_at) AS at FROM x_stream").fetchone()["at"]
         this = conn.execute(
             "INSERT INTO x_stream (connected_at, alive_at) VALUES (%s, %s) RETURNING id", (now, now)
         ).fetchone()["id"]
@@ -125,13 +133,13 @@ def _connection(client, conn, settings, clock) -> None:
         away_since = last or conn.execute(
             "SELECT min(first_seen_at) AS at FROM item WHERE key LIKE 'x:post:%'"
         ).fetchone()["at"]
-        backfill = timedelta(minutes=settings.x_stream_backfill_minutes)
-        if away_since and now - away_since > backfill:
-            # A post stored within what X sends again was watched all the same.
+        gap = timedelta(minutes=settings.x_stream_gap_minutes)
+        if away_since and now - away_since > gap:
+            # A post stored within the gap went unwatched for less than it, like the gap itself.
             conn.execute(
                 "INSERT INTO x_recheck (item_id, since) SELECT id, %s FROM item"
                 " WHERE key LIKE 'x:post:%%' AND first_seen_at <= %s ON CONFLICT DO NOTHING",
-                (away_since, now - backfill),
+                (away_since, now - gap),
             )
         problems.cleared(conn, problems.X_STREAM_AWAY, now)
         look_up_again(client, conn, settings, now)
