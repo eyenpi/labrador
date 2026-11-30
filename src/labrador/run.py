@@ -30,12 +30,21 @@ LOCK = 1_260_611
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
+# What a poll for a case leaves alone, and why. A change to a watched page that such a
+# poll stored would be stored again by the page's next regular poll.
+NOT_FOR_A_CASE = {
+    "x": "a poll for a case does not ask X, which costs money",
+    "page": "a watched page has no past to read",
+}
+
+
 class CantPoll(Exception):
     """The one channel a run was asked for can't be polled. The message says why."""
 
 
 def run(
-    dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown", every=False, only=None
+    dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown", every=False, only=None,
+    since=None,
 ) -> bool:
     """One run of fetch. False when another run holds the lock, and then nothing is done.
 
@@ -43,8 +52,13 @@ def run(
     The run leaves both in its row, with its start and its end.
 
     A run polls the channels that are due. With every, it polls each channel that is on,
-    due or not. With only, the number of a channel, it polls that channel, due or not,
+    due or not. With only, the numbers of channels, it polls those channels, due or not,
     and no other.
+
+    With since as well, it is a poll for a case: each chosen channel is read again as a
+    first poll that starts at that time. What it finds is marked as found on a first
+    poll, and the channel is left as it was, so its regular polls go on as if this one
+    had not happened.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -54,13 +68,26 @@ def run(
         on = [name for name in settings.connectors_on if name in CONNECTORS]
         if only is not None:
             # Said before the run starts, so that a channel that can't be polled leaves no run.
-            asked_for = conn.execute("SELECT connector, paused FROM channel WHERE id = %s", (only,)).fetchone()
-            if asked_for is None:
-                raise CantPoll(f"There is no channel {only}.")
-            if asked_for["paused"]:
-                raise CantPoll(f"Channel {only} is paused. Resume it first.")
-            if asked_for["connector"] not in on:
-                raise CantPoll(f"Channel {only} reads {asked_for['connector']}, which is switched off in the settings.")
+            asked_for = {
+                row["id"]: row
+                for row in conn.execute(
+                    "SELECT id, connector, address, paused FROM channel WHERE id = ANY(%s)", (list(only),)
+                )
+            }
+            chosen, only = only, []
+            for number in chosen:
+                if number not in asked_for:
+                    raise CantPoll(f"There is no channel {number}.")
+                if since is not None and asked_for[number]["connector"] in NOT_FOR_A_CASE:
+                    why = NOT_FOR_A_CASE[asked_for[number]["connector"]]
+                    log.info("channel %s %s: left alone, %s", number, asked_for[number]["address"], why)
+                    continue
+                only.append(number)
+                if asked_for[number]["paused"]:
+                    raise CantPoll(f"Channel {number} is paused. Resume it first.")
+                if asked_for[number]["connector"] not in on:
+                    connector = asked_for[number]["connector"]
+                    raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
         now = clock.now()
         this_run = conn.execute(
             "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
@@ -76,7 +103,7 @@ def run(
         channels = []
         for channel in conn.execute(
             "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
-            " AND (%s::int IS NULL OR id = %s) ORDER BY id",
+            " AND (%s::int[] IS NULL OR id = ANY(%s)) ORDER BY id",
             (on, only, only),
         ):
             if not every and only is None and not due(channel, now, settings):
@@ -92,7 +119,7 @@ def run(
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
             polls = [
-                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses)
+                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since)
                 for channel in channels
             ]
             for poll in polls:
@@ -180,13 +207,17 @@ def due(channel, now, settings) -> bool:
     return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
-    """One poll of one channel: all its requests first, then one short transaction."""
+def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since=None):
+    """One poll of one channel: all its requests first, then one short transaction.
+
+    With since, it is a poll for a case: a first poll that starts at that time.
+    """
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
         return
     started = clock.now()
-    first = channel["last_ok_at"] is None
+    for_a_case = since is not None
+    first = for_a_case or channel["last_ok_at"] is None
     # A paid poll spends from its purse alone, from its first request to its write.
     purse = x_purses[first] if channel["connector"] == "x" else None
     # A request may go only to the channel's own host and the connector's short list.
@@ -221,7 +252,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
                 channel=channel,
                 settings=settings,
                 started=started,
-                since=started - timedelta(days=settings.first_poll_days),
+                since=since or started - timedelta(days=settings.first_poll_days),
                 first=first,
                 key=os.environ.get(connector.KEY) if connector.KEY else None,
                 get=get,
@@ -267,13 +298,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
         if purse:
             result.cost = cost()
         try:
-            new = _write(conn, channel, result, started, clock.now(), first, settings)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, for_a_case)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
             # So what the channel remembers stays as it was, and the next poll reads the same
             # things again. Only the cost is kept: a paid source was paid all the same.
             result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, for_a_case)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -318,10 +349,11 @@ def _clean(value):
     return value
 
 
-def _write(conn, channel, result: Result, started, ended, first, settings) -> int:
+def _write(conn, channel, result: Result, started, ended, first, settings, for_a_case=False) -> int:
     """The items, the sightings and the poll's own row, in one short transaction.
 
-    Returns the number of new items.
+    Returns the number of new items. A poll for a case stops there: it leaves the channel
+    and its problems as they were.
     """
     failures = channel["failures"] + 1 if result.failed else 0
     with conn.transaction():
@@ -369,6 +401,8 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
                 result.kept_page,
             ),
         )
+        if for_a_case:
+            return new
         conn.execute(
             "UPDATE channel SET last_polled_at = %s, last_ok_at = %s, failures = %s, memory = %s"
             " WHERE id = %s",

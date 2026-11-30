@@ -173,3 +173,26 @@ def test_the_command_polls_now_or_one_channel_when_asked(db, dsn, tmp_path, site
             main(["fetch", "--timer", *more])
     assert site.asked.count("/quick/feed.xml") == 3
     assert count(db, "run") == 4
+
+
+def test_the_command_polls_chosen_channels_for_a_case_from_a_given_date(db, dsn, tmp_path, site, monkeypatch):
+    settings = tmp_path / "settings.toml"
+    settings.write_text("")
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(settings))
+    quick = add_web_channel(db, f"http://127.0.0.1:{site.port}/quick/feed.xml")
+    assert main(["fetch"]) == 0
+    before = one(db, "SELECT last_polled_at, last_ok_at FROM channel WHERE id = %s", quick)
+
+    assert main(["fetch", "--channel", str(quick), "--since", "2026-07-01"]) == 0
+
+    # The feed is read again, and the channel is left as it was, which a plain poll of one channel does not do.
+    assert site.asked.count("/quick/feed.xml") == 2
+    assert one(db, "SELECT last_polled_at, last_ok_at FROM channel WHERE id = %s", quick) == before
+    assert count(db, "fetch") == 2
+
+    # A date alone polls nothing: the channels are chosen by hand. And a date must read as one.
+    for wrong in (["--since", "2026-07-01"], ["--now", "--since", "2026-07-01"], ["--channel", str(quick), "--since", "the first of July"]):
+        with pytest.raises(SystemExit):
+            main(["fetch", *wrong])
+    assert site.asked.count("/quick/feed.xml") == 2

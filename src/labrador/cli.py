@@ -27,6 +27,12 @@ def _settings():
     return settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
 
 
+def _a_time(text: str) -> datetime:
+    """A date or a time as typed, in UTC when it names no zone."""
+    time = datetime.fromisoformat(text)
+    return time if time.tzinfo else time.replace(tzinfo=timezone.utc)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="labrador")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -40,7 +46,13 @@ def main(argv=None) -> int:
     how = fetching.add_mutually_exclusive_group()
     how.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     how.add_argument("--now", action="store_true", help="poll every channel that is on, due or not")
-    how.add_argument("--channel", type=int, help="poll this one channel, by its number, due or not")
+    how.add_argument("--channel", type=int, nargs="+", help="poll these channels, by their numbers, due or not")
+    fetching.add_argument(
+        "--since",
+        type=_a_time,
+        help="with --channel, a poll for a case: the channels are read again as a first poll that starts"
+        " at this date, such as 2026-08-27. It leaves the channels as they were, and X and watched pages alone",
+    )
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -62,6 +74,8 @@ def main(argv=None) -> int:
     checking = commands.add_parser("check", help="read this environment and say what is wrong. It changes nothing")
     checking.add_argument("--commit", required=True, help="the commit that was pushed or shipped")
     args = parser.parse_args(argv)
+    if args.command == "fetch" and args.since and not args.channel:
+        parser.error("--since needs --channel: a poll for a case reads chosen channels")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     # httpx logs every request at INFO. The polls' own lines are enough.
@@ -117,7 +131,9 @@ def main(argv=None) -> int:
     elif args.command == "fetch":
         started_by = "timer" if args.timer else "person"
         try:
-            ran = run(dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel)
+            ran = run(
+                dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel, since=args.since
+            )
         except CantPoll as error:
             print(f"fetch: {error}", file=sys.stderr)
             return 1

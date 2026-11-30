@@ -378,3 +378,26 @@ def test_an_address_that_dropped_out_of_the_sitemap_for_a_day_is_not_new_when_it
 
     assert keys(db) == ["https://lab.example/news/new"]
     assert net.asked("https://lab.example/news/old-undated") == 0
+
+
+def test_a_poll_for_a_case_takes_what_changed_inside_its_window_though_the_sitemap_listed_it_before(db, dsn):
+    channel = sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    week = Settings(first_poll_days=7, retry_waits_seconds=[])
+    pages(net, "/news/new", head='<meta property="article:published_time" content="2026-11-27T10:00:00+00:00">')
+    pages(net, "/news/september", head='<meta property="article:published_time" content="2026-09-10T15:00:00+00:00">')
+    net.put(SITEMAP, urlset(url("/news/new", "2026-11-28"), url("/news/september", "2026-09-10T15:30:00Z")), type="application/xml")
+    # The regular first poll reaches back a week, and remembers both addresses.
+    run(dsn, week, transport=net.transport, clock=clock)
+    assert keys(db) == ["https://lab.example/news/new"]
+    remembered = one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]
+
+    clock.forward(hours=1)
+    run(dsn, week, transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 9, 1, tzinfo=UTC))
+
+    # The page from September is inside the case's window, so it is read and stored, as found on a first poll.
+    assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/september"]
+    september = one(db, "SELECT i.published_at, s.first_poll FROM item i JOIN sighting s ON s.item_id = i.id WHERE i.key LIKE %s", "%september")
+    assert (september["published_at"], september["first_poll"]) == (datetime(2026, 9, 10, 15, 0, tzinfo=UTC), True)
+    # What the channel remembers for its regular polls is as it was.
+    assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == remembered
