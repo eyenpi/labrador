@@ -42,11 +42,11 @@ def poll(poll: Poll) -> Result:
             releases = _in_window(poll, f"repos/{full_name}/releases", "published_at")
             found += [_release(full_name, release, of_first_poll) for release in releases]
             unfinished.discard(full_name)
-        except (KeyRefused, HostLeft) as stop:
-            if isinstance(stop, KeyRefused):
-                raise
+        except KeyRefused:
+            raise
+        except HostLeft as host_left:
             # The listing was read, so the poll is fine and keeps what it read.
-            left = f"{stop}, and {len(repos) - position} repositories wait for the next poll"
+            left = f"{host_left}, and {len(repos) - position} repositories wait for the next poll"
             if poll.first:
                 unfinished |= {later["full_name"] for later in repos[position:]}
             break

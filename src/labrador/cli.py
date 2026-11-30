@@ -22,6 +22,11 @@ from labrador.status_page import make_server
 from labrador.timer import calendar
 
 
+def _settings():
+    """The settings of this environment, from the file LABRADOR_SETTINGS names."""
+    return settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="labrador")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -57,16 +62,18 @@ def main(argv=None) -> int:
     # httpx logs every request at INFO. The polls' own lines are enough.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if args.command == "timer":
-        print(calendar(settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
+        print(calendar(_settings()))
         return 0
     if args.command == "setting":
-        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+        loaded = _settings()
         if args.name not in type(loaded).model_fields:
             print(f"setting: there is no setting named {args.name}", file=sys.stderr)
             return 1
         print(getattr(loaded, args.name))
         return 0
     dsn = os.environ["DATABASE_URL"]
+    # The commit this program was built from. The image carries it.
+    commit = os.environ.get("LABRADOR_COMMIT", "unknown")
 
     if args.command in ("add-org", "add-person", "add-channel", "pause", "resume"):
         try:
@@ -101,46 +108,33 @@ def main(argv=None) -> int:
             print(f"known: {error}", file=sys.stderr)
             return 1
     elif args.command == "fetch":
-        ran = run(
-            dsn,
-            settings.load(Path(os.environ["LABRADOR_SETTINGS"])),
-            started_by="timer" if args.timer else "person",
-            commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
-        )
+        ran = run(dsn, _settings(), started_by="timer" if args.timer else "person", commit=commit)
         if not ran:
             print("Another run holds the lock. Nothing done.")
     elif args.command == "check":
-        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
-        running = os.environ.get("LABRADOR_COMMIT", "unknown")
+        loaded = _settings()
         # The open problems are printed either way.
         now = datetime.now(timezone.utc)
-        print(report(dsn, loaded, commit=running, now=now))
-        reasons = wrong(dsn, loaded, running=running, expected=args.commit, now=now)
+        print(report(dsn, loaded, commit=commit, now=now))
+        reasons = wrong(dsn, loaded, running=commit, expected=args.commit, now=now)
         for reason in reasons:
             print(f"check: {reason}")
         print("check: failed" if reasons else "check: passed")
         return 1 if reasons else 0
     elif args.command == "serve":
-        loaded = settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
+        loaded = _settings()
         make_server(
             dsn,
             loaded,
-            commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
+            commit=commit,
             password=os.environ.get("STATUS_PASSWORD", ""),
             port=loaded.status_port,
             now=lambda: datetime.now(timezone.utc),
         ).serve_forever()
     elif args.command == "evaluate":
-        print(evaluate.report(dsn, settings.load(Path(os.environ["LABRADOR_SETTINGS"]))))
+        print(evaluate.report(dsn, _settings()))
     elif args.command == "status":
-        print(
-            report(
-                dsn,
-                settings.load(Path(os.environ["LABRADOR_SETTINGS"])),
-                commit=os.environ.get("LABRADOR_COMMIT", "unknown"),
-                now=datetime.now(timezone.utc),
-            )
-        )
+        print(report(dsn, _settings(), commit=commit, now=datetime.now(timezone.utc)))
     return 0
 
 
