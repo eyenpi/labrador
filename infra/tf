@@ -19,11 +19,16 @@ case "$part" in
         # The address the budget's email goes to. It is read from the keys file for this run
         # only, and Terraform hides it as a sensitive value.
         file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
-        email=$(grep -E '^BUDGET_EMAIL=' "$file" 2>/dev/null | head -1 | cut -d= -f2- || true)
-        email=${email#[\"\']}
-        email=${email%[\"\']}
-        [ -n "$email" ] || { echo "infra/tf: BUDGET_EMAIL is not in $file" >&2; exit 1; }
+        email=$(grep -E '^BUDGET_EMAIL=' "$file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)
+        email=$(echo "$email" | sed -E "s/^[[:space:]]*[\"']?//; s/[\"']?[[:space:]]*$//")
+        # One address and nothing else, so that a stray character can't reach an error message.
+        if ! echo "$email" | grep -qE '^[^[:space:]@"'\'']+@[^[:space:]@"'\'']+\.[^[:space:]@"'\'']+$'; then
+            echo "infra/tf: BUDGET_EMAIL in $file is missing or is not one email address" >&2
+            exit 1
+        fi
         export TF_VAR_budget_email="$email"
+        # Terraform's debug log would print the address.
+        unset TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_LOG_PATH
         ;;
     dev | prod) dir=env; vars=(-var-file="../$part.tfvars") ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
