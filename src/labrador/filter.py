@@ -17,7 +17,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from labrador import problems
-from labrador.cases import TIMED, item_time
+from labrador.cases import TIMED, item_time, window_of
+from labrador.keys import forms, item_key
 from labrador.clock import Clock
 from labrador.jev import Busy, Failed, Jev, KeyRefused
 from labrador.questions import EFFECTS, load
@@ -133,11 +134,12 @@ def waiting(conn, settings, questions, seen_before=None) -> list[int]:
     )]
 
 
-def run(dsn, settings, *, key, transport=None, clock=None, questions=None) -> bool:
+def run(dsn, settings, *, key, transport=None, clock=None, questions=None, only=None) -> bool:
     """One run of the filter: every item with no result under the current versions, oldest first.
 
     False when another run holds the lock, and then nothing is done. Each result is written
-    as soon as it is decided, so a run that stops in the middle loses nothing.
+    as soon as it is decided, so a run that stops in the middle loses nothing. With only, the
+    numbers of items, it takes those of them that wait and no other.
     """
     clock = clock or Clock()
     questions = questions or load()
@@ -148,7 +150,7 @@ def run(dsn, settings, *, key, transport=None, clock=None, questions=None) -> bo
             log.info("filter: off in the settings")
             return True
         conn.execute("SET TIME ZONE 'UTC'")
-        Run(conn, settings, key, transport, clock, questions).go()
+        Run(conn, settings, key, transport, clock, questions).go(only)
     return True
 
 
@@ -161,8 +163,11 @@ class Run:
         self.written = Counter()
         self.tokens = 0
 
-    def go(self):
+    def go(self, only=None):
         todo_ids = waiting(self.conn, self.settings, self.questions)
+        if only is not None:
+            only = set(only)
+            todo_ids = [n for n in todo_ids if n in only]
         if not todo_ids:
             log.info("filter: no item waits")
             return
@@ -198,16 +203,7 @@ class Run:
         return items
 
     def _stored_answers(self, todo) -> dict:
-        """Answers Jev gave before for the same questions, model and text, by item. A changed bar uses them again."""
-        return {
-            row["item_id"]: {name: Decimal(str(value)) for name, value in row["answers"].items()}
-            for row in self.conn.execute(
-                "SELECT DISTINCT ON (item_id) item_id, answers FROM filter_result"
-                " WHERE item_id = ANY(%s) AND questions = %s AND model = %s AND answers IS NOT NULL"
-                " AND (settings->>'words_to_jev')::int = %s ORDER BY item_id, id DESC",
-                (todo, self.version.questions, self.version.model, self.settings.words_to_jev),
-            )
-        }
+        return stored_answers(self.conn, todo, self.version, self.settings)
 
     def _decide_all(self, todo, firsts, stored):
         settings = self.settings
@@ -338,3 +334,86 @@ class Run:
                 what=f"Jev has given no answer since {since:%Y-%m-%d %H:%M UTC}.",
                 to_try="Look at TypeSafe's status page. The items wait, and the filter starts again by itself when Jev answers.",
             )
+
+
+def stored_answers(conn, numbers, version, settings) -> dict:
+    """Answers Jev gave before for the same questions, model and words of text, by item number."""
+    return {
+        row["item_id"]: {name: Decimal(str(value)) for name, value in row["answers"].items()}
+        for row in conn.execute(
+            "SELECT DISTINCT ON (item_id) item_id, answers FROM filter_result"
+            " WHERE item_id = ANY(%s) AND questions = %s AND model = %s AND answers IS NOT NULL"
+            " AND (settings->>'words_to_jev')::int = %s ORDER BY item_id, id DESC",
+            (list(numbers), version.questions, version.model, settings.words_to_jev),
+        )
+    }
+
+
+def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions=None) -> tuple[list[str], bool]:
+    """The filter on a case: its items only, as 0-overview.md says what a case holds.
+
+    Jev's stored answers are used again. An item of the case with no answers yet goes through
+    the regular run first, which asks Jev and keeps the answers, as it would at the next hour.
+    Then code decides again, with repeats looked for among the case's items only, and nothing
+    is written for the case. Returns the lines to print, and whether every event was kept.
+    """
+    questions = questions or load()
+    version = Versions.of(settings, questions)
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute("SET TIME ZONE 'UTC'")
+        case = conn.execute('SELECT * FROM "case" WHERE id = %s', (number,)).fetchone()
+        if case is None:
+            return [f"There is no case {number}."], False
+        events = conn.execute("SELECT * FROM case_event WHERE case_id = %s ORDER BY id", (number,)).fetchall()
+        window = window_of(case, events)
+        channels = sorted({event["channel_id"] for event in events if event["channel_id"]})
+        inside = {}
+        for row in conn.execute(
+            TIMED.replace("FROM item i", ", i.first_seen_at AS seen FROM item i")
+            + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
+            (channels,),
+        ):
+            timed = item_time(row, window.named.get(row["key"]))
+            if timed and window.holds(timed[0]):
+                inside[row["id"]] = {**row, "when": timed[0], "first_item": None}
+    run(dsn, settings, key=key, transport=transport, clock=clock, questions=questions, only=list(inside))
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        for row in conn.execute(
+            "SELECT id, address, title, text, record FROM item WHERE id = ANY(%s)", (list(inside),)
+        ):
+            inside[row["id"]].update(row)
+        answers = stored_answers(conn, inside, version, settings)
+        # An item Jev was not asked about has its regular result's reason: nothing to read, or
+        # could not be filtered. With no result at all, it still waits for Jev.
+        regular = {
+            row["item_id"]: row["reason"]
+            for row in conn.execute(
+                "SELECT DISTINCT ON (item_id) item_id, reason FROM filter_result WHERE item_id = ANY(%s)"
+                " AND questions = %s AND model = %s ORDER BY item_id, id DESC",
+                (list(inside), version.questions, version.model),
+            )
+        }
+    firsts = first_items(list(inside), inside, settings)
+    decided, lines = {}, []
+    for item in sorted(inside.values(), key=lambda i: (i["when"], i["id"])):
+        if item["id"] in answers:
+            decision = decide(answers[item["id"]], settings, firsts.get(item["id"]))
+        elif regular.get(item["id"]) in (NOTHING_TO_READ, COULD_NOT):
+            reason = regular[item["id"]]
+            decision = Decision(reason.split(":")[0], reason, None)
+        else:
+            decision = Decision("waits", "waits: Jev has given no answer for it yet", None)
+        decided[item["id"]] = decision
+        lines.append(f"{item['when']:%Y-%m-%d %H:%M} UTC  {decision.reason}  item {item['id']}, {item['title'] or item['key']}")
+    by_key = {form: n for n, item in inside.items() for form in forms(item["key"])}
+    missed = []
+    for event in events:
+        if not (event["address"] and event["channel_id"]):
+            continue
+        held = next((by_key[k] for k in forms(item_key(event["address"])) if k in by_key), None)
+        if held is None:
+            missed.append(f"{event['what']}, not held inside the window")
+        elif decided[held].result != "kept":
+            missed.append(f"{event['what']}, {decided[held].reason}")
+    lines.append(f"Every event of case {number} was kept." if not missed else f"Not kept: {'; '.join(missed)}.")
+    return lines, not missed

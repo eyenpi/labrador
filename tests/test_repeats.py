@@ -105,3 +105,11 @@ def test_a_link_to_an_item_that_only_may_be_a_repeat_names_that_item():
                 item(2, "https://lab.example/b", f"See {POST}", days=1),
                 item(3, "c", "See https://lab.example/b", days=2))
     assert found == {2: (1, "link"), 3: (2, "link")}
+
+
+def test_a_post_whose_record_has_links_in_another_shape_is_read_without_them():
+    # A record keeps what X sent. A shape the filter does not know gives no link, and stops nothing.
+    first = item(1, POST, "Lab One ships Model Two.")
+    for odd in ({"data": {"entities": {"urls": "https://lab.example"}}}, {"data": {"entities": {"urls": [POST]}}},
+                {"data": "text"}, {"data": {"entities": None}}):
+        assert run([2], first, item(2, "x:post:9", "New model", days=1, record=odd)) == {}

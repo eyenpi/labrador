@@ -30,9 +30,12 @@ def links(item) -> set[str]:
     links, a page links to the site's other pages in its menus and lists."""
     found = set(URL.findall(item["text"] or ""))
     data = (item["record"] or {}).get("data") if item["key"].startswith("x:post:") else None
-    if isinstance(data, dict):
-        for url in (data.get("entities") or {}).get("urls") or []:
-            found.add(url.get("unwound_url") or url.get("expanded_url") or "")
+    entities = data.get("entities") if isinstance(data, dict) else None
+    urls = entities.get("urls") if isinstance(entities, dict) else None
+    for url in urls if isinstance(urls, list) else []:
+        # A record keeps what X sent. A link in a shape we do not know is left out, and stops nothing.
+        if isinstance(url, dict):
+            found.add(str(url.get("unwound_url") or url.get("expanded_url") or ""))
     keys = set()
     for address in found:
         address = address.rstrip(".,;:!?")

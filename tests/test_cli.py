@@ -129,3 +129,9 @@ def test_filter_from_the_command_line_does_nothing_when_it_is_off(server, tmp_pa
     with caplog.at_level("INFO", logger="labrador"):
         assert main(["filter"]) == 0
     assert "filter: off in the settings" in caplog.text
+
+
+def test_filter_on_a_case_from_the_command_line_prints_its_lines_and_fails_when_an_event_was_not_kept(server, capsys):
+    main(["migrate"])
+    assert main(["filter", "--case", "9"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "There is no case 9."

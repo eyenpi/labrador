@@ -18,7 +18,7 @@ from labrador import register
 from labrador.check import wrong
 from labrador.run import CantPoll, run
 from labrador.seed import SeedError, cases, known, seed
-from labrador.status import report
+from labrador.status import plain, report
 from labrador.status_page import make_server
 from labrador.timer import calendar
 
@@ -51,8 +51,14 @@ def main(argv=None) -> int:
         " starts where its window starts. It takes only what lies inside the window, and leaves the channels as"
         " they were. It leaves X, watched pages and listing pages alone",
     )
-    commands.add_parser(
+    filtering = commands.add_parser(
         "filter", help="one run of the filter: every item with no result under the current versions, oldest first"
+    )
+    filtering.add_argument(
+        "--case",
+        type=int,
+        help="the filter on a case, by its number: its items only, from Jev's stored answers. It prints each"
+        " item's result and whether every event of the case was kept, and writes nothing for the case",
     )
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
@@ -78,6 +84,9 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     # httpx logs every request at INFO. The polls' own lines are enough.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # The same for TypeSafe's library and the HTTP library under it. The filter logs one line a run.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    logging.getLogger("typesafe_sdk").setLevel(logging.WARNING)
     if args.command == "timer":
         print(calendar(_settings()))
         return 0
@@ -146,7 +155,12 @@ def main(argv=None) -> int:
             print("Another run holds the lock. Nothing done.")
     elif args.command == "filter":
         # The key is read from the environment and handed on, never printed.
-        if not labrador_filter.run(dsn, _settings(), key=os.environ.get("TYPESAFE_API_KEY")):
+        key = os.environ.get("TYPESAFE_API_KEY")
+        if args.case is not None:
+            lines, every = labrador_filter.on_case(dsn, _settings(), args.case, key=key)
+            print("\n".join(plain(line) for line in lines))
+            return 0 if every else 1
+        if not labrador_filter.run(dsn, _settings(), key=key):
             print("Another run of the filter holds the lock. Nothing done.")
     elif args.command == "check":
         loaded = _settings()
