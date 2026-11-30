@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.http import FetchError, Fetcher
-from labrador.keys import item_key
+from labrador.keys import ARXIV_DOI, item_key
 from labrador.poll import NothingFound, Poll
 from labrador.status import numbered, plain
 
@@ -92,10 +92,13 @@ def _on(published: datetime, date_only: bool, day: date) -> bool:
 
 
 def _forms(key: str) -> list[str]:
-    """A key as written, and a web key also with www. the other way round.
+    """A key as written, and the other key the same thing can be stored under.
 
     The key of a web page keeps www., and the list may write an address either way.
     """
+    if key.startswith("arxiv:"):
+        # A paper that OpenAlex knows only by the DOI arXiv gave it is keyed by that DOI.
+        return [key, "doi:" + ARXIV_DOI + key.removeprefix("arxiv:").lower()]
     if key.startswith("https://www."):
         return [key, "https://" + key.removeprefix("https://www.")]
     if key.startswith("https://"):
@@ -170,10 +173,12 @@ def _known(conn, settings, now) -> list[str]:
                 for c in changes
                 if not c["first_poll"] and (not day or c["first_seen_at"] >= _starts(day))
             ]
-            in_time = later and (not day or later[0] < _ends(day) + timedelta(days=settings.read_every_days.page))
-            if day and day < polled:
+            if not day:
+                why = "The list gives no date, so no change to it can be told to be the event."
+            elif _ends(day) <= changes[0]["first_seen_at"]:
+                # The date had ended everywhere before the page was first read.
                 why = "A watched page has no past before its first poll."
-            elif in_time:
+            elif later and later[0] < _ends(day) + timedelta(days=settings.read_every_days.page):
                 no_date.append(
                     f"{name} A change to a watched page, first seen {later[0].date()}."
                     " A watched page gives no published time."
@@ -184,8 +189,6 @@ def _known(conn, settings, now) -> list[str]:
                     f"The first change stored after the event's date was seen on {later[0].date()},"
                     " more than one read interval after it."
                 )
-            elif not day:
-                why = "No change to it was stored after that."
             else:
                 why = "No change to it was stored on or after the event's date."
             missed.append(f"{name} Its address is a watched page, first polled {polled}. {why}")
@@ -257,9 +260,9 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
         for key, one in dated.items():
             if key in stored:
                 continue
-            # No poll has had the chance to find it yet. A date with no time may be any
-            # hour of its day, so the day of the last poll counts too.
-            if one.published.date() >= last_ok.date() if one.date_only else one.published > last_ok:
+            # No poll has had the chance to find it yet. A date with no time may be any hour
+            # of its day in any zone, so it counts until that day has ended everywhere.
+            if (_ends(one.published.date()) if one.date_only else one.published) > last_ok:
                 since += 1
                 continue
             waits = ". It waits for another try" if key in waiting else ""
@@ -457,9 +460,9 @@ def _parsed(conn, settings) -> list[str]:
             conn,
             settings,
             "SELECT c.connector, count(DISTINCT i.id) AS items,"
-            " count(DISTINCT i.id) FILTER (WHERE i.text IS NULL) AS no_text,"
+            " count(DISTINCT i.id) FILTER (WHERE i.text IS NULL OR i.text = '') AS no_text,"
             # An error beside a text says the text is only what the listing gave.
-            " count(DISTINCT i.id) FILTER (WHERE i.text IS NOT NULL AND i.error IS NOT NULL) AS summary,"
+            " count(DISTINCT i.id) FILTER (WHERE i.text <> '' AND i.error IS NOT NULL) AS summary,"
             " count(DISTINCT i.id) FILTER (WHERE i.published_at IS NULL) AS no_time"
             " FROM item i JOIN sighting s ON s.item_id = i.id JOIN channel c ON c.id = s.channel_id"
             " GROUP BY c.connector",
@@ -471,22 +474,27 @@ def _parsed(conn, settings) -> list[str]:
 
 
 def _runs(conn, settings, now) -> list[str]:
-    """The runs of the last hours: who started them, and the longest wait between two by the timer."""
+    """The runs of the last hours: who started them, and the longest time the timer started none.
+
+    That time ends at a start by the timer inside those hours, or now.
+    """
     hours = settings.evaluate_feed_hours
     runs = conn.execute(
         "SELECT count(*) FILTER (WHERE started_by = 'timer') AS timer,"
         " count(*) FILTER (WHERE started_by = 'person') AS person,"
         " count(*) FILTER (WHERE ended_at IS NULL) AS unfinished,"
-        " max(gap) FILTER (WHERE started_by = 'timer') AS longest"
+        " max(gap) FILTER (WHERE started_by = 'timer') AS longest,"
+        " max(started_at) FILTER (WHERE started_by = 'timer') AS last"
+        # The time before a run reaches back to the start before it, also when that one is older than the hours.
         " FROM (SELECT *, started_at - lag(started_at) OVER (PARTITION BY started_by ORDER BY started_at) AS gap"
-        "       FROM run WHERE started_at >= %s) r",
+        "       FROM run) r WHERE started_at >= %s",
         (now - timedelta(hours=hours),),
     ).fetchone()
-    between = (
-        f"The longest time between two starts by the timer: {_hours(runs['longest'])}."
-        if runs["longest"]
-        else "The timer has not started two runs in that time."
-    )
+    if runs["timer"]:
+        longest = max(runs["longest"] or timedelta(0), now - runs["last"])
+        between = f"The longest time with no start by the timer: {_hours(longest)}."
+    else:
+        between = "The timer has started no run in that time."
     unfinished = runs["unfinished"]
     not_done = f" {numbered(unfinished, 'run')} {'has' if unfinished == 1 else 'have'} not finished." if unfinished else ""
     return [

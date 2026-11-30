@@ -352,6 +352,8 @@ def test_items_with_no_text_and_items_with_no_published_time_for_each_connector(
     # A page the parser got nothing from is stored with its listing's summary and the reason.
     stored(db, feed, "https://lab.example/news/summary", hours(1), text="Short summary.", error="no article text")
     stored(db, github, "gh:repo:lab-one/tool", hours(1), text=None)
+    # A release with empty notes has no text either.
+    stored(db, github, "gh:release:lab-one/tool@v1", hours(1), text="")
 
     text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
 
@@ -361,7 +363,7 @@ def test_items_with_no_text_and_items_with_no_published_time_for_each_connector(
         "  web: 5 items, 2 with no text, 1 with only its listing's summary, 2 with no published time",
         "  page: no items",
         "  openalex: no items",
-        "  github: 1 item, 1 with no text, 0 with only its listing's summary, 0 with no published time",
+        "  github: 2 items, 2 with no text, 0 with only its listing's summary, 0 with no published time",
         "  huggingface: no items",
     ]
 
@@ -375,6 +377,8 @@ def test_a_known_event_is_found_under_the_key_its_connector_gives(db, dsn, seed_
     stored(db, models, "hf:Lab-One/Model-Seven", day(11, 28, 6))
     code = add_channel(db, "github", "org/lab-one")
     stored(db, code, "gh:repo:lab-one/tool", day(11, 20, 9))
+    # A paper OpenAlex knows only by the DOI arXiv gave it is keyed by that DOI.
+    stored(db, papers, "doi:10.48550/arxiv.2611.00005", day(11, 28), date_only=True)
     stored(db, add_web_channel(db, FEED), "https://lab.example/news/tool", day(11, 27, 9))
     (seed_folder / "known_items.csv").write_text(
         "list,event,title,date,primary_address,other_addresses\n"
@@ -384,13 +388,14 @@ def test_a_known_event_is_found_under_the_key_its_connector_gives(db, dsn, seed_
         "engineering,E3,Lab One opens a model,2026-11-28,https://huggingface.co/lab-one/model-seven,\n"
         # The primary source decides, not a later address that happens to be spelled as stored.
         "engineering,E4,Lab One opens a tool,2026-11-20,https://github.com/Lab-One/Tool,https://lab.example/news/tool\n"
+        "engineering,E5,Lab One writes a third paper,2026-11-28,https://arxiv.org/abs/2611.00005,\n"
     )
     known(dsn, seed_folder)
 
     text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
 
     assert section(text, "Known events found") == [
-        "Known events found: 4 of 4, 3 with the right published date",
+        "Known events found: 5 of 5, 4 with the right published date",
         "  Whether we catch what we know matters. Every miss gets a reason.",
         "  A published time is right when it falls on the list's date in some time zone.",
         "  Found with another published date:",
@@ -408,6 +413,10 @@ def test_a_known_event_on_a_watched_page_is_found_only_by_a_change_stored_since_
     stored(db, notes, "https://lab.example/docs/release-notes#2026-11-28T12:00:00Z", None, seen=day(11, 28, 12))
     stored(db, models, "https://lab.example/docs/models#2026-11-01T12:00:00Z", None, first_poll=True, seen=day(11, 1, 12))
     stored(db, feed, "https://lab.example/news/models", day(11, 27, 9))
+    # A page first polled at one in the morning of the 11th, UTC, and changed three hours later.
+    pricing = add_channel(db, "page", "https://lab.example/pricing")
+    stored(db, pricing, "https://lab.example/pricing#2026-11-11T01:00:00Z", None, first_poll=True, seen=day(11, 11, 1))
+    stored(db, pricing, "https://lab.example/pricing#2026-11-11T04:00:00Z", None, seen=day(11, 11, 4))
     (seed_folder / "known_items.csv").write_text(
         "list,event,title,date,primary_address,other_addresses\n"
         "engineering,E1,Lab One changes its API,2026-11-28,https://lab.example/docs/release-notes,\n"
@@ -420,13 +429,17 @@ def test_a_known_event_on_a_watched_page_is_found_only_by_a_change_stored_since_
         # Nor is a change that came long after it, or after an event from before the first poll.
         "engineering,E6,Lab One removes a model,2026-11-10,https://lab.example/docs/release-notes,\n"
         "engineering,E7,Lab One writes its first notes,2026-09-15,https://lab.example/docs/release-notes,\n"
+        # The 10th had not ended everywhere when the page was first polled, so the change may be the event.
+        "engineering,E8,Lab One changes its prices,2026-11-10,https://lab.example/pricing,\n"
+        # With no date, no change can be told to be the event.
+        "engineering,E9,Lab One changes its prices again,,https://lab.example/pricing,\n"
     )
     known(dsn, seed_folder)
 
     text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
 
     assert section(text, "Known events found") == [
-        "Known events found: 2 of 7, 1 with the right published date",
+        "Known events found: 3 of 9, 1 with the right published date",
         "  Whether we catch what we know matters. Every miss gets a reason.",
         "  A published time is right when it falls on the list's date in some time zone.",
         "  Missed:",
@@ -441,9 +454,13 @@ def test_a_known_event_on_a_watched_page_is_found_only_by_a_change_stored_since_
         " more than one read interval after it.",
         '    engineering E7, 2026-09-15, "Lab One writes its first notes". Its address is a watched page, first polled'
         " 2026-11-01. A watched page has no past before its first poll.",
+        '    engineering E9, no date, "Lab One changes its prices again". Its address is a watched page, first polled'
+        " 2026-11-11. The list gives no date, so no change to it can be told to be the event.",
         "  Found with no date to compare:",
         '    engineering E1, 2026-11-28, "Lab One changes its API". A change to a watched page, first seen'
         " 2026-11-28. A watched page gives no published time.",
+        '    engineering E8, 2026-11-10, "Lab One changes its prices". A change to a watched page, first seen'
+        " 2026-11-11. A watched page gives no published time.",
     ]
 
 
@@ -510,7 +527,7 @@ def test_the_runs_of_the_last_48_hours_show_whether_the_timer_runs_with_no_help(
 
     assert section(text, "Runs over the last") == [
         "Runs over the last 48 hours: 5 started by the timer, 1 by a person",
-        "  Whether the timer runs with no help. The longest time between two starts by the timer: 34.0 hours."
+        "  Whether the timer runs with no help. The longest time with no start by the timer: 34.0 hours."
         " 1 run has not finished.",
     ]
     # The 48 hours is the same setting as for the feeds.
@@ -523,5 +540,45 @@ def test_with_fewer_than_two_runs_by_the_timer_there_is_no_time_between_them(db,
 
     assert section(text, "Runs over the last") == [
         "Runs over the last 48 hours: 0 started by the timer, 0 by a person",
-        "  Whether the timer runs with no help. The timer has not started two runs in that time.",
+        "  Whether the timer runs with no help. The timer has started no run in that time.",
+    ]
+
+
+def test_a_timer_that_stopped_shows_in_the_time_since_its_last_start(db, dsn):
+    # The timer ran every hour, and stopped forty hours ago.
+    for ago in range(40, 48):
+        db.execute(
+            "INSERT INTO run (started_at, ended_at, started_by, commit) VALUES (%s, %s, 'timer', '3f2c1ab')",
+            (NOON - timedelta(hours=ago), NOON - timedelta(hours=ago)),
+        )
+
+    text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
+
+    assert section(text, "Runs over the last") == [
+        "Runs over the last 48 hours: 8 started by the timer, 0 by a person",
+        "  Whether the timer runs with no help. The longest time with no start by the timer: 40.0 hours.",
+    ]
+
+
+def test_a_feed_entry_dated_the_day_before_an_early_poll_may_have_come_after_it(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(day(11, 29, 1))
+    lab(net, post(net, "/news/stored", "Stored", "Sat, 28 Nov 2026 20:00:00 GMT"))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    # The 28th had not ended everywhere when the poll ran at one in the morning, UTC.
+    clock.forward(hours=3)
+    lab(
+        net,
+        post(net, "/news/stored", "Stored", "Sat, 28 Nov 2026 20:00:00 GMT"),
+        post(net, "/news/dated", "A date and no time", "2026-11-28"),
+        post(net, "/news/older", "A day too old to be new", "2026-11-27"),
+    )
+
+    four_days = Settings(retry_waits_seconds=[], evaluate_feed_hours=96)
+    text = report(dsn, four_days, clock=clock, transport=net.transport)
+
+    assert section(text, "Feeds over the last")[2:] == [
+        "  https://lab.example/feed.xml: 2 published, 1 stored",
+        "    Missing https://lab.example/news/older, published 2026-11-27 00:00 UTC",
+        "    Not counted: 1 published since the last poll that worked",
     ]
