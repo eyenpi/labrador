@@ -8,7 +8,7 @@ from labrador.evaluate import report
 from labrador.run import run
 from labrador.seed import cases, known
 from labrador.settings import ReadEvery, Settings
-from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, answer, count, entry, lab, post, rss
+from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
 
 
 def section(text, title):
@@ -665,7 +665,6 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/undated,web,https://lab.example/feed.xml,A post with no time\n"
         "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/summary,web,https://lab.example/feed.xml,A post we could not read\n"
         "7,2026-11-12T09:00:00Z,the page,https://lab.example/news/elsewhere,web,https://lab.example/sitemap.xml,A post only another channel found\n"
-        "7,2026-11-12,the press,,web,https://gone.example/feed.xml,A post on a channel that is not in the register\n"
         "7,2026-11-12,the press,,x,LabOne,A post on X\n"
     )
     add_channel(db, "x", "LabOne")
@@ -690,8 +689,6 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "      Held, with only its listing's summary. Its time is 2026-11-12 09:00 UTC, its published time. Inside the window.",
         "    2026-11-12 09:00 UTC. A post only another channel found",
         "      Held through another channel, not through its own, web https://lab.example/sitemap.xml.",
-        "    2026-11-12. A post on a channel that is not in the register",
-        "      Not held. Its channel, web https://gone.example/feed.xml, is not in the register.",
         "    2026-11-12. A post on X",
         "      Not held. Its channel, x LabOne, reads x, which is switched off in the settings.",
         "  Items in the window: 3.",
@@ -700,7 +697,7 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
 
 
 def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can_run(db, dsn, seed_folder):
-    feed = add_web_channel(db, FEED)
+    add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(
         net,
@@ -722,13 +719,12 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
     assert before[-3:] == ["      Not held.", "  Items in the window: 0.", "  Can run: no. 1 of its 1 event on channels that are on is not ready."]
 
     clock.forward(hours=1)
-    since = day(7, 27)
-    run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
-    # One more poll for the case fails, after a regular poll that worked. It is no part of
-    # the channel's regular polls.
-    net.put_all(FEED, [net.answers[FEED], answer(status=404)])
-    run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
-    lab(net, post(net, "/news/new-model"))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock, case=3)
+    # One more poll for the case fails. It is no part of the channel's regular polls.
+    feed_as_it_was = net.answers[FEED]
+    net.put(FEED, status=404)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock, case=3)
+    net.answers[FEED] = feed_as_it_was
 
     text = report(dsn, ONE_TRY, clock=clock, transport=net.transport)
 
@@ -738,9 +734,33 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
         " characters of text. Its time is 2026-08-01 09:00 UTC, its published time. Inside the window."
     )
     assert block[-2:] == ["  Items in the window: 1.", "  Can run: yes."]
-    # Three regular polls worked: the first, and one before each poll for the case.
-    assert "  web: 0 of 3 (0.0%)" in section(text, "Polls that failed")
-    assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 0." in section(
+    # The one regular poll worked. The polls for the case are not counted with it.
+    assert "  web: 0 of 1 (0.0%)" in section(text, "Polls that failed")
+    assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 1." in section(
         text, "Items added by a second poll"
     )
     assert [r["status"] for r in db.execute('SELECT status FROM "fetch" WHERE case_from IS NOT NULL ORDER BY id')] == ["ok", "failed"]
+
+
+def test_the_time_a_case_gives_by_hand_counts_however_by_hand_is_written(db, dsn, seed_folder):
+    feed = add_web_channel(db, FEED)
+    stored(db, feed, "https://lab.example/news/essay", None, first_poll=True)
+    (seed_folder / "cases.csv").write_text(
+        "case,title,fact,fact_time,start,end,must_name,kind,sure\n"
+        "8,A case with a time given by hand,A fact.,2026-11-16T14:30:00Z,2026-11-09T00:00:00Z,,,came from,solid\n"
+    )
+    (seed_folder / "case_events.csv").write_text(
+        "case,time,time_from,address,connector,channel,what\n"
+        "8,2026-11-14T16:20:07Z,By hand: a made-up archive,https://lab.example/news/essay,web,https://lab.example/feed.xml,An essay\n"
+    )
+    cases(dsn, seed_folder)
+
+    block = case_blocks(report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport))[8]
+
+    assert block[2:] == [
+        "  Its events:",
+        "    2026-11-14 16:20 UTC. An essay",
+        "      Held, with 13 characters of text. Its time is 2026-11-14 16:20 UTC, given by the case. Inside the window.",
+        "  Items in the window: 1.",
+        "  Can run: yes.",
+    ]

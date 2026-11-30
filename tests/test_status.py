@@ -1,11 +1,11 @@
 """The status command: the version that is running, and the open problems first."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from labrador.run import run
 from labrador.settings import Settings
 from labrador.status import report
-from tests.made_up import FEED, NOON, Clock, Net, add_channel, add_web_channel, lab, post
+from tests.made_up import FEED, NOON, UTC, Clock, Net, add_case, add_channel, add_web_channel, lab, post
 
 ONE_TRY = Settings(retry_waits_seconds=[], failures_before_problem=2)
 
@@ -25,6 +25,20 @@ def test_status_says_so_when_no_problem_is_open(db, dsn):
     assert "No open problems." in text
     assert "1 item" in text
     assert "Last poll 2026-11-29 12:00 UTC" in text
+
+
+def test_a_poll_for_a_case_is_not_the_last_poll_the_status_names(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    add_case(db, 3, datetime(2026, 7, 27, tzinfo=UTC), datetime(2026, 8, 3, tzinfo=UTC), (channel, None))
+
+    # Read by hand three hours later. It says nothing about whether the regular polls go on.
+    clock.forward(hours=3)
+    run(dsn, Settings(), transport=net.transport, clock=clock, case=3)
+
+    assert "Last poll 2026-11-29 12:00 UTC" in report(dsn, Settings(), commit="3f2c1ab", now=clock.now())
 
 
 def test_status_lists_each_open_problem_with_what_where_since_when_how_often_and_what_to_try(db, dsn):

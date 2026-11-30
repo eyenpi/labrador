@@ -61,6 +61,8 @@ def test_known_from_the_command_line_says_how_many_rows_it_loaded(server, seed_f
 
 def test_cases_from_the_command_line_says_how_many_rows_it_loaded(server, seed_folder, capsys):
     main(["migrate"])
+    # The events name channels of the register, so the register comes first.
+    main(["seed", str(seed_folder)])
     capsys.readouterr()
 
     assert main(["cases", str(seed_folder)]) == 0

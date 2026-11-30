@@ -1,12 +1,38 @@
-"""The cases: an item's time for a case's window.
+"""The cases: what a case may read, and an item's time for its window.
 
 A case is a test with a known answer. A step that runs on a case is given the items its
 channels published inside its window, and this says when an item counts as published.
 """
 
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from labrador.article import as_written, stated
+from labrador.keys import forms, item_key
+
+# What item_time reads of a stored item, for one item or for many.
+TIMED = (
+    "SELECT i.id, i.key, i.published_at, i.published_date_only, coalesce(length(i.text), 0) AS text_chars,"
+    # An error beside a text says the text is only what the listing gave.
+    " i.error IS NOT NULL AS in_place_of_text,"
+    # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
+    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
+    # Whether the poll that stored it was not a first poll.
+    " EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)"
+    " AS seen_live FROM item i"
+)
+
+
+def not_stored_yet(found) -> dict:
+    """A thing a poll found and has not stored, as item_time reads a stored item. Nobody saw it before."""
+    record = found.record or {}
+    return {
+        "published_at": found.published_at,
+        "published_date_only": found.published_date_only,
+        "listing_date": (record.get("sitemap") or {}).get("lastmod") or (record.get("feed") or {}).get("updated"),
+        "first_seen_at": None,
+        "seen_live": False,
+    }
 
 
 def item_time(item, given=None) -> tuple[datetime, str] | None:
@@ -48,3 +74,42 @@ def end_of_day(time: datetime, date_only: bool) -> datetime:
     a window ends is outside it too, unless the window runs to the end of that day.
     """
     return time + timedelta(days=1, microseconds=-1) if date_only else time
+
+
+def given_by(event) -> tuple[datetime, bool] | None:
+    """The time a case gives for an event's item, when fetch could not date it. None when the item's own time counts."""
+    return (event["public_at"], event["date_only"]) if event["time_from"].lower().startswith("by hand") else None
+
+
+@dataclass
+class Window:
+    """What a case may read: what its channels published from its start to its end."""
+
+    # None when the window begins at the oldest item we hold.
+    start: datetime | None
+    end: datetime
+    # The keys of the events the case names, each with the time the case gives for it, if it gives one.
+    named: dict[str, tuple[datetime, bool] | None] = field(default_factory=dict)
+
+    def holds(self, time: datetime) -> bool:
+        return (self.start is None or time >= self.start) and time <= self.end
+
+    def takes(self, key: str, item) -> bool:
+        """Whether a poll for the case takes an item.
+
+        It takes what lies inside the window. An item dated after the end is left to the
+        regular polls. An item with no time may be from any day, so it is taken only when
+        the case names it as an event. So the poll can't take a fresh find away from a
+        regular poll, which alone can say that it saw the thing come out.
+        """
+        timed = item_time(item, self.named.get(key))
+        return self.holds(timed[0]) if timed else key in self.named
+
+
+def window_of(case, events) -> Window:
+    """The window of a case's row, with the events it names."""
+    named = {}
+    for event in events:
+        for key in forms(item_key(event["address"])) if event["address"] else ():
+            named[key] = given_by(event)
+    return Window(case["starts_at"], case["ends_at"] or case["fact_at"], named)

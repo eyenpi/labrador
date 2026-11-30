@@ -9,6 +9,7 @@ CREATE TABLE "case" (
     fact      text NOT NULL,
     fact_at   timestamptz NOT NULL,
     -- The window. With no start it begins at the oldest item we hold. With no end it ends at the fact.
+    -- A fact or an end that the file dates by its day alone is kept as the start of that day.
     starts_at timestamptz,
     ends_at   timestamptz,
     -- What the inference has to name. Empty when a person reads the output and decides.
@@ -30,13 +31,11 @@ CREATE TABLE case_event (
     time_from text NOT NULL,
     -- The item's address. Empty when the event was not on a channel we follow.
     address   text,
-    -- The channel it came through, by its connector and address as in channel. Empty when none.
-    connector text CHECK (connector IN ('web', 'page', 'openalex', 'github', 'huggingface', 'x')),
-    channel   text,
-    what      text NOT NULL,
-    CHECK ((connector IS NULL) = (channel IS NULL))
+    -- The channel it came through. Empty when none. The channels of a case are the channels of its events.
+    channel_id integer REFERENCES channel,
+    what      text NOT NULL
 );
 
--- A poll for a case reads a channel again from a given time, and is no part of the channel's
--- regular polls. Its row says so, with that time. Empty for a regular poll.
+-- A poll for a case reads a channel again from the start of the case's window, and is no part
+-- of the channel's regular polls. Its row says so, with that time. Empty for a regular poll.
 ALTER TABLE "fetch" ADD COLUMN case_from timestamptz;

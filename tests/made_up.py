@@ -138,6 +138,21 @@ FEED = "https://lab.example/feed.xml"
 POST = "https://lab.example/news/new-model"
 
 
+def add_case(db, number, start, end, *events):
+    """A case with its window. Each event is its channel, its address, and the time the case gives by hand, if any."""
+    db.execute(
+        'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, kind, sure)'
+        " VALUES (%s, %s, 'A fact.', %s, %s, %s, 'came from', 'solid')",
+        (number, f"Case {number}", end, start, end),
+    )
+    for channel, address, *by_hand in events:
+        db.execute(
+            "INSERT INTO case_event (case_id, public_at, time_from, address, channel_id, what)"
+            " VALUES (%s, %s, %s, %s, %s, 'An event')",
+            (number, by_hand[0] if by_hand else end, "by hand: made up" if by_hand else "the page", address, channel),
+        )
+
+
 def one(db, sql, *args):
     rows = db.execute(sql, args).fetchall()
     assert len(rows) == 1, rows

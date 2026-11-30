@@ -12,7 +12,6 @@ from pathlib import Path
 
 import psycopg
 
-from labrador.cases import end_of_day
 from labrador.keys import item_key
 
 TABLES = ("org", "person", "affiliation", "channel")
@@ -109,7 +108,12 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
 def _time(text: str) -> tuple[datetime, bool]:
     """A time of a case file, in UTC, and whether it is a date alone."""
     time = datetime.fromisoformat(text)
-    return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)), "T" not in text and ":" not in text
+    try:
+        date.fromisoformat(text)
+        alone = True
+    except ValueError:
+        alone = False
+    return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)), alone
 
 
 def cases(dsn: str, folder: Path) -> dict[str, int]:
@@ -125,6 +129,13 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
             for number, row in enumerate(rows, start=2):
                 try:
                     if file == "cases.csv":
+                        # A date alone means the start of that day, for the start, the end and the
+                        # fact alike. So nothing that came out later on the last day gets into the window.
+                        fact_at = _time(row["fact_time"])[0]
+                        starts_at = _time(row["start"])[0] if row["start"] else None
+                        ends_at = _time(row["end"])[0] if row["end"] else None
+                        if starts_at and starts_at > (ends_at or fact_at):
+                            raise ValueError("the window ends before it starts")
                         conn.execute(
                             'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, must_name, kind, sure)'
                             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -132,11 +143,9 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                                 int(row["case"]),
                                 row["title"],
                                 row["fact"],
-                                # A window written in dates alone runs from the start of its
-                                # first day to the end of its last. So does the day of a fact.
-                                end_of_day(*_time(row["fact_time"])),
-                                _time(row["start"])[0] if row["start"] else None,
-                                end_of_day(*_time(row["end"])) if row["end"] else None,
+                                fact_at,
+                                starts_at,
+                                ends_at,
                                 [name.strip() for name in row["must_name"].split("|") if name.strip()],
                                 row["kind"],
                                 row["sure"],
@@ -146,17 +155,25 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                         # An address that can't be read as one is refused here, with its line.
                         if row["address"]:
                             item_key(row["address"])
+                        # A channel is named as in the register. One the register does not know is
+                        # refused: left in, its event would be no part of the case, without a word.
+                        channel = None
+                        if row["connector"] or row["channel"]:
+                            channel = conn.execute(
+                                "SELECT id FROM channel WHERE connector = %s AND address = %s",
+                                (row["connector"], row["channel"]),
+                            ).fetchone()
+                            if not channel:
+                                raise ValueError(f"the register has no channel {row['connector']} {row['channel']}")
                         conn.execute(
-                            "INSERT INTO case_event"
-                            " (case_id, public_at, date_only, time_from, address, connector, channel, what)"
-                            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            "INSERT INTO case_event (case_id, public_at, date_only, time_from, address, channel_id, what)"
+                            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
                             (
                                 int(row["case"]),
                                 *_time(row["time"]),
                                 row["time_from"],
                                 row["address"] or None,
-                                row["connector"] or None,
-                                row["channel"] or None,
+                                channel and channel[0],
                                 row["what"],
                             ),
                         )

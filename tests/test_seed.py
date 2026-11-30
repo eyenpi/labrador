@@ -159,6 +159,8 @@ def at(month, day, hour=0, minute=0, second=0):
 
 
 def test_cases_fills_the_cases_and_their_events_from_their_two_files(db, dsn, seed_folder):
+    seed(dsn, seed_folder)
+
     assert cases(dsn, seed_folder) == {"case": 2, "case_event": 4}
 
     assert rows(db, 'SELECT id, title, fact_at, starts_at, ends_at, must_name, kind FROM "case" ORDER BY id') == [
@@ -167,7 +169,12 @@ def test_cases_fills_the_cases_and_their_events_from_their_two_files(db, dsn, se
         # A window may be left open at either end, and what must be named may be left to a person.
         (2, "Check Co's model and a made-up share", at(11, 20, 14, 30), None, None, [], "came next"),
     ]
-    assert rows(db, "SELECT case_id, public_at, date_only, left(time_from, 7), address, connector, channel FROM case_event ORDER BY id") == [
+    # An event's channel is the register's own row, found by its connector and address.
+    events = (
+        "SELECT e.case_id, e.public_at, e.date_only, left(e.time_from, 7), e.address, c.connector, c.address AS channel"
+        " FROM case_event e LEFT JOIN channel c ON c.id = e.channel_id ORDER BY e.id"
+    )
+    assert rows(db, events) == [
         (1, at(11, 14, 16, 20, 7), False, "by hand", "https://lab.example/news/essay", "web", "https://lab.example/sitemap.xml"),
         # A date alone, when no time is known. The event was on X, so it has a channel and no address.
         (1, at(11, 14), True, "the pre", None, "x", "LabOne"),
@@ -194,6 +201,11 @@ REFUSED_CASE_FILES = {
         EVENTS_HEADER,
         "cases.csv, line 2",
     ),
+    "a window that ends before it starts": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,2026-11-16T00:00:00Z,2026-11-09T00:00:00Z,,came from,solid\n",
+        EVENTS_HEADER,
+        "cases.csv, line 2",
+    ),
     "an event of a case that is not in the file": (
         CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
         EVENTS_HEADER + "1,2026-11-14,the press,,,,An event\n" + "7,2026-11-14,the press,,,,An event of no case\n",
@@ -209,11 +221,18 @@ REFUSED_CASE_FILES = {
         EVENTS_HEADER + "1,2026-11-14,the press,,web,,An event\n",
         "case_events.csv, line 2",
     ),
+    # Its address has a slash too many. Left in, the event would be no part of its case, without a word.
+    "an event on a channel the register does not know": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
+        EVENTS_HEADER + "1,2026-11-14,the press,,web,https://lab.example/feed.xml/,An event\n",
+        "case_events.csv, line 2: the register has no channel web https://lab.example/feed.xml/",
+    ),
 }
 
 
 @pytest.mark.parametrize("what", REFUSED_CASE_FILES)
 def test_case_files_that_cant_be_loaded_name_the_file_and_line_and_leave_the_cases_as_they_were(db, dsn, seed_folder, what):
+    seed(dsn, seed_folder)
     cases(dsn, seed_folder)
     case_rows, event_rows, named = REFUSED_CASE_FILES[what]
     (seed_folder / "cases.csv").write_text(case_rows)
@@ -226,6 +245,7 @@ def test_case_files_that_cant_be_loaded_name_the_file_and_line_and_leave_the_cas
 
 
 def test_cases_again_replaces_what_the_two_tables_held(db, dsn, seed_folder):
+    seed(dsn, seed_folder)
     cases(dsn, seed_folder)
     (seed_folder / "cases.csv").write_text(CASES_HEADER + "3,Another case,Another fact.,2026-11-21T14:30:00Z,,,,came from,weak\n")
     (seed_folder / "case_events.csv").write_text(EVENTS_HEADER + "3,2026-11-20,the press,,,,Its one event\n")
@@ -235,7 +255,7 @@ def test_cases_again_replaces_what_the_two_tables_held(db, dsn, seed_folder):
     assert rows(db, "SELECT c.id, e.what FROM \"case\" c JOIN case_event e ON e.case_id = c.id") == [(3, "Its one event")]
 
 
-def test_a_window_written_in_dates_alone_runs_from_the_start_of_its_first_day_to_the_end_of_its_last(db, dsn, seed_folder):
+def test_a_window_written_in_dates_alone_runs_from_the_start_of_its_first_day_to_the_start_of_its_last(db, dsn, seed_folder):
     (seed_folder / "cases.csv").write_text(
         CASES_HEADER
         + "1,A case in days,A fact.,2026-11-17,2026-11-09,2026-11-16,,came from,solid\n"
@@ -245,10 +265,11 @@ def test_a_window_written_in_dates_alone_runs_from_the_start_of_its_first_day_to
 
     cases(dsn, seed_folder)
 
-    last_moment = dict(hour=23, minute=59, second=59, microsecond=999999)
+    # An end written as a date alone means the start of that day, and so does a fact's day.
+    # Nothing that came out later that day may get into the window.
     assert rows(db, 'SELECT id, starts_at, ends_at, fact_at FROM "case" ORDER BY id') == [
-        (1, at(11, 9), at(11, 16).replace(**last_moment), at(11, 17).replace(**last_moment)),
-        (2, None, None, at(11, 17).replace(**last_moment)),
+        (1, at(11, 9), at(11, 16), at(11, 17)),
+        (2, None, None, at(11, 17)),
     ]
 
 
@@ -257,3 +278,13 @@ def test_a_case_file_that_is_not_there_is_said_plainly(db, dsn, seed_folder):
 
     with pytest.raises(SeedError, match="case_events.csv"):
         cases(dsn, seed_folder)
+
+
+def test_a_time_written_with_a_space_is_a_time_and_not_a_date_alone(db, dsn, seed_folder):
+    (seed_folder / "cases.csv").write_text(CASES_HEADER + "1,A case,A fact.,2026-11-16 14:30,,,,came from,solid\n")
+    (seed_folder / "case_events.csv").write_text(EVENTS_HEADER + "1,2026-11-14 10,the press,,,,An event at ten\n")
+
+    cases(dsn, seed_folder)
+
+    assert rows(db, "SELECT public_at, date_only FROM case_event") == [(at(11, 14, 10), False)]
+    assert rows(db, 'SELECT fact_at FROM "case"') == [(at(11, 16, 14, 30),)]

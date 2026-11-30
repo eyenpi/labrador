@@ -7,7 +7,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_web_channel, article, keys, one, polls
+from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_case, add_web_channel, article, keys, one, polls
 
 SITEMAP = "https://lab.example/sitemap.xml"
 # A page's own published date, as a page states it.
@@ -380,6 +380,10 @@ def test_an_address_that_dropped_out_of_the_sitemap_for_a_day_is_not_new_when_it
     assert net.asked("https://lab.example/news/old-undated") == 0
 
 
+# The window of a made-up case.
+SEPTEMBER = (datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 9, 14, 13, 30, tzinfo=UTC))
+
+
 def test_a_poll_for_a_case_takes_what_changed_inside_its_window_though_the_sitemap_listed_it_before(db, dsn):
     channel = sitemap_channel(db)
     net, clock = Net(), Clock(NOON)
@@ -392,8 +396,9 @@ def test_a_poll_for_a_case_takes_what_changed_inside_its_window_though_the_sitem
     assert keys(db) == ["https://lab.example/news/new"]
     remembered = one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]
 
+    add_case(db, 2, *SEPTEMBER, (channel, "https://lab.example/news/september"))
     clock.forward(hours=1)
-    run(dsn, week, transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 9, 1, tzinfo=UTC))
+    run(dsn, week, transport=net.transport, clock=clock, case=2)
 
     # The page from September is inside the case's window, so it is read and stored, as found on a first poll.
     assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/september"]
@@ -416,8 +421,9 @@ def test_a_poll_for_a_case_reads_a_page_that_a_regular_poll_judged_too_old(db, d
     assert keys(db) == ["https://lab.example/news/new"]
     assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]["old"] == ["https://lab.example/news/september"]
 
+    add_case(db, 2, *SEPTEMBER, (channel, "https://lab.example/news/september"))
     clock.forward(hours=1)
-    run(dsn, week, transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 9, 1, tzinfo=UTC))
+    run(dsn, week, transport=net.transport, clock=clock, case=2)
 
     # For a window that starts in September it is not too old.
     assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/september"]

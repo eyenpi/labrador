@@ -56,7 +56,8 @@ def read(dsn: str, settings, now) -> Status:
             (settings.connectors_on,),
         ).fetchone()
         items = conn.execute("SELECT count(*) AS n FROM item").fetchone()["n"]
-        last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch"').fetchone()["at"]
+        # A poll for a case is a reading by hand, and says nothing about the regular polls.
+        last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch" WHERE case_from IS NULL').fetchone()["at"]
 
     # No run started by the timer has finished for the late-run limit.
     late = None

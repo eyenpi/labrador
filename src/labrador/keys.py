@@ -29,6 +29,21 @@ def web_key(address: str) -> str:
 ARXIV_DOI = "10.48550/arxiv."
 
 
+def forms(key: str) -> list[str]:
+    """A key as written, and the other key the same thing can be stored under.
+
+    The key of a web page keeps www., and a list of ours may write an address either way.
+    """
+    if key.startswith("arxiv:"):
+        # A paper that OpenAlex knows only by the DOI arXiv gave it is keyed by that DOI.
+        return [key, "doi:" + ARXIV_DOI + key.removeprefix("arxiv:").lower()]
+    if key.startswith("https://www."):
+        return [key, "https://" + key.removeprefix("https://www.")]
+    if key.startswith("https://"):
+        return [key, "https://www." + key.removeprefix("https://")]
+    return [key]
+
+
 def _is_the_thing(path: list[str], inside: tuple[str, ...]) -> bool:
     """Whether a path names a repository or a model: owner and name, or a folder or file inside it."""
     return len(path) == 2 or (len(path) > 2 and path[2] in inside)

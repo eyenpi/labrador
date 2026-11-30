@@ -19,7 +19,7 @@ import pytest
 from labrador.cli import main
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import add_web_channel, article, count, entry, one, rss
+from tests.made_up import add_case, add_web_channel, article, count, entry, one, rss
 
 
 @pytest.fixture
@@ -176,23 +176,27 @@ def test_the_command_polls_now_or_one_channel_when_asked(db, dsn, tmp_path, site
     assert count(db, "run") == 4
 
 
-def test_the_command_polls_chosen_channels_for_a_case_from_a_given_date(db, dsn, tmp_path, site, monkeypatch):
+def test_the_command_polls_the_channels_of_a_case(db, dsn, tmp_path, site, monkeypatch, capsys):
     settings = tmp_path / "settings.toml"
     settings.write_text("")
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", str(settings))
     quick = add_web_channel(db, f"http://127.0.0.1:{site.port}/quick/feed.xml")
     assert main(["fetch"]) == 0
+    july = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    add_case(db, 3, july, datetime(2026, 7, 8, tzinfo=timezone.utc), (quick, None))
 
-    assert main(["fetch", "--channel", str(quick), "--since", "2026-07-01"]) == 0
+    assert main(["fetch", "--case", "3"]) == 0
 
-    # The feed is read twice more: by the channel's regular poll, and by the poll for the case from that date.
-    assert site.asked.count("/quick/feed.xml") == 3
-    since = [r["case_from"] for r in db.execute('SELECT case_from FROM "fetch" ORDER BY id')]
-    assert since == [None, None, datetime(2026, 7, 1, tzinfo=timezone.utc)]
+    # The feed is read once more, from the start of the case's window.
+    assert site.asked.count("/quick/feed.xml") == 2
+    assert [r["case_from"] for r in db.execute('SELECT case_from FROM "fetch" ORDER BY id')] == [None, july]
 
-    # A date alone polls nothing: the channels are chosen by hand. And a date must read as one.
-    for wrong in (["--since", "2026-07-01"], ["--now", "--since", "2026-07-01"], ["--channel", str(quick), "--since", "the first of July"]):
+    # A case that is not there ends with an error code, and says so.
+    assert main(["fetch", "--case", "9"]) == 1
+    assert "There is no case 9" in capsys.readouterr().err
+    # A case names its own channels, and it is never the timer that asks.
+    for more in (["--now"], ["--channel", str(quick)], ["--timer"]):
         with pytest.raises(SystemExit):
-            main(["fetch", *wrong])
-    assert site.asked.count("/quick/feed.xml") == 3
+            main(["fetch", "--case", "3", *more])
+    assert site.asked.count("/quick/feed.xml") == 2

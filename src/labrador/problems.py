@@ -54,6 +54,10 @@ def quiet_sites(conn, settings, now) -> None:
     between two reads counts as that time, since we would not see it sooner. A published
     time later than the time we saw the item is taken as the time we saw it.
 
+    An item with no published time shows that the site is alive at the time we first saw
+    it, unless a first poll or a poll for a case found it. Such a poll reads the past, so
+    the item may be from any time.
+
     The silence that counts as quiet is quiet_factor times the usual gap. A site is judged
     only once we have known it for quiet_factor times that silence, so that a short
     history, such as a first week before a holiday, does not raise an alarm.
@@ -61,7 +65,7 @@ def quiet_sites(conn, settings, now) -> None:
     channels = conn.execute(
         """
         WITH found AS (
-            SELECT s.channel_id, i.first_seen_at,
+            SELECT s.channel_id, CASE WHEN NOT s.first_poll THEN i.first_seen_at END AS seen_new,
                    -- least() alone would give an item with no published time the time we saw it.
                    CASE WHEN i.published_at IS NOT NULL THEN least(i.published_at, i.first_seen_at) END AS at
             FROM sighting s JOIN item i ON i.id = s.item_id
@@ -71,8 +75,7 @@ def quiet_sites(conn, settings, now) -> None:
         )
         SELECT c.id, c.connector, c.last_ok_at, count(*) AS items, min(d.at) AS earliest,
                percentile_cont(%s) WITHIN GROUP (ORDER BY d.gap) AS usual,
-               -- An item with no published time still shows that the site is alive.
-               (SELECT max(coalesce(f.at, f.first_seen_at)) FROM found f WHERE f.channel_id = c.id) AS latest
+               (SELECT max(coalesce(f.at, f.seen_new)) FROM found f WHERE f.channel_id = c.id) AS latest
         FROM channel c JOIN dated d ON d.channel_id = c.id
         WHERE NOT c.paused AND c.connector = 'web' AND c.connector = ANY(%s)
           AND NOT EXISTS (SELECT 1 FROM problem p

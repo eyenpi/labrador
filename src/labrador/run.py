@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from labrador import problems
+from labrador.cases import TIMED, Window, not_stored_yet, window_of
 from labrador.clock import Clock
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
@@ -30,7 +31,7 @@ LOCK = 1_260_611
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
-def _not_for_a_case(channel) -> str | None:
+def _not_for_a_case(channel, on) -> str | None:
     """Why a poll for a case leaves this channel alone, or None when it reads it.
 
     A watched page and a listing page have no past to read. And what such a poll stored
@@ -42,7 +43,39 @@ def _not_for_a_case(channel) -> str | None:
         return "a watched page has no past to read"
     if channel["via"] == "listing":
         return "a listing page has no past to read"
+    if channel["paused"]:
+        return "it is paused"
+    if channel["connector"] not in on:
+        return f"it reads {channel['connector']}, which is switched off in the settings"
     return None
+
+
+def _case(conn, number, on) -> tuple[Window, list[int]]:
+    """A case's window, and the channels a poll for the case reads: those of its events that it can read."""
+    case = conn.execute('SELECT * FROM "case" WHERE id = %s', (number,)).fetchone()
+    if case is None:
+        raise CantPoll(f"There is no case {number}.")
+    if case["starts_at"] is None:
+        raise CantPoll(
+            f"Case {number} has no start, so its window begins at the oldest item we hold."
+            " There is nothing to reach back for."
+        )
+    events = conn.execute("SELECT * FROM case_event WHERE case_id = %s", (number,)).fetchall()
+    channels = conn.execute(
+        "SELECT id, connector, via, address, paused FROM channel WHERE id = ANY(%s) ORDER BY id",
+        ([event["channel_id"] for event in events if event["channel_id"]],),
+    ).fetchall()
+    if not channels:
+        raise CantPoll(f"Case {number} has no channel.")
+    reads = []
+    for channel in channels:
+        if why := _not_for_a_case(channel, on):
+            log.info("channel %s %s: left alone, %s", channel["id"], channel["address"], why)
+        else:
+            reads.append(channel["id"])
+    if not reads:
+        raise CantPoll(f"Case {number} has no channel that a poll for a case can read.")
+    return window_of(case, events), reads
 
 
 class CantPoll(Exception):
@@ -51,7 +84,7 @@ class CantPoll(Exception):
 
 def run(
     dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown", every=False, only=None,
-    since=None,
+    case=None,
 ) -> bool:
     """One run of fetch. False when another run holds the lock, and then nothing is done.
 
@@ -62,10 +95,11 @@ def run(
     due or not. With only, the numbers of channels, it polls those channels, due or not,
     and no other.
 
-    With since as well, it is a poll for a case: each chosen channel is polled as usual,
-    and then read again as a first poll that starts at that time. What that second
-    reading finds is marked as found on a first poll, and it leaves the channel as it
-    was, so the channel's regular polls go on as if it had not happened.
+    With case, the number of a case, it is a poll for that case: each channel of the
+    case's events is read again, as a first poll that starts where the case's window
+    starts. It takes only what lies inside the window, marked as found on a first poll.
+    It leaves each channel as it was, so the channel's regular polls go on as if it had
+    not happened, and it opens and closes no problem.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -73,9 +107,10 @@ def run(
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
-        if since is not None and only is None:
-            raise CantPoll("A poll for a case reads chosen channels.")
-        if only is not None:
+        window = None
+        if case is not None:
+            window, only = _case(conn, case, on)
+        elif only is not None:
             # Said before the run starts, so that a channel that can't be polled leaves no run.
             asked_for = {
                 row["id"]: row
@@ -89,9 +124,6 @@ def run(
                 if channel is None:
                     raise CantPoll(f"There is no channel {number}.")
                 connector = channel["connector"]
-                if since is not None and (why := _not_for_a_case(channel)):
-                    log.info("channel %s %s: left alone, %s", number, channel["address"], why)
-                    continue
                 if channel["paused"]:
                     raise CantPoll(f"Channel {number} is paused. Resume it first.")
                 if connector not in on:
@@ -128,26 +160,24 @@ def run(
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
             polls = [
-                pool.submit(
-                    _poll if since is None else _poll_for_a_case,
-                    *(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses),
-                    **({} if since is None else {"since": since}),
-                )
+                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window)
                 for channel in channels
             ]
             for poll in polls:
                 poll.result()
         conn.execute("SET TIME ZONE 'UTC'")
-        problems.quiet_sites(conn, settings, clock.now())
-        # A money problem is open while a channel waits for that money. A channel that waits
-        # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
-        # A run of chosen channels asks no other channel, so it can't know whether one waits.
-        for first, kind in X_PROBLEMS.items() if x_is_on and only is None else ():
-            if first in x_purses and x_purses[first].ran_out:
-                _write_out_of_money(conn, first, x_purses[first], now)
-            else:
-                problems.cleared(conn, kind, now, connector="x")
-        problems.nobody_left(conn, settings, clock.now())
+        # A poll for a case is a reading of the past, by hand. It opens and closes no problem.
+        if window is None:
+            problems.quiet_sites(conn, settings, clock.now())
+            # A money problem is open while a channel waits for that money. A channel that waits
+            # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
+            # A run of chosen channels asks no other channel, so it can't know whether one waits.
+            for first, kind in X_PROBLEMS.items() if x_is_on and only is None else ():
+                if first in x_purses and x_purses[first].ran_out:
+                    _write_out_of_money(conn, first, x_purses[first], now)
+                else:
+                    problems.cleared(conn, kind, now, connector="x")
+            problems.nobody_left(conn, settings, clock.now())
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
 
@@ -221,35 +251,27 @@ def due(channel, now, settings) -> bool:
     return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
 
 
-def _poll_for_a_case(dsn, channel, *how, since):
-    """A poll for a case, after the channel's regular poll.
-
-    The regular poll comes first, so that what came out since the channel's last poll goes
-    on record as a find of its own. Read first by the poll for the case, it would be marked
-    as old news for good, and no regular poll could put that right. When the regular poll
-    does not work, the channel is not read for the case.
-    """
-    if _poll(dsn, channel, *how):
-        _poll(dsn, channel, *how, since=since)
-    else:
-        log.info(
-            "channel %s %s: not read for the case, because its regular poll did not work",
-            channel["id"],
-            channel["address"],
-        )
+def _only_the_window(conn, result: Result, window: Window) -> None:
+    """Leave in a poll's result only what a poll for a case takes: see Window.takes."""
+    result.found = [found for found in result.found if window.takes(found.key, not_stored_yet(found))]
+    # What we hold already gets a sighting through this channel by the same rule.
+    held = {row["key"]: row for row in conn.execute(TIMED + " WHERE i.key = ANY(%s)", (result.seen,))}
+    result.seen = [key for key in result.seen if key in held and window.takes(key, held[key])]
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since=None) -> bool:
+def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window=None) -> None:
     """One poll of one channel: all its requests first, then one short transaction.
 
-    With since, it is a poll for a case: a first poll that starts at that time. It says
-    whether the poll worked.
+    With window, it is a poll for a case: a first poll that starts where the case's window
+    starts, and takes only what lies inside it.
     """
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
         return
     started = clock.now()
-    for_a_case = since is not None
+    for_a_case = window is not None
+    # Its row says that it was a poll for a case, with the time it read from.
+    case_from = window.start if for_a_case else None
     first = for_a_case or channel["last_ok_at"] is None
     # A paid poll spends from its purse alone, from its first request to its write.
     purse = x_purses[first] if channel["connector"] == "x" else None
@@ -287,7 +309,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                 channel={**channel, "memory": {}} if for_a_case else channel,
                 settings=settings,
                 started=started,
-                since=since or started - timedelta(days=settings.first_poll_days),
+                since=case_from or started - timedelta(days=settings.first_poll_days),
                 first=first,
                 key=os.environ.get(connector.KEY) if connector.KEY else None,
                 get=get,
@@ -298,10 +320,12 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                 purse=purse,
             )
             result = connector.poll(poll)
+            if for_a_case:
+                _only_the_window(conn, result, window)
         except OutOfMoney as out:
             # Nothing was asked. The channel is not marked, and waits until there is money.
             log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], out)
-            return False
+            return
         except KeyRefused as refusal:
             # The whole connector pauses, and the first poll to be refused says so, once.
             with saying_so:
@@ -310,16 +334,19 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                 # What a poll paid before it was refused is on its row, whoever said so first.
                 if first_to_say or cost():
                     _write_refused(
-                        conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(), first_to_say, since
+                        conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(),
+                        # A poll for a case opens no problem.
+                        opens_problem=first_to_say and not for_a_case,
+                        case_from=case_from,
                     )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
-            return False
+            return
         except HostLeft as left:
             if not asked:
                 # The host was left before this channel asked it anything. The channel is
                 # not marked at all, and stays due.
                 log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], left)
-                return False
+                return
             # A 429 that stopped the channel's own listing is a failure like any other.
             result = Result(failed=True, error=str(left))
         except FetchError as error:
@@ -333,13 +360,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
         if purse:
             result.cost = cost()
         try:
-            new = _write(conn, channel, result, started, clock.now(), first, settings, since)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
             # So what the channel remembers stays as it was, and the next poll reads the same
             # things again. Only the cost is kept: a paid source was paid all the same.
             result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings, since)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -348,7 +375,6 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
         new,
         f", {result.error}" if result.error else "",
     )
-    return not result.failed
 
 
 def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None):
@@ -388,7 +414,7 @@ def _clean(value):
 def _write(conn, channel, result: Result, started, ended, first, settings, case_from=None) -> int:
     """The items, the sightings and the poll's own row, in one short transaction.
 
-    Returns the number of new items. A poll for a case, which has the time it started at
+    Returns the number of new items. A poll for a case, which has the time it read from
     in case_from, stops there: its row says what it was, and the channel is left as it
     was, with its failures in a row and its own problems.
     """

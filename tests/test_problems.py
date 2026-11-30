@@ -425,3 +425,16 @@ def test_a_broken_site_that_was_paused_and_resumed_is_not_called_quiet_while_it_
         run(dsn, ONE_TRY, transport=net.transport, clock=clock)
         assert [p["kind"] for p in db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL")] in ([], ["channel_failing"])
     assert quiet_problems(db) == []
+
+
+def test_an_item_with_no_date_found_on_a_first_poll_says_nothing_about_a_quiet_site(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # One post a day until three days ago, and an entry with no date, which may be from any time.
+    dated = [post(net, f"/news/day-{n}", f"Post of day {n}", NOON - timedelta(days=n, hours=3)) for n in range(3, 12)]
+    lab(net, post(net, "/news/undated", "A post with no date", None), *dated)
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    # On a first poll, or a poll for a case, such an entry is only as new as our reading of it.
+    assert [p["cleared_at"] for p in quiet_problems(db)] == [None]

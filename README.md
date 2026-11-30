@@ -24,7 +24,7 @@ The program is one command.
 | `labrador cases <folder>` | Fills `case` and `case_event` from `cases.csv` and `case_events.csv`, in place of what they held. A case is a real thing that happened, with the events that led to it |
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
-| `labrador fetch --channel <channel> ... --since <date>` | A poll for a case. The channels are read again as a first poll that starts at the date. What it finds is marked as found on a first poll, and the channels are left as they were. It leaves X and watched pages alone |
+| `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X, watched pages and listing pages are left alone |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
