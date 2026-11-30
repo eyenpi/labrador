@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import trafilatura
 
@@ -33,6 +34,17 @@ def stated(time: datetime) -> tuple[datetime, bool]:
     if (time.hour, time.minute, time.second, time.microsecond) == (0, 0, 0, 0):
         return datetime(time.year, time.month, time.day, tzinfo=timezone.utc), True
     return in_utc, False
+
+
+def as_written(text: str) -> datetime | None:
+    """A time with the hour and the zone it was written in, in the two usual forms: the
+    one feeds use and the one sitemaps and pages use. None for any other form."""
+    for read in (datetime.fromisoformat, parsedate_to_datetime):
+        try:
+            return read(text.strip())
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def read_article(body: bytes, address: str) -> Article:

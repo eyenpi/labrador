@@ -75,6 +75,16 @@ org,Lab One,github,org/lab-one,,,yes,,
 org,Lab One,x,LabOne,,,no,,
 person,Ada Example,openalex,A123,,,no,,
 """,
+    "cases.csv": """case,title,fact,fact_time,start,end,must_name,kind,sure
+1,Lab One's essay moves two groups of shares,"On 16 November 2026 six made-up shares rose 9%, and a made-up fund fell 4%.",2026-11-16T14:30:00Z,2026-11-09T00:00:00Z,2026-11-16T14:30:00Z,"security software, up | chip makers, down",came from,solid. The press named it
+2,Check Co's model and a made-up share,On 20 November 2026 a made-up share rose 12%.,2026-11-20T14:30:00Z,,,,came next,the move is solid. No channel yet
+""",
+    "case_events.csv": """case,time,time_from,address,connector,channel,what
+1,2026-11-14T15:03:53Z,"by hand: an archive's first copy, so the latest it can have been",https://lab.example/news/essay,web,https://lab.example/sitemap.xml,Lab One's essay asks for a slower pace
+1,2026-11-14,the press,,x,LabOne,Lab One agrees with itself on X
+1,2026-11-13T09:00:00Z,the feed,https://lab.example/news/office,web,https://lab.example/feed.xml,Lab One opens an office
+2,2026-11-19,the press,https://investor.example/news/model,,,Check Co announces a model. Not on a channel we follow
+""",
     "known_items.csv": """list,event,title,date,primary_address,other_addresses
 investment,1,Lab One opens an office,2026-11-20,https://lab.example/news/office,
 investment,2,"Lab One raises money, again",2026-11-02,https://news.example/lab-one-raises,https://lab.example/news/funding https://x.example/LabOne/status/1

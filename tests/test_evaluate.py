@@ -2,9 +2,11 @@
 
 from datetime import datetime, timedelta, timezone
 
+from psycopg.types.json import Jsonb
+
 from labrador.evaluate import report
 from labrador.run import run
-from labrador.seed import known
+from labrador.seed import cases, known
 from labrador.settings import ReadEvery, Settings
 from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
 
@@ -14,12 +16,14 @@ def section(text, title):
     return next((block for block in text.split("\n\n") if block.startswith(title)), "").splitlines()
 
 
-def stored(db, channel, key, published, *, first_poll=False, date_only=False, text="Made-up text.", seen=NOON, error=None):
+def stored(
+    db, channel, key, published, *, first_poll=False, date_only=False, text="Made-up text.", seen=NOON, error=None, record=None
+):
     """An item a poll of the channel stored, at noon unless seen says when, with the poll's sighting of it."""
     item = db.execute(
         "INSERT INTO item (key, address, text, published_at, published_date_only, first_seen_at, record, error)"
-        " VALUES (%s, %s, %s, %s, %s, %s, '{}', %s) RETURNING id",
-        (key, key, text, published, date_only, seen, error),
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (key, key, text, published, date_only, seen, Jsonb(record or {}), error),
     ).fetchone()["id"]
     db.execute(
         "INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (%s, %s, %s, %s)",
@@ -581,4 +585,106 @@ def test_a_feed_entry_dated_the_day_before_an_early_poll_may_have_come_after_it(
         "  https://lab.example/feed.xml: 2 published, 1 stored",
         "    Missing https://lab.example/news/older, published 2026-11-27 00:00 UTC",
         "    Not counted: 1 published since the last poll that worked",
+    ]
+
+
+def case_blocks(text):
+    """The block of each case, by its number."""
+    return {int(block.split(":")[0].removeprefix("Case ")): block.splitlines() for block in text.split("\n\n") if block.startswith("Case ")}
+
+
+def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_can_run(db, dsn, seed_folder):
+    sitemap = add_web_channel(db, "https://lab.example/sitemap.xml", via="sitemap")
+    feed = add_web_channel(db, FEED)
+    posts = add_channel(db, "x", "LabOne")
+    db.execute("UPDATE channel SET paused = true WHERE id = %s", (posts,))
+    other = add_web_channel(db, "https://lab.example/research/feed.xml")
+    # The essay has no date of its own, and its sitemap's date is from a later rebuild. The case gives its time.
+    stored(db, sitemap, "https://lab.example/news/essay", None, first_poll=True, text="An essay. " * 10,
+           record={"sitemap": {"loc": "https://lab.example/news/essay", "lastmod": "2026-11-25"}})
+    stored(db, feed, "https://lab.example/news/office", day(11, 13, 9), first_poll=True, text="A new office.")
+    # Inside the window of 9 to 16 November, 14:30: a published time, a published date whose day
+    # has ended, a sitemap's date, and the time we first saw an item after the first poll.
+    stored(db, feed, "https://lab.example/news/inside", day(11, 10, 10), first_poll=True)
+    stored(db, feed, "https://lab.example/news/the-day-before", day(11, 15), date_only=True, first_poll=True)
+    stored(db, sitemap, "https://lab.example/news/by-its-sitemap", None, first_poll=True,
+           record={"sitemap": {"loc": "https://lab.example/news/by-its-sitemap", "lastmod": "2026-11-12T08:00:00Z"}})
+    stored(db, sitemap, "https://lab.example/news/seen-live", None, seen=day(11, 11, 12))
+    # Not in it: too early, a date whose day ends after the window, no time at all, and another channel's item.
+    stored(db, feed, "https://lab.example/news/too-early", day(11, 8, 23), first_poll=True)
+    stored(db, feed, "https://lab.example/news/the-last-day", day(11, 16), date_only=True, first_poll=True)
+    stored(db, sitemap, "https://lab.example/news/no-time", None, first_poll=True)
+    stored(db, other, "https://lab.example/research/paper", day(11, 12, 9), first_poll=True)
+    cases(dsn, seed_folder)
+
+    blocks = case_blocks(report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport))
+
+    assert blocks[1] == [
+        "Case 1: Lab One's essay moves two groups of shares",
+        "  The window: 2026-11-09 00:00 UTC to 2026-11-16 14:30 UTC. It must name: security software, up | chip makers, down.",
+        "  Its events:",
+        "    2026-11-14 15:03 UTC. Lab One's essay asks for a slower pace",
+        "      Held, with 100 characters of text. Its time is 2026-11-14 15:03 UTC, given by the case. Inside the window.",
+        "    2026-11-14. Lab One agrees with itself on X",
+        "      Not held. Its channel, x LabOne, is paused.",
+        "    2026-11-13 09:00 UTC. Lab One opens an office",
+        "      Held, with 13 characters of text. Its time is 2026-11-13 09:00 UTC, its published time. Inside the window.",
+        "  Items in the window: 6.",
+        "  Can run: yes.",
+    ]
+    assert blocks[2] == [
+        "Case 2: Check Co's model and a made-up share",
+        "  The window: from the oldest item we hold to 2026-11-20 14:30 UTC, the time of the fact."
+        " What it must name is left to a person.",
+        "  Its events:",
+        "    2026-11-19. Check Co announces a model. Not on a channel we follow",
+        "      No channel.",
+        "  Items in the window: 0.",
+        "  Can run: no. It has no channel.",
+    ]
+
+
+def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_or_falls_outside_its_window(db, dsn, seed_folder):
+    feed = add_web_channel(db, FEED)
+    add_channel(db, "github", "org/lab-one")
+    stored(db, feed, "https://lab.example/news/no-text", day(11, 12, 9), text=None, error="no article text")
+    stored(db, feed, "https://lab.example/news/late", day(11, 17, 9))
+    stored(db, feed, "https://lab.example/news/undated", None, first_poll=True)
+    (seed_folder / "cases.csv").write_text(
+        "case,title,fact,fact_time,start,end,must_name,kind,sure\n"
+        "7,A case that is not ready,A fact.,2026-11-16T14:30:00Z,2026-11-09T00:00:00Z,,\"Lab One, up\",came from,solid\n"
+    )
+    (seed_folder / "case_events.csv").write_text(
+        "case,time,time_from,address,connector,channel,what\n"
+        "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/missing,web,https://lab.example/feed.xml,A post we do not hold\n"
+        "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/no-text,web,https://lab.example/feed.xml,A post with no text\n"
+        "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/late,web,https://lab.example/feed.xml,A post dated after the fact\n"
+        "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/undated,web,https://lab.example/feed.xml,A post with no time\n"
+        "7,2026-11-12,the press,,web,https://gone.example/feed.xml,A post on a channel that is not in the register\n"
+        "7,2026-11-12,the press,,x,LabOne,A post on X\n"
+    )
+    add_channel(db, "x", "LabOne")
+    cases(dsn, seed_folder)
+
+    blocks = case_blocks(report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport))
+
+    assert blocks[7] == [
+        "Case 7: A case that is not ready",
+        # With no end, the window ends at the time of the fact.
+        "  The window: 2026-11-09 00:00 UTC to 2026-11-16 14:30 UTC, the time of the fact. It must name: Lab One, up.",
+        "  Its events:",
+        "    2026-11-12 09:00 UTC. A post we do not hold",
+        "      Not held.",
+        "    2026-11-12 09:00 UTC. A post with no text",
+        "      Held, with no text. Its time is 2026-11-12 09:00 UTC, its published time. Inside the window.",
+        "    2026-11-12 09:00 UTC. A post dated after the fact",
+        "      Held, with 13 characters of text. Its time is 2026-11-17 09:00 UTC, its published time. Outside the window.",
+        "    2026-11-12 09:00 UTC. A post with no time",
+        "      Held, with 13 characters of text. It has no time.",
+        "    2026-11-12. A post on a channel that is not in the register",
+        "      Not held. Its channel, web https://gone.example/feed.xml, is not in the register.",
+        "    2026-11-12. A post on X",
+        "      Not held. Its channel, x LabOne, reads x, which is switched off in the settings.",
+        "  Items in the window: 1.",
+        "  Can run: no. 4 of its 4 events on channels that are on are not ready.",
     ]

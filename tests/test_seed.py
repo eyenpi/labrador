@@ -1,9 +1,9 @@
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
-from labrador.seed import SeedError, known, seed
+from labrador.seed import SeedError, cases, known, seed
 from tests.made_up import count
 
 def rows(db, sql):
@@ -148,3 +148,79 @@ def test_a_value_the_database_refuses_stops_the_seed_and_names_the_file(db, dsn,
     with pytest.raises(SeedError, match="orgs.csv"):
         seed(dsn, seed_folder)
     assert count(db, "org") == 0
+
+
+def at(month, day, hour=0, minute=0, second=0):
+    return datetime(2026, month, day, hour, minute, second, tzinfo=timezone.utc)
+
+
+def test_cases_fills_the_cases_and_their_events_from_their_two_files(db, dsn, seed_folder):
+    assert cases(dsn, seed_folder) == {"case": 2, "case_event": 4}
+
+    assert rows(db, 'SELECT id, title, fact_at, starts_at, ends_at, must_name, kind FROM "case" ORDER BY id') == [
+        (1, "Lab One's essay moves two groups of shares", at(11, 16, 14, 30), at(11, 9), at(11, 16, 14, 30),
+         ["security software, up", "chip makers, down"], "came from"),
+        # A window may be left open at either end, and what must be named may be left to a person.
+        (2, "Check Co's model and a made-up share", at(11, 20, 14, 30), None, None, [], "came next"),
+    ]
+    assert rows(db, "SELECT case_id, public_at, date_only, left(time_from, 7), address, connector, channel FROM case_event ORDER BY id") == [
+        (1, at(11, 14, 15, 3, 53), False, "by hand", "https://lab.example/news/essay", "web", "https://lab.example/sitemap.xml"),
+        # A date alone, when no time is known. The event was on X, so it has a channel and no address.
+        (1, at(11, 14), True, "the pre", None, "x", "LabOne"),
+        (1, at(11, 13, 9), False, "the fee", "https://lab.example/news/office", "web", "https://lab.example/feed.xml"),
+        # Not on a channel we follow: an address, and no channel.
+        (2, at(11, 19), True, "the pre", "https://investor.example/news/model", None, None),
+    ]
+    assert rows(db, 'SELECT fact, sure FROM "case" WHERE id = 2') == [
+        ("On 20 November 2026 a made-up share rose 12%.", "the move is solid. No channel yet"),
+    ]
+
+
+CASES_HEADER = "case,title,fact,fact_time,start,end,must_name,kind,sure\n"
+EVENTS_HEADER = "case,time,time_from,address,connector,channel,what\n"
+# Each pair of files that can't be loaded, with what the error names.
+REFUSED_CASE_FILES = {
+    "a time that is not a time": (
+        CASES_HEADER + "1,A case,A fact.,the 16th of November,,,,came from,solid\n",
+        EVENTS_HEADER,
+        "cases.csv, line 2",
+    ),
+    "a kind the table does not take": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came first,solid\n",
+        EVENTS_HEADER,
+        "cases.csv, line 2",
+    ),
+    "an event of a case that is not in the file": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
+        EVENTS_HEADER + "1,2026-11-14,the press,,,,An event\n" + "7,2026-11-14,the press,,,,An event of no case\n",
+        "case_events.csv, line 3",
+    ),
+    "an event with a connector and no channel": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
+        EVENTS_HEADER + "1,2026-11-14,the press,,web,,An event\n",
+        "case_events.csv, line 2",
+    ),
+}
+
+
+@pytest.mark.parametrize("what", REFUSED_CASE_FILES)
+def test_case_files_that_cant_be_loaded_name_the_file_and_line_and_leave_the_cases_as_they_were(db, dsn, seed_folder, what):
+    cases(dsn, seed_folder)
+    case_rows, event_rows, named = REFUSED_CASE_FILES[what]
+    (seed_folder / "cases.csv").write_text(case_rows)
+    (seed_folder / "case_events.csv").write_text(event_rows)
+
+    with pytest.raises(SeedError, match=re.escape(named)):
+        cases(dsn, seed_folder)
+
+    assert (count(db, "case"), count(db, "case_event")) == (2, 4)
+
+
+def test_cases_again_replaces_what_the_two_tables_held(db, dsn, seed_folder):
+    cases(dsn, seed_folder)
+    (seed_folder / "cases.csv").write_text(CASES_HEADER + "3,Another case,Another fact.,2026-11-21T14:30:00Z,,,,came from,weak\n")
+    (seed_folder / "case_events.csv").write_text(EVENTS_HEADER + "3,2026-11-20,the press,,,,Its one event\n")
+
+    assert cases(dsn, seed_folder) == {"case": 1, "case_event": 1}
+
+    assert rows(db, "SELECT c.id, e.what FROM \"case\" c JOIN case_event e ON e.case_id = c.id") == [(3, "Its one event")]

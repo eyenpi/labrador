@@ -1,12 +1,13 @@
 """The seed command fills org, person, affiliation and channel once. The known command
-fills known_item, which only the evaluation reads, and can run again.
+fills known_item, which only the evaluation reads, and the cases command fills case and
+case_event. Both can run again.
 
-They read orgs.csv, people.csv, affiliations.csv, channels.csv and known_items.csv from
-a folder. The files are never in the repository.
+They read orgs.csv, people.csv, affiliations.csv, channels.csv, known_items.csv,
+cases.csv and case_events.csv from a folder. The files are never in the repository.
 """
 
 import csv
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -96,6 +97,64 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
             raise SeedError(f"{file}: {_reason(refused)}") from None
         return {
             table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES
+        }
+
+
+def _time(text: str) -> tuple[datetime, bool]:
+    """A time of a case file, in UTC, and whether it is a date alone."""
+    time = datetime.fromisoformat(text)
+    return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)), "T" not in text and ":" not in text
+
+
+def cases(dsn: str, folder: Path) -> dict[str, int]:
+    """Fill case and case_event from cases.csv and case_events.csv, in place of what they held.
+
+    Returns the number of rows in each table.
+    """
+    files = {name: _rows(folder, name) for name in ("cases.csv", "case_events.csv")}
+    with psycopg.connect(dsn) as conn:
+        # The events go with their cases.
+        conn.execute('DELETE FROM "case"')
+        for file, rows in files.items():
+            for number, row in enumerate(rows, start=2):
+                try:
+                    if file == "cases.csv":
+                        conn.execute(
+                            'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, must_name, kind, sure)'
+                            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            (
+                                int(row["case"]),
+                                row["title"],
+                                row["fact"],
+                                _time(row["fact_time"])[0],
+                                _time(row["start"])[0] if row["start"] else None,
+                                _time(row["end"])[0] if row["end"] else None,
+                                [name.strip() for name in row["must_name"].split("|") if name.strip()],
+                                row["kind"],
+                                row["sure"],
+                            ),
+                        )
+                    else:
+                        conn.execute(
+                            "INSERT INTO case_event"
+                            " (case_id, public_at, date_only, time_from, address, connector, channel, what)"
+                            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            (
+                                int(row["case"]),
+                                *_time(row["time"]),
+                                row["time_from"],
+                                row["address"] or None,
+                                row["connector"] or None,
+                                row["channel"] or None,
+                                row["what"],
+                            ),
+                        )
+                except (psycopg.Error, KeyError, ValueError) as refused:
+                    # A value the table does not take, a column the file lacks, or a time that is not one.
+                    raise SeedError(f"{file}, line {number}: {_reason(refused)}") from None
+        return {
+            "case": conn.execute('SELECT count(*) FROM "case"').fetchone()[0],
+            "case_event": conn.execute("SELECT count(*) FROM case_event").fetchone()[0],
         }
 
 

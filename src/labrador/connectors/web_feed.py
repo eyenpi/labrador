@@ -2,13 +2,12 @@
 
 from calendar import timegm
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 import feedparser
 
-from labrador.article import Listed, stated
+from labrador.article import Listed, as_written, stated
 from labrador.keys import web_key
 from labrador.poll import NothingFound, Poll
 
@@ -31,7 +30,7 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
         # the feed wrote it, is a date with no time too.
         date_only = ":" not in entry.get("published", "")
         if published:
-            day, midnight = stated(_as_written(entry["published"]) or published)
+            day, midnight = stated(as_written(entry["published"]) or published)
             if midnight:
                 published, date_only = day, True
         when = published or _time(entry, "updated")
@@ -66,19 +65,6 @@ def _time(entry, name) -> datetime | None:
     except (OverflowError, ValueError, OSError):
         # A time past the end of the calendar is no time. The entry then gives none.
         return None
-
-
-def _as_written(text: str) -> datetime | None:
-    """A feed's time with the hour and the zone it was written in, in the two usual forms.
-
-    None for any other form, which only feedparser reads, and then only in UTC.
-    """
-    for read in (datetime.fromisoformat, parsedate_to_datetime):
-        try:
-            return read(text.strip())
-        except (TypeError, ValueError):
-            continue
-    return None
 
 
 def _as_it_came(entry) -> dict:

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador.cases import item_time
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.http import FetchError, Fetcher
@@ -49,6 +50,7 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
             _parsed(conn, settings),
             _runs(conn, settings, now),
             _x_spend(conn),
+            *_cases(conn, settings),
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
 
@@ -110,7 +112,7 @@ def _stored(conn, keys: list[str]):
     """The stored item of the first of these keys that has one, in the order of the keys."""
     loose = [key.lower() for key in keys if key.startswith(ANY_CASE)]
     rows = conn.execute(
-        "SELECT key, published_at, published_date_only FROM item WHERE key = ANY(%s) OR lower(key) = ANY(%s)",
+        TIMED + " WHERE i.key = ANY(%s) OR lower(i.key) = ANY(%s)",
         ([form for key in keys for form in _forms(key)], loose),
     ).fetchall()
     as_stored = {row["key"]: row for row in rows}
@@ -501,6 +503,110 @@ def _runs(conn, settings, now) -> list[str]:
         f"Runs over the last {hours:g} hours: {runs['timer']} started by the timer, {runs['person']} by a person",
         f"  Whether the timer runs with no help. {between}{not_done}",
     ]
+
+
+# What an item's time for a window is worked out from, for one item or for many.
+TIMED = (
+    "SELECT i.id, i.key, i.published_at, i.published_date_only, coalesce(length(i.text), 0) AS text_chars,"
+    # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
+    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
+    # Whether the poll that stored it was not a first poll.
+    " EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)"
+    " AS seen_live FROM item i"
+)
+
+
+def _cases(conn, settings) -> list[list[str]]:
+    """One block for each case: what we hold of its events, what its window holds, and whether it can run.
+
+    A case can run when it has an event on a channel that is on, and each such event is
+    held as an item with text and a time inside the window.
+    """
+    blocks = []
+    for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
+        events = conn.execute("SELECT * FROM case_event WHERE case_id = %s ORDER BY id", (case["id"],)).fetchall()
+        # The channels of a case are the channels named in its events.
+        named = sorted({(event["connector"], event["channel"]) for event in events if event["connector"]})
+        register = {
+            (channel["connector"], channel["address"]): channel
+            for channel in conn.execute(
+                "SELECT id, connector, address, paused FROM channel WHERE (connector, address) IN"
+                " (SELECT * FROM unnest(%s::text[], %s::text[]))",
+                ([connector for connector, _ in named], [address for _, address in named]),
+            )
+        }
+        start, end = case["starts_at"], case["ends_at"] or case["fact_at"]
+
+        def inside(time) -> bool:
+            return (start is None or time >= start) and time <= end
+
+        lines, ours, ready, given = [], 0, 0, {}
+        for event in events:
+            when = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else _when(event["public_at"])
+            lines.append(f"    {when}. {event['what']}")
+            held = _stored(conn, [item_key(event["address"])]) if event["address"] else None
+            # The time the case gives is the one to use when fetch could not date the item.
+            by_hand = (event["public_at"], event["date_only"]) if event["time_from"].startswith("by hand") else None
+            if held and by_hand:
+                given[held["id"]] = by_hand
+            if not event["connector"]:
+                lines.append("      No channel.")
+                continue
+            channel = register.get((event["connector"], event["channel"]))
+            name = f"{event['connector']} {event['channel']}"
+            if channel is None:
+                off = f"Its channel, {name}, is not in the register."
+            elif channel["paused"]:
+                off = f"Its channel, {name}, is paused."
+            elif event["connector"] not in settings.connectors_on:
+                off = f"Its channel, {name}, reads {event['connector']}, which is switched off in the settings."
+            else:
+                off = None
+                ours += 1
+            if not held:
+                lines.append("      Not held." + (f" {off}" if off else ""))
+                continue
+            text = f"with {held['text_chars']:,} characters of text" if held["text_chars"] else "with no text"
+            timed = item_time(held, by_hand)
+            if timed:
+                where = "Inside the window." if inside(timed[0]) else "Outside the window."
+                time = f"Its time is {_when(timed[0])}, {timed[1]}. {where}"
+            else:
+                time = "It has no time."
+            lines.append(f"      Held, {text}. {time}" + (f" {off}" if off else ""))
+            ready += bool(not off and held["text_chars"] and timed and inside(timed[0]))
+        in_window = sum(
+            1
+            for item in conn.execute(
+                TIMED + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
+                ([channel["id"] for channel in register.values()],),
+            )
+            if (timed := item_time(item, given.get(item["id"]))) and inside(timed[0])
+        )
+        if not ours:
+            can_run = "no. It has no channel." if not named else "no. None of its channels is on."
+        elif ready == ours:
+            can_run = "yes."
+        else:
+            missing = ours - ready
+            can_run = (
+                f"no. {missing} of its {numbered(ours, 'event')} on channels that are on"
+                f" {'is' if missing == 1 else 'are'} not ready."
+            )
+        opens = "from the oldest item we hold" if start is None else _when(start)
+        closes = _when(end) + ("" if case["ends_at"] else ", the time of the fact")
+        must = f"It must name: {' | '.join(case['must_name'])}." if case["must_name"] else "What it must name is left to a person."
+        blocks.append(
+            [
+                f"Case {case['id']}: {case['title']}",
+                f"  The window: {opens} to {closes}. {must}",
+                "  Its events:",
+                *lines,
+                f"  Items in the window: {in_window}.",
+                f"  Can run: {can_run}",
+            ]
+        )
+    return blocks
 
 
 def _x_spend(conn) -> list[str]:

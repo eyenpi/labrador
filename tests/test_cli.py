@@ -59,6 +59,20 @@ def test_known_from_the_command_line_says_how_many_rows_it_loaded(server, seed_f
     assert "known_items.csv, line 5" in capsys.readouterr().err
 
 
+def test_cases_from_the_command_line_says_how_many_rows_it_loaded(server, seed_folder, capsys):
+    main(["migrate"])
+    capsys.readouterr()
+
+    assert main(["cases", str(seed_folder)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["case: 2 rows", "case_event: 4 rows"]
+
+    # A file that can't be loaded ends with an error code and the line.
+    with open(seed_folder / "case_events.csv", "a") as f:
+        f.write("9,2026-11-14,the press,,,,An event of no case\n")
+    assert main(["cases", str(seed_folder)]) == 1
+    assert "case_events.csv, line 6" in capsys.readouterr().err
+
+
 def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server, seed_folder, capsys):
     # With no channel, evaluate reads no feed.
     main(["migrate"])

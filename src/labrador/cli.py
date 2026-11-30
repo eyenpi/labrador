@@ -16,7 +16,7 @@ from labrador import db, evaluate, settings
 from labrador import register
 from labrador.check import wrong
 from labrador.run import CantPoll, run
-from labrador.seed import SeedError, known, seed
+from labrador.seed import SeedError, cases, known, seed
 from labrador.status import report
 from labrador.status_page import make_server
 from labrador.timer import calendar
@@ -41,6 +41,8 @@ def main(argv=None) -> int:
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
     loading = commands.add_parser("known", help="load the known items, in place of what the table held")
     loading.add_argument("folder", type=Path, help="the folder with known_items.csv")
+    loading = commands.add_parser("cases", help="load the cases and their events, in place of what the tables held")
+    loading.add_argument("folder", type=Path, help="the folder with cases.csv and case_events.csv")
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
     # The timer polls what is due. Only a person asks for more.
     how = fetching.add_mutually_exclusive_group()
@@ -121,6 +123,13 @@ def main(argv=None) -> int:
                 print(f"{table}: {rows} rows")
         except SeedError as error:
             print(f"seed: {error}", file=sys.stderr)
+            return 1
+    elif args.command == "cases":
+        try:
+            for table, rows in cases(dsn, args.folder).items():
+                print(f"{table}: {rows} rows")
+        except SeedError as error:
+            print(f"cases: {error}", file=sys.stderr)
             return 1
     elif args.command == "known":
         try:
