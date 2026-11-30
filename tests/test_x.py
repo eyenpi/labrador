@@ -15,17 +15,12 @@ from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, keys, one, 
 API = "https://api.x.com/2"
 JSON = "application/json; charset=utf-8"
 
-# Every field a post has that an app's own key may read, and the same for its author.
+# Every field a post has that an app's own key may read.
 POST_FIELDS = (
     "article,attachments,author_id,card_uri,community_id,context_annotations,conversation_id,created_at,"
     "display_text_range,edit_controls,edit_history_tweet_ids,entities,geo,id,in_reply_to_user_id,lang,"
     "media_metadata,note_tweet,paid_partnership,possibly_sensitive,public_metrics,referenced_tweets,"
     "reply_settings,scopes,text,withheld"
-)
-USER_FIELDS = (
-    "affiliation,created_at,description,entities,id,is_identity_verified,location,most_recent_tweet_id,name,"
-    "parody,pinned_tweet_id,profile_banner_url,profile_image_url,protected,public_metrics,url,username,"
-    "verified,verified_followers_count,verified_type,withheld"
 )
 
 # X is on, and a first poll reaches back a week from NOON, to 2026-11-22 12:00 UTC. No tries inside a run.
@@ -95,22 +90,21 @@ def put(net, address, value, **how):
 
 
 def lookup_address(handle):
-    """The address of the look-up of an account by its handle."""
-    return f"{API}/users/by/username/{handle}?" + urlencode({"user.fields": USER_FIELDS}, safe=",")
+    """The address of the look-up of an account by its handle. Only its id is wanted, so no field is asked for."""
+    return f"{API}/users/by/username/{handle}"
 
 
 def lookup(net, handle, found):
-    put(net, lookup_address(handle), {"data": found})
+    """X's answer with no field asked for: the account's id, name and handle."""
+    put(net, lookup_address(handle), {"data": {name: found[name] for name in ("id", "name", "username")}})
 
 
 def timeline_address(user_id, size=100, token=None, **window):
-    """The address of one page of a user's timeline: original posts only, with every field and the author."""
+    """The address of one page of a user's timeline: original posts only, with every field and not the author."""
     query = {
         "max_results": size,
         "exclude": "retweets,replies",
         "tweet.fields": POST_FIELDS,
-        "expansions": "author_id",
-        "user.fields": USER_FIELDS,
         **window,
     }
     if token:
@@ -126,7 +120,7 @@ def timeline(net, author, pages, size=100, **window):
             meta |= {"newest_id": posts[0]["id"], "oldest_id": posts[-1]["id"]}
         if n + 1 < len(pages):
             meta["next_token"] = f"page{n + 2}token"
-        answer = {"data": posts, "includes": {"users": [author]}, "meta": meta} if posts else {"meta": meta}
+        answer = {"data": posts, "meta": meta} if posts else {"meta": meta}
         put(net, timeline_address(author["id"], size, f"page{n + 1}token" if n else None, **window), answer)
 
 
@@ -168,13 +162,12 @@ def test_a_first_poll_turns_the_timeline_into_items(db, dsn):
     assert first["title"] is None
     assert first["published_at"] == datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
     assert first["published_date_only"] is False
-    # The record is the post as it came, with its author at that moment.
-    assert first["record"] == {"data": newest, "includes": {"users": [LAB]}}
+    # The record is the post as it came, and nothing else about its author.
+    assert first["record"] == {"data": newest}
     assert found["x:post:1862000000000000300"]["text"] == "Our evals, in one thread below."
     assert found["x:post:1862000000000000300"]["record"]["data"]["referenced_tweets"][0]["type"] == "quoted"
     assert polls(db) == [("ok", 4)]
-    # The account looked up, then four posts. Its author came again with them, and X charges for a
-    # thing once a day.
+    # The account looked up, then four posts.
     assert one(db, 'SELECT cost FROM "fetch"')["cost"] == Decimal("0.03")
     assert {s["first_poll"] for s in db.execute("SELECT first_poll FROM sighting")} == {True}
     # Every request carried the key.
@@ -213,9 +206,9 @@ def test_a_second_poll_asks_only_for_what_is_newer_and_adds_nothing_twice(db, ds
     run(dsn, X_ON, transport=net.transport, clock=clock)
 
     assert polls(db) == [("ok", 1), ("ok", 1), ("ok", 0)]
-    # The look-up and a post, then two posts and their author, then nothing.
+    # The look-up and a post, then two posts, then nothing.
     costs = [p["cost"] for p in db.execute('SELECT cost FROM "fetch" ORDER BY id')]
-    assert costs == [Decimal("0.015"), Decimal("0.02"), Decimal("0")]
+    assert costs == [Decimal("0.015"), Decimal("0.01"), Decimal("0")]
     assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]["last_post_id"] == "1862000000000000900"
 
 
@@ -265,27 +258,27 @@ def followed(net, clock, db, dsn):
 def test_the_daily_cap_stops_x_channels_until_the_next_day_and_opens_one_problem(db, dsn):
     net, clock = Net(), Clock(NOON)
     lab, ada = followed(net, clock, db, dsn)
-    # The cap pays for one page of eight posts with its author, and then less than X's least page of five.
-    capped = X_ON.model_copy(update={"x_daily_cap_usd": 0.05})
+    # The cap pays for one page of six posts. Two come, and then less than X's least page of five is left.
+    capped = X_ON.model_copy(update={"x_daily_cap_usd": 0.03})
     newer = {"LabOne": "1862000000000000400", "AdaExample": "1862000000000000410"}
     for account, post_id in ((LAB, "1862000000000000500"), (ADA, "1862000000000000510")):
         two = [post(post_id, "2026-11-30T08:00:00.000Z", "A made-up post.", account["id"]),
                post(str(int(post_id) - 1), "2026-11-30T07:00:00.000Z", "Another one.", account["id"])]
-        timeline(net, account, [two], size=8, since_id=newer[account["username"]])
+        timeline(net, account, [two], size=6, since_id=newer[account["username"]])
     clock.forward(days=1)
     run(dsn, capped, transport=net.transport, clock=clock)
 
     # Whichever channel came first was read. The other was not asked, and is not marked.
-    asked = {name: net.asked(timeline_address(a["id"], 8, since_id=newer[name]))
+    asked = {name: net.asked(timeline_address(a["id"], 6, since_id=newer[name]))
              for name, a in (("LabOne", LAB), ("AdaExample", ADA))}
     assert sorted(asked.values()) == [0, 1]
     today = db.execute('SELECT channel_id, cost FROM "fetch" WHERE started_at = %s', (clock.now(),)).fetchall()
-    assert len(today) == 1 and today[0]["cost"] == Decimal("0.02")
+    assert len(today) == 1 and today[0]["cost"] == Decimal("0.01")
     waiting = ada if asked["LabOne"] else lab
     assert one(db, "SELECT last_polled_at FROM channel WHERE id = %s", waiting)["last_polled_at"] == NOON
     problem = one(db, "SELECT * FROM problem")
     assert (problem["kind"], problem["connector"], problem["channel_id"]) == ("x_daily_cap", "x", None)
-    assert "0.02" in problem["what"] and "0.05" in problem["what"] and problem["try"]
+    assert "$0.010 of its $0.030" in problem["what"] and problem["try"]
     assert problem["cleared_at"] is None
 
     # An hour later the channel that waits is due, and X is not asked.
@@ -308,7 +301,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     add_channel(db, "x", "AdaExample")
     net, clock = Net(), Clock(NOON)
     # The budget pays for the look-up and one page of eight. One poll at a time, in the channels' order.
-    budget = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.06, "polls_at_once": 1})
+    budget = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.05, "polls_at_once": 1})
     lookup(net, "LabOne", LAB)
     lookup(net, "AdaExample", ADA)
     eight = [post(f"18620000000000008{n:02}", f"2026-11-28T{n:02}:00:00.000Z", f"Post {n}.", LAB["id"])
@@ -326,7 +319,7 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
     assert [a for a in net.requests if "AdaExample" in a or ADA["id"] in a] == []
     problem = one(db, "SELECT * FROM problem")
     assert (problem["kind"], problem["connector"]) == ("x_first_poll_budget", "x")
-    assert "0.050" in problem["what"] and "0.060" in problem["what"]
+    assert "$0.050 of its $0.050" in problem["what"]
 
     # The next day the first account goes on from its newest post, paid from the day's cap.
     # The older posts its first poll did not reach are not read.
@@ -353,8 +346,8 @@ def test_first_polls_pay_from_their_own_budget_and_one_cut_short_keeps_the_histo
 def test_a_later_poll_cut_short_by_the_cap_is_finished_by_the_next_poll_without_asking_twice(db, dsn):
     net, clock = Net(), Clock(NOON)
     followed(net, clock, db, dsn)
-    # The cap pays for one page of ten posts with its author, and nothing more.
-    capped = X_ON.model_copy(update={"x_daily_cap_usd": 0.06, "polls_at_once": 1})
+    # The cap pays for one page of ten posts, and nothing more.
+    capped = X_ON.model_copy(update={"x_daily_cap_usd": 0.05, "polls_at_once": 1})
     ten = [post(f"186200000000000{n}", "2026-11-30T08:00:00.000Z", f"Post {n}.", LAB["id"])
            for n in range(1010, 1000, -1)]
     timeline(net, LAB, [ten, []], size=10, since_id="1862000000000000400")
@@ -502,8 +495,8 @@ def test_the_budget_problem_closes_when_no_channel_waits_for_a_first_poll_any_mo
     lookup(net, "LabOne", LAB)
     six = [post(f"186200000000000040{n}", "2026-11-28T10:00:00.000Z", f"Post {n}.", LAB["id"]) for n in (6, 5, 4, 3, 2, 1)]
     older = [post("1862000000000000300", "2026-11-27T10:00:00.000Z", "An older one.", LAB["id"])]
-    # The budget pays for the look-up and one page of six posts with their author.
-    tight = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.05})
+    # The budget pays for the look-up and one page of six posts.
+    tight = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.04})
     timeline(net, LAB, [six, older], size=6, **WEEK_BACK)
 
     run(dsn, tight, transport=net.transport, clock=clock)
@@ -545,7 +538,7 @@ def test_a_page_with_posts_and_an_error_beside_them_is_read(db, dsn):
     one_post = post("1862000000000000400", "2026-11-28T10:00:00.000Z", "A post.", LAB["id"])
     # An error about something a post points to comes beside the posts, and is no failure.
     put(net, timeline_address(LAB["id"], **WEEK_BACK), {
-        "data": [one_post], "includes": {"users": [LAB]}, "meta": {"result_count": 1},
+        "data": [one_post], "meta": {"result_count": 1},
         "errors": [{"title": "Not Found Error", "detail": "Could not find tweet with id: [1].", "resource_type": "tweet"}],
     })
 
