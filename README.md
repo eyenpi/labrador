@@ -12,9 +12,9 @@ Built so far: the tables, the seed command, one run of fetch, the six connectors
 
 The filter gives every item one of four results, with the reason: not information, a repeat of an item we hold, routine, or kept for a careful read in step 3. Nothing is deleted.
 
-Models observe and code decides. Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/questions.toml`. Code adds up the answers against the bars in the settings, and finds repeats by itself. Each result is written once, under the versions of the questions, the model and the settings. A changed bar gives each item a new result from the stored answers, and Jev is not asked again.
+Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/questions.toml`. Code decides the result: it adds up the answers, compares the sum with the bars in the settings, and finds repeats by comparing items. The filter writes each result once, under the versions of the questions, the model and the settings. When a bar changes, it writes a new result for each item from the stored answers, without asking Jev again.
 
-The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. It is off on prod until it is turned on there.
+The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. Prod's settings file turns it off until Ali turns it on.
 
 ## Commands
 
@@ -33,8 +33,8 @@ The program is one command.
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
 | `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X, watched pages and listing pages are left alone |
-| `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, four at a time, and each result is written as soon as it is decided |
-| `labrador filter --case <number>` | The filter on a case: only the items its channels published inside its window. It uses Jev's stored answers, and asks Jev first about an item that has none. Code decides again, with repeats looked for among the case's items only. It prints each item's result and reason, and whether every event of the case was kept, and writes nothing for the case |
+| `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, four at a time. The filter writes each result as soon as it decides it |
+| `labrador filter --case <number>` | The filter on a case: only the items its channels published inside its window. It uses Jev's stored answers, and asks Jev first about an item that has none. It decides again in code, and looks for repeats among the case's items only. It prints each item's result and reason, and whether every event of the case was kept, and writes nothing for the case |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -87,7 +87,7 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. It needs `X_BEARER_TOKEN`, and it costs money, so it is off in every settings file until its one-dollar test. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `src/labrador/filter.py` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
-| `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. A change to the file is a new version, and every item is asked again |
+| `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
 | `src/labrador/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
 | `src/labrador/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
 | `tests/` | The tests. Every page and answer in them is made up |
