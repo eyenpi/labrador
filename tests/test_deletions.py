@@ -216,8 +216,9 @@ def found(post_id):
 
 def test_after_a_long_absence_every_held_post_is_looked_up_again_and_those_x_no_longer_gives_go(db, dsn):
     lab = x_channel(db)
-    hold(db, lab, "1862000000000000400")
-    hold(db, lab, "1862000000000000040")
+    hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(days=1))
+    hold(db, lab, "1862000000000000040", seen_at=NOON - timedelta(hours=2))
+    hold(db, lab, "1862000000000000900", seen_at=NOON - timedelta(minutes=2))
     # Away for 10 minutes. X sends again only the last 5 minutes.
     was_away(db, NOON - timedelta(minutes=10))
     subscribed(net := Net(), LAB_ID)
@@ -227,10 +228,24 @@ def test_after_a_long_absence_every_held_post_is_looked_up_again_and_those_x_no_
 
     serve(dsn, net)
 
-    assert keys(db) == ["x:post:1862000000000000400"]
+    # The post stored 2 minutes ago was watched by what X sends again, and is not looked up.
+    assert keys(db) == ["x:post:1862000000000000400", "x:post:1862000000000000900"]
     assert count(db, "x_recheck") == 0
-    # One post was given, and paid for.
+    # X charges for a post once in a UTC day. The one given was first read yesterday, so it is paid for.
     assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 2, "gone": 1, "cost": Decimal("0.005")}
+
+
+def test_a_post_first_read_today_costs_nothing_to_look_up_again(db, dsn):
+    lab = x_channel(db)
+    hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(hours=1))
+    was_away(db, NOON - timedelta(minutes=30))
+    subscribed(net := Net(), LAB_ID)
+    net.put(look_up("1862000000000000400"), json.dumps({"data": [found("1862000000000000400")]}), type=JSON)
+    net.put_all(STREAM, [stream("")])
+
+    serve(dsn, net)
+
+    assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 1, "gone": 0, "cost": Decimal("0")}
 
 
 def test_after_an_absence_x_sends_again_nothing_is_looked_up(db, dsn):
@@ -250,7 +265,7 @@ def test_after_an_absence_x_sends_again_nothing_is_looked_up(db, dsn):
 def test_a_look_up_spends_only_the_cap_of_the_day_and_the_rest_waits_for_the_next_day(db, dsn):
     lab = x_channel(db)
     for post_id in ("1862000000000000400", "1862000000000000300", "1862000000000000040"):
-        hold(db, lab, post_id)
+        hold(db, lab, post_id, seen_at=NOON - timedelta(days=1))
     was_away(db, NOON - timedelta(hours=1))
     subscribed(net := Net(), LAB_ID)
     net.put(look_up("1862000000000000040"), json.dumps({"data": [found("1862000000000000040")]}), type=JSON)

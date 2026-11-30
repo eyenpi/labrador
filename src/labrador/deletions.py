@@ -14,7 +14,7 @@ day, and what the money can't cover waits for the next day.
 import json
 import logging
 import os
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import httpx
 import psycopg
@@ -125,11 +125,13 @@ def _connection(client, conn, settings, clock) -> None:
         away_since = last or conn.execute(
             "SELECT min(first_seen_at) AS at FROM item WHERE key LIKE 'x:post:%'"
         ).fetchone()["at"]
-        if away_since and now - away_since > timedelta(minutes=settings.x_stream_backfill_minutes):
+        backfill = timedelta(minutes=settings.x_stream_backfill_minutes)
+        if away_since and now - away_since > backfill:
+            # A post stored within what X sends again was watched all the same.
             conn.execute(
-                "INSERT INTO x_recheck (item_id, since) SELECT id, %s FROM item WHERE key LIKE 'x:post:%%'"
-                " ON CONFLICT DO NOTHING",
-                (away_since,),
+                "INSERT INTO x_recheck (item_id, since) SELECT id, %s FROM item"
+                " WHERE key LIKE 'x:post:%%' AND first_seen_at <= %s ON CONFLICT DO NOTHING",
+                (away_since, now - backfill),
             )
         problems.cleared(conn, problems.X_STREAM_AWAY, now)
         look_up_again(client, conn, settings, now)
@@ -217,8 +219,8 @@ def look_up_again(client, conn, settings, now) -> None:
                 )
                 return
             rows = conn.execute(
-                "SELECT i.id, substr(i.key, 8) AS post_id FROM x_recheck r JOIN item i ON i.id = r.item_id"
-                " ORDER BY i.id DESC LIMIT %s",
+                "SELECT i.id, substr(i.key, 8) AS post_id, i.first_seen_at FROM x_recheck r"
+                " JOIN item i ON i.id = r.item_id ORDER BY i.id DESC LIMIT %s",
                 (size,),
             ).fetchall()
             # Post ids are digits, so they go in the address as they are.
@@ -233,6 +235,9 @@ def look_up_again(client, conn, settings, now) -> None:
                 for error in body.get("errors", [])
                 if error.get("type") in NO_LONGER_GIVEN and error.get("resource_type") == "tweet"
             }
+            # X charges for a post once in a UTC day, so a post first read today costs nothing more.
+            today = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            paid = [row for row in rows if row["post_id"] in given and row["first_seen_at"] < today]
             with conn.transaction():
                 for row in rows:
                     if row["post_id"] in no_longer:
@@ -241,7 +246,7 @@ def look_up_again(client, conn, settings, now) -> None:
                 conn.execute("DELETE FROM x_recheck WHERE item_id = ANY(%s)", (answered,))
                 conn.execute(
                     "INSERT INTO x_lookup (at, asked, gone, cost) VALUES (%s, %s, %s, %s)",
-                    (now, len(rows), len(no_longer & {row["post_id"] for row in rows}), price * len(given)),
+                    (now, len(rows), len(no_longer & {row["post_id"] for row in rows}), price * len(paid)),
                 )
             log.info("deletions: looked up %s held posts again, %s no longer on X", len(rows), len(no_longer))
             if not answered:
