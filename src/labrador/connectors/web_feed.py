@@ -2,12 +2,13 @@
 
 from calendar import timegm
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 import feedparser
 
-from labrador.article import Listed
+from labrador.article import Listed, stated
 from labrador.keys import web_key
 from labrador.poll import NothingFound, Poll
 
@@ -26,6 +27,13 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
         # The window goes by the published time. An entry that gives only its last change
         # is dropped when even that is too old, because a change never comes before publication.
         published = _time(entry, "published")
+        # A feed's date with no time has no colon in it. A time of exactly midnight, as
+        # the feed wrote it, is a date with no time too.
+        date_only = ":" not in entry.get("published", "")
+        if published:
+            day, midnight = stated(_as_written(entry["published"]) or published)
+            if midnight:
+                published, date_only = day, True
         when = published or _time(entry, "updated")
         if when and when < poll.since:
             continue
@@ -44,8 +52,7 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
                 title=entry.get("title"),
                 summary=_summary(entry),
                 published=published,
-                # A feed's date with no time has no colon in it.
-                date_only=":" not in entry.get("published", ""),
+                date_only=date_only,
             ),
         )
     return found, {}
@@ -54,7 +61,24 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
 def _time(entry, name) -> datetime | None:
     # Asked with "in", because feedparser answers a missing updated time with the published one.
     parsed = entry[name + "_parsed"] if name + "_parsed" in entry else None
-    return datetime.fromtimestamp(timegm(parsed), timezone.utc) if parsed else None
+    try:
+        return datetime.fromtimestamp(timegm(parsed), timezone.utc) if parsed else None
+    except (OverflowError, ValueError, OSError):
+        # A time past the end of the calendar is no time. The entry then gives none.
+        return None
+
+
+def _as_written(text: str) -> datetime | None:
+    """A feed's time with the hour and the zone it was written in, in the two usual forms.
+
+    None for any other form, which only feedparser reads, and then only in UTC.
+    """
+    for read in (datetime.fromisoformat, parsedate_to_datetime):
+        try:
+            return read(text.strip())
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def _as_it_came(entry) -> dict:
