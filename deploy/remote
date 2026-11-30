@@ -33,41 +33,58 @@ case "$server" in
     *[[:space:]]*) echo "deploy/remote: more than one running server for $env: $server" >&2; exit 1 ;;
 esac
 
+# What the command prints is written to the environment's own bucket, under commands/. A
+# role may read it there, and no role needs to read the output of commands on other servers.
+account=$(aws sts get-caller-identity --query Account --output text)
+bucket="labrador-$env-$account"
 # The script travels as base64, so its quotes and line ends arrive whole.
 packed=$(base64 < "$script" | tr -d '\n')
 # Each command has a file of its own on the server, so two that run at once can't swap scripts.
-command="f=\$(mktemp) && echo $packed | base64 -d > \$f && bash \$f $*; code=\$?; rm -f \$f; exit \$code"
+# Its last line of output is a line of its own with the exit code, and says that it ended.
+end="labrador-remote-exit"
+command="f=\$(mktemp) && echo $packed | base64 -d > \$f && bash \$f $*; code=\$?; rm -f \$f; printf '\\\\n$end %s\\\\n' \$code; exit \$code"
 id=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
-    --parameters "{\"commands\":[\"$command\"]}" --query Command.CommandId --output text)
+    --parameters "{\"commands\":[\"$command\"]}" \
+    --output-s3-bucket-name "$bucket" --output-s3-key-prefix commands \
+    --query Command.CommandId --output text)
 
+out=$(mktemp)
+err=$(mktemp)
+trap 'rm -f "$out" "$err"' EXIT
 waited=0
+# Session Manager writes the output to the bucket once, when the command has ended.
 while :; do
-    if ! status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-        --query Status --output text 2>&1); then
-        case "$status" in
-            # Right after it is sent, the command is not known to the server yet.
-            *InvocationDoesNotExist*) status=Pending ;;
-            # Anything else, such as a sign-in that ended, would never get better by waiting.
-            *) echo "deploy/remote: $status" >&2; exit 1 ;;
-        esac
+    if ! key=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "commands/$id/" \
+        --query "Contents[?ends_with(Key, '/stdout')].Key | [0]" --output text 2>"$err"); then
+        # Such as a sign-in that ended. It would never get better by waiting.
+        echo "deploy/remote: $(cat "$err")" >&2
+        exit 1
     fi
-    case "$status" in
-        Pending | InProgress | Delayed | Cancelling) ;;
-        *) break ;;
-    esac
+    if [ "$key" != None ] && aws s3 cp --quiet "s3://$bucket/$key" "$out"; then
+        [ "$(tail -n 1 "$out" | cut -d' ' -f1)" != "$end" ] || break
+        # Output without the last line: the command was stopped before the script's end, such
+        # as by Session Manager's time limit or a stopping server.
+        cat "$out"
+        echo "deploy/remote: the command $id ended before the script could say its exit code" >&2
+        exit 1
+    fi
     if [ "$waited" -ge "$at_most" ]; then
-        echo "deploy/remote: the command has not ended after $at_most seconds" >&2
+        echo "deploy/remote: the command $id has not ended after $at_most seconds" >&2
         exit 1
     fi
     sleep "$every"
     waited=$((waited + every))
 done
 
-aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-    --query StandardOutputContent --output text
-aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-    --query StandardErrorContent --output text >&2
-code=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-    --query ResponseCode --output text)
-[ "$status" = Success ] || echo "deploy/remote: the command ended as $status" >&2
+last=$(tail -n 1 "$out")
+code=${last##* }
+# The output as the script printed it: without the line break and the line that were added after it.
+printed=$(($(wc -c < "$out") - ${#last} - 2))
+[ "$printed" -eq 0 ] || head -c "$printed" "$out"
+if aws s3 cp --quiet "s3://$bucket/${key%/stdout}/stderr" "$err" 2>/dev/null; then
+    cat "$err" >&2
+    # Session Manager ends a failed command's errors with a line of its own, and no line break.
+    [ -z "$(tail -c 1 "$err")" ] || echo >&2
+fi
+[ "$code" = 0 ] || echo "deploy/remote: the command ended with exit code $code" >&2
 exit "$code"

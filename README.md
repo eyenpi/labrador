@@ -46,20 +46,20 @@ The program is one command.
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
 
-It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store.
+It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store. `labrador serve` gets only the database's address and the page's password, and no other command gets that password.
 
 ## Dev
 
-A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The deploy fails unless the program on dev then says it runs that commit.
+A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once. The deploy fails unless the program on dev then says it runs that commit.
 
 | Script | What it does |
 |---|---|
 | `infra/bootstrap` | Creates the private bucket for Terraform's state, once |
-| `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments |
+| `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments. `shared` also holds the month's AWS budget, which emails the address in `BUDGET_EMAIL` of the keys file when the spend passes its amount or is forecast to |
 | `infra/put-keys <env> NAME ...` | Copies source keys from the keys file on this machine into Parameter Store |
 | `infra/put-seed <env>` | Copies the seed rows from this machine into the environment's private bucket |
 | `lab <env> <command>` | Runs a labrador command on the environment's server, for example `./lab dev status` or `./lab dev pause 12` |
-| `deploy/remote <env> <script>` | Runs a script on the environment's server through Session Manager. The servers have no SSH |
+| `deploy/remote <env> <script>` | Runs a script on the environment's server through Session Manager, and prints what it printed, which Session Manager leaves in the environment's private bucket. The servers have no SSH |
 
 Everything under `infra/` except `plan` changes AWS, so ask first.
 

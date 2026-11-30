@@ -38,11 +38,14 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
       # GitHub signs in through a role it is allowed to use. No AWS key is stored in GitHub.
+      # The role's name holds the account id, so it is a secret, which GitHub never prints,
+      # and the account id is hidden in every line after this one.
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.tip.outputs.stale != 'true'
         with:
-          role-to-assume: ${{ vars.DEV_ROLE }}
+          role-to-assume: ${{ secrets.DEV_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
       - name: Build the image of this commit, once
         if: steps.tip.outputs.stale != 'true'
         run: |

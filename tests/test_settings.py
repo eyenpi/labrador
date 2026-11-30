@@ -107,9 +107,15 @@ def test_the_defaults_are_the_numbers_on_the_page():
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS
 
 
-def test_prod_runs_on_the_defaults_with_the_filter_off():
-    # The filter of step 2 is off on prod until Ali turns it on.
-    assert load(ROOT / "settings/prod.toml") == Settings(filter_on=False)
+def test_prod_reaches_back_100_days_reads_web_articles_and_watched_pages_every_hour_and_has_the_filter_off():
+    prod, default = load(ROOT / "settings/prod.toml").model_dump(), Settings().model_dump()
+    changed = {name: prod[name] for name in prod if prod[name] != default[name]}
+    assert changed == {
+        "first_poll_days": 100,
+        "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1},
+        # The filter of step 2 is off on prod until Ali turns it on.
+        "filter_on": False,
+    }
 
 
 def test_dev_starts_small():
