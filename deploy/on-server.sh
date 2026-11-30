@@ -65,6 +65,7 @@ next() { LABRADOR_SERVER=/etc/labrador/server.next /usr/local/bin/labrador.next 
 # units below need are settings, so the new version says what they are: when the timer
 # starts a run, the status page's port, and how long the page may take to start.
 calendar=$(next timer)
+every=$(next setting run_every_hours)
 # A version from before the status page does not know the command, and says so with the
 # exit code 2. Going back to one takes the page down. Any other failure stops the deploy,
 # so that a passing hiccup can't switch the page off.
@@ -108,6 +109,8 @@ Description=Starts labrador fetch
 
 [Timer]
 OnCalendar=$calendar
+# A time the timer missed while it was stopped, or the server was off, starts a run when it starts again.
+Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -132,11 +135,15 @@ Restart=always
 WantedBy=multi-user.target
 UNIT
 
-# The timer is always restarted. Starting it makes it fire at once, so the timer starts a
-# run on the new version now, and check sees that run within minutes, not at the next hour.
+# The timer is always restarted, and starts a run on the new version at once, so check sees
+# that run within minutes and not at the next hour. A plain restart starts one only now and
+# then. The timer keeps the time of its last run in a stamp. Set back by two of its intervals,
+# it has missed a time, and a persistent timer then starts the run when it starts.
 install --mode 644 /run/labrador-fetch.timer "$timer"
 systemctl daemon-reload
 systemctl enable --quiet labrador-fetch.timer
+touch --date "@$(( $(date +%s) - $(awk -v hours="$every" 'BEGIN { printf "%d", hours * 2 * 3600 }') ))" \
+    /var/lib/systemd/timers/stamp-labrador-fetch.timer
 systemctl restart labrador-fetch.timer
 
 # The status page moves to the new version. Whatever still holds its port is from an
