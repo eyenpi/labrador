@@ -154,10 +154,11 @@ if [ "$running" != "labrador $commit" ]; then
 fi
 # The status page is a container of its own, so it is asked too: it must run this image,
 # and it must answer and ask for its password. It needs a moment to start, so curl tries
-# again until it answers, for page_start seconds at most.
+# again until it answers. curl doubles its wait after each try, so trying for twice
+# page_start seconds makes sure of one try after the page has had page_start seconds.
 if [ -n "$port" ]; then
     answer=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time "$page_start" \
-        --retry "$page_start" --retry-all-errors --retry-max-time "$page_start" "http://localhost:$port/" || true)
+        --retry "$page_start" --retry-all-errors --retry-max-time "$((page_start * 2))" "http://localhost:$port/" || true)
     serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
     if [ "$serving" != "$image" ] || [ "${answer: -3}" != 401 ]; then
         echo "The status page runs '$serving' and answers '$answer'. It should run $image and answer 401." >&2
