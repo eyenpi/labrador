@@ -83,6 +83,10 @@ class Fetcher:
         robots rules apply. bearer is the source's key. pause is the least time, in
         seconds, between two requests to the host.
         """
+        # Where robots rules apply, the host is a site. Anywhere else it is an API.
+        return self._get(address, hosts, robots, bearer, pause, api=not robots)
+
+    def _get(self, address: str, hosts: set[str], robots: bool, bearer: str | None, pause: float, api: bool) -> Page:
         allowed = {_host(name) for name in hosts}
         for _ in range(self.settings.redirects + 1):
             host = _host(urlsplit(address).hostname or "")
@@ -91,7 +95,7 @@ class Fetcher:
             if robots and not self._robots_for(address, hosts).allows(address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
             with self._one_at_a_time(host):
-                response, body = self._ask(address, host, bearer, pause)
+                response, body = self._ask(address, host, bearer, pause, api)
             if not response.has_redirect_location:
                 return Page(address, body)
             address = str(response.next_request.url)
@@ -107,7 +111,7 @@ class Fetcher:
         with self._one_at_a_time("robots of " + site):
             if site not in self._robots:
                 try:
-                    page = self.get(site + "/robots.txt", hosts=hosts)
+                    page = self._get(site + "/robots.txt", hosts, False, None, 0, api=False)
                     rules = Rules(page.body.decode("utf-8", "replace"), AGENT)
                 except HostLeft:
                     # A 429 is not an answer about the rules. The host is left, and nothing is decided.
@@ -128,7 +132,9 @@ class Fetcher:
             raise Failed(str(rules))
         return rules
 
-    def _ask(self, address: str, host: str, bearer: str | None, pause: float) -> tuple[httpx.Response, bytes]:
+    def _ask(
+        self, address: str, host: str, bearer: str | None, pause: float, api: bool
+    ) -> tuple[httpx.Response, bytes]:
         """One request with its tries. Raises when no try gave an answer to use."""
         for tries, wait in enumerate([*self.settings.retry_waits_seconds, None], start=1):
             if host in self._left:
@@ -154,7 +160,7 @@ class Fetcher:
                 status = response.status_code
                 if status < 300 or response.has_redirect_location:
                     return response, body
-                if status == 429 or _rate_limit_403(response):
+                if status == 429 or (api and _rate_limit_403(response)):
                     asked = _retry_after(response, self.clock.now())
                     # The last try, no wait given, or a wait of a minute or more: leave the host.
                     if wait is None or asked is None or asked >= self.settings.rate_limit_wait_seconds:
@@ -220,11 +226,14 @@ def _known_type(kind: str) -> bool:
 
 
 def _rate_limit_403(response: httpx.Response) -> bool:
-    """GitHub answers 403 where others answer 429, and says in a header that nothing is left.
+    """An API such as GitHub's answers 403 where others answer 429: its count for the hour
+    is used up, or too many requests came at once and it names a wait.
 
-    Any other 403 is a failure like any other, also when it names a wait.
+    On a site, a 403 is a failure like any other, also when it names a wait.
     """
-    return response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
+    return response.status_code == 403 and (
+        response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
+    )
 
 
 def _retry_after(response: httpx.Response, now: datetime) -> float | None:

@@ -26,6 +26,7 @@ The program is one command.
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
 | `labrador add-channel <owner> <connector> <address>` | Adds a place to fetch for an org or a person. A web channel also takes `--via feed`, `sitemap` or `listing`, and a sitemap takes `--only` with the paths that count |
+| `labrador channels` | Lists the channels, each with its number |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
 | `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD` |
 | `labrador setting <name>` | Prints one setting of this environment |

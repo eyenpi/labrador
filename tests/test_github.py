@@ -394,7 +394,8 @@ def test_what_a_first_poll_could_not_finish_still_counts_as_found_on_the_first_p
     }
 
 
-def test_githubs_403_for_its_rate_limit_leaves_the_host_like_a_429(db, dsn, token):
+@pytest.mark.parametrize("headers", [{"x-ratelimit-remaining": "0"}, {"x-ratelimit-remaining": "4990", "retry-after": "120"}])
+def test_githubs_403_for_its_rate_limit_leaves_the_host_like_a_429(db, dsn, token, headers):
     add_channel(db, "github", "org/lab-one")
     net, clock = Net(), Clock(NOON)
     names = [f"lab-one/r{n}" for n in range(4)]
@@ -402,7 +403,8 @@ def test_githubs_403_for_its_rate_limit_leaves_the_host_like_a_429(db, dsn, toke
     put(net, f"{API}/repos/lab-one/r0/readme", readme("lab-one/r0", "# r0\n"))
     releases(net, "lab-one/r0")
     limited = {"message": "API rate limit exceeded"}
-    put(net, f"{API}/repos/lab-one/r1/readme", limited, status=403, headers={"x-ratelimit-remaining": "0"})
+    # GitHub says so with nothing left of its hourly count, or, for too many requests at once, with a wait.
+    put(net, f"{API}/repos/lab-one/r1/readme", limited, status=403, headers=headers)
 
     run(dsn, WEEK, transport=net.transport, clock=clock)
 

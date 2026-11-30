@@ -52,6 +52,7 @@ def main(argv=None) -> int:
     adding.add_argument("address")
     adding.add_argument("--via", help="for a web channel: feed, sitemap or listing")
     adding.add_argument("--only", nargs="+", help="for a sitemap: the paths that count")
+    commands.add_parser("channels", help="list the channels with their numbers")
     commands.add_parser("pause", help="stop polling a channel. Its items stay").add_argument("channel", type=int)
     commands.add_parser("resume", help="poll a paused channel again").add_argument("channel", type=int)
     checking = commands.add_parser("check", help="read this environment and say what is wrong. It changes nothing")
@@ -91,6 +92,8 @@ def main(argv=None) -> int:
         except register.RegisterError as error:
             print(f"{args.command}: {error}", file=sys.stderr)
             return 1
+    elif args.command == "channels":
+        print("\n".join(register.channels(dsn)))
     elif args.command == "migrate":
         for name in db.migrate(dsn):
             print(f"applied {name}")

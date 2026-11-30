@@ -39,6 +39,8 @@ def add_channel(dsn, owner: str, connector: str, address: str, via: str | None =
     """A channel of an org or a person, by the owner's name. Its first poll reaches back like any first poll."""
     if (connector == "web") != (via is not None):
         raise RegisterError("A web channel says how it is read: feed, sitemap or listing. No other channel does.")
+    if only and via != "sitemap":
+        raise RegisterError("Only a sitemap channel takes paths that count.")
     with psycopg.connect(dsn) as conn:
         org = conn.execute("SELECT id FROM org WHERE name = %s", (owner,)).fetchone()
         person = conn.execute("SELECT id FROM person WHERE name = %s", (owner,)).fetchone()
@@ -59,13 +61,26 @@ def add_channel(dsn, owner: str, connector: str, address: str, via: str | None =
         raise RegisterError(f"The database refused the channel: {refused.diag.message_primary}") from None
 
 
+def channels(dsn) -> list[str]:
+    """Every channel on one line, with the number that pause and resume take."""
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute("SELECT id, connector, via, address, paused FROM channel ORDER BY id").fetchall()
+    return [
+        " ".join(str(part) for part in (number, connector, via, address) if part) + (", paused" if paused else "")
+        for number, connector, via, address, paused in rows
+    ]
+
+
 def _set_paused(dsn, channel_id: int, paused: bool) -> None:
     with psycopg.connect(dsn) as conn:
-        # Failures in a row are counted afresh on either side of a pause.
-        changed = conn.execute("UPDATE channel SET paused = %s, failures = 0 WHERE id = %s", (paused, channel_id))
-        if not changed.rowcount:
+        if not conn.execute("SELECT 1 FROM channel WHERE id = %s", (channel_id,)).fetchone():
             raise RegisterError(f"There is no channel {channel_id}.")
-        if paused:
+        # Failures in a row are counted afresh on either side of a pause. A channel that
+        # is already as asked is left alone, with its count and its problems.
+        changed = conn.execute(
+            "UPDATE channel SET paused = %s, failures = 0 WHERE id = %s AND paused <> %s", (paused, channel_id, paused)
+        )
+        if paused and changed.rowcount:
             # A paused channel is not polled, so nothing else would ever close its problems.
             conn.execute(
                 "UPDATE problem SET cleared_at = now() WHERE channel_id = %s AND cleared_at IS NULL", (channel_id,)

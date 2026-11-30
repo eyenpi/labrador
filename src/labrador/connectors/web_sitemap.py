@@ -49,7 +49,8 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
         if changed and changed < poll.since:
             continue
         found.setdefault(key, Listed(address=address, record={"sitemap": fields}))
-    return found, {"listed": sorted(every)}
+    # An address that drops out of the sitemap for a day is still one it listed before.
+    return found, {"listed": sorted(before | every)}
 
 
 def _entries(page: Page) -> list[tuple[str, dict]]:

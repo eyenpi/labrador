@@ -33,6 +33,7 @@ def test_a_lab_a_person_and_their_channels_are_added(db, dsn):
         ("the same lab again", lambda dsn: add_org(dsn, "Lab One", "lab"), "already"),
         ("a lab of an unknown kind", lambda dsn: add_org(dsn, "Lab Two", "shop"), "lab or evaluator"),
         ("a web channel that does not say how it is read", lambda dsn: add_channel(dsn, "Lab One", "web", "https://lab.example/x"), "feed, sitemap or listing"),
+        ("paths that count on a channel that is no sitemap", lambda dsn: add_channel(dsn, "Lab One", "github", "org/x", only=["/a/"]), "Only a sitemap"),
     ],
 )
 def test_what_does_not_fit_is_refused_with_the_reason_and_nothing_is_written(db, dsn, what, add, said):
@@ -92,8 +93,13 @@ def test_the_commands_from_the_command_line(db, dsn, monkeypatch, capsys):
 
     assert main(["pause", str(channel["id"])]) == 0
     assert one(db, "SELECT paused FROM channel")["paused"] is True
+    # The channels and their numbers, which pause and resume take.
+    assert main(["channels"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{channel['id']} web sitemap https://lab.example/sitemap.xml, paused"]
     assert main(["resume", str(channel["id"])]) == 0
     assert one(db, "SELECT paused FROM channel")["paused"] is False
+    main(["channels"])
+    assert capsys.readouterr().out.splitlines() == [f"{channel['id']} web sitemap https://lab.example/sitemap.xml"]
 
     # What does not fit ends with an error code and the reason.
     assert main(["add-channel", "Nobody Known", "github", "user/x"]) == 1
@@ -145,3 +151,21 @@ def test_a_channel_that_is_resumed_starts_its_count_of_failures_again(db, dsn):
         run(dsn, three, transport=net.transport, clock=clock)
     problem = one(db, "SELECT times, since FROM problem WHERE cleared_at IS NULL")
     assert (problem["times"], problem["since"]) == (3, resumed)
+
+
+def test_resuming_a_channel_that_is_not_paused_changes_nothing(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    three = Settings(retry_waits_seconds=[])
+    for _ in range(8):
+        run(dsn, three, transport=net.transport, clock=clock)
+        clock.forward(hours=1)
+    before = one(db, "SELECT failures, last_polled_at FROM channel WHERE id = %s", channel)
+    assert before["failures"] == 4
+
+    resume(dsn, channel)
+
+    # Its failures in a row and its open problem stand, so the page goes on showing one problem.
+    assert one(db, "SELECT failures, last_polled_at FROM channel WHERE id = %s", channel) == before
+    assert [p["kind"] for p in db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL")] == ["channel_failing"]

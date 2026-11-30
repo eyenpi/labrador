@@ -44,8 +44,10 @@ def quiet_sites(conn, settings, now) -> None:
 
     Only sites are judged, the web channels: a parser can break without an error, and an
     API's times, such as the day a repository was made, say nothing about a gap. A channel
-    with a failing problem of its own is not quiet too. A channel with fewer failures in a
-    row is not judged: a poll that failed found nothing out, so its problem stays as it is.
+    with a failing problem of its own is not quiet too.
+
+    How quiet a site is, is known as of its last poll that worked. A poll that failed, or
+    a time when the channel was paused, found nothing out, so the answer stays as it was.
 
     A channel's usual gap is the gap that most of the gaps between the published times of
     what it found stay under (the setting quiet_usual_share). A gap shorter than the time
@@ -67,30 +69,27 @@ def quiet_sites(conn, settings, now) -> None:
             SELECT channel_id, at, at - lag(at) OVER (PARTITION BY channel_id ORDER BY at) AS gap
             FROM found WHERE at IS NOT NULL
         )
-        SELECT c.id, c.connector, c.failures, count(*) AS items, min(d.at) AS earliest,
+        SELECT c.id, c.connector, c.last_ok_at, count(*) AS items, min(d.at) AS earliest,
                percentile_cont(%s) WITHIN GROUP (ORDER BY d.gap) AS usual,
                -- An item with no published time still shows that the site is alive.
                (SELECT max(coalesce(f.at, f.first_seen_at)) FROM found f WHERE f.channel_id = c.id) AS latest
         FROM channel c JOIN dated d ON d.channel_id = c.id
         WHERE NOT c.paused AND c.connector = 'web' AND c.connector = ANY(%s)
-        GROUP BY c.id, c.connector, c.failures
+          AND NOT EXISTS (SELECT 1 FROM problem p
+                          WHERE p.channel_id = c.id AND p.kind = %s AND p.cleared_at IS NULL)
+        GROUP BY c.id, c.connector, c.last_ok_at
         """,
-        (settings.quiet_usual_share, settings.connectors_on),
+        (settings.quiet_usual_share, settings.connectors_on, CHANNEL_FAILING),
     ).fetchall()
-    quiet, as_it_is = [], []
+    quiet = []
     for channel in channels:
-        if channel["failures"] >= settings.failures_before_problem:
-            continue
-        if channel["failures"]:
-            as_it_is.append(channel["id"])
-            continue
         read_every = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
         usual = max(channel["usual"] or read_every, read_every)
         silence = settings.quiet_factor * usual
         if (
             channel["items"] >= settings.quiet_needs_items
             and now - channel["earliest"] >= settings.quiet_factor * silence
-            and now - channel["latest"] > silence
+            and channel["last_ok_at"] - channel["latest"] > silence
         ):
             quiet.append(channel["id"])
             opened(
@@ -106,7 +105,7 @@ def quiet_sites(conn, settings, now) -> None:
     # Every other channel is not quiet, or has a failing problem, so its quiet problem closes by itself.
     conn.execute(
         "UPDATE problem SET cleared_at = %s WHERE kind = %s AND cleared_at IS NULL AND NOT channel_id = ANY(%s)",
-        (now, SITE_QUIET, quiet + as_it_is),
+        (now, SITE_QUIET, quiet),
     )
 
 

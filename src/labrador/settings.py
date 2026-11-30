@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Connector = Literal["web", "page", "openalex", "github", "huggingface", "x"]
 
@@ -87,6 +87,13 @@ class Settings(_Strict):
     # The evaluation counts each feed's entries of this many hours against those stored,
     # and the runs of the same hours.
     evaluate_feed_hours: float = 48
+
+
+    @model_validator(mode="after")
+    def a_run_is_not_late_before_the_next_one_starts(self):
+        if self.late_run_hours <= self.run_every_hours:
+            raise ValueError("late_run_hours must be longer than run_every_hours, or every run would be late")
+        return self
 
 
 def load(path: Path) -> Settings:

@@ -20,10 +20,12 @@ CASES = {
 
 @pytest.mark.parametrize("hours", CASES)
 def test_the_timer_fires_as_often_as_the_setting_says(hours):
-    assert calendar(Settings(run_every_hours=hours)) == CASES[hours]
+    # A run is late only after the next one should have started, so the limit goes up with the interval.
+    assert calendar(Settings(run_every_hours=hours, late_run_hours=hours * 2)) == CASES[hours]
 
 
 @pytest.mark.parametrize("hours", [1.5, 0, 0.001, 36])
 def test_a_time_the_timer_can_not_keep_is_refused(hours):
     with pytest.raises(ValueError):
-        calendar(Settings(run_every_hours=hours))
+        # The settings themselves are in order, so it is the timer that refuses.
+        calendar(Settings(run_every_hours=hours, late_run_hours=hours + 1))

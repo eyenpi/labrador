@@ -45,6 +45,13 @@ def test_a_price_below_zero_is_refused(name):
         Settings(**{name: -0.5})
 
 
+def test_a_late_run_limit_no_longer_than_the_time_between_two_runs_is_refused():
+    # Every run would be late by the time the next one starts.
+    with pytest.raises(ValueError, match="late_run_hours"):
+        Settings(run_every_hours=3, late_run_hours=2)
+    assert Settings(run_every_hours=3, late_run_hours=6).late_run_hours == 6
+
+
 def test_the_defaults_are_the_numbers_on_the_page():
     got = Settings().model_dump()
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS

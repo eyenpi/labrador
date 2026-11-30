@@ -347,3 +347,24 @@ def test_a_path_that_counts_is_a_folder_and_not_the_start_of_a_longer_name(db, d
     run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
 
     assert keys(db) == ["https://lab.example/news/new-model"]
+
+
+def test_an_address_that_dropped_out_of_the_sitemap_for_a_day_is_not_new_when_it_comes_back(db, dsn):
+    sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    pages(net, "/news/new")
+    pages(net, "/news/old-undated", head="")
+    net.put(SITEMAP, urlset(url("/news/new", "2026-11-28"), url("/news/old-undated", "2025-03-01")), type="application/xml")
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    # One day the sitemap leaves the old page out. The next day it is back, dated today.
+    for listed in (
+        [url("/news/new", "2026-11-28")],
+        [url("/news/new", "2026-11-28"), url("/news/old-undated", "2026-12-01")],
+    ):
+        net.put(SITEMAP, urlset(*listed), type="application/xml")
+        clock.forward(days=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert keys(db) == ["https://lab.example/news/new"]
+    assert net.asked("https://lab.example/news/old-undated") == 0

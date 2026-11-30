@@ -161,3 +161,28 @@ def test_a_listing_at_the_top_of_a_site_does_not_take_itself_or_its_next_page(db
 
     assert keys(db) == ["https://blog.lab.example/a-post"]
     assert net.asked("https://blog.lab.example/?page=2") == 0
+
+
+def test_after_the_first_poll_an_old_post_the_page_starts_to_link_to_is_not_news(db, dsn):
+    add_web_channel(db, "https://lab.example/blog", via="listing")
+    net, clock = Net(), Clock(NOON)
+    week = Settings(first_poll_days=7, retry_waits_seconds=[])
+    pages(net, "new-model")
+    net.put("https://lab.example/blog", listing(card("new-model")))
+    # The first poll takes what the page lists, whatever its age.
+    run(dsn, week, transport=net.transport, clock=clock)
+    assert keys(db) == ["https://lab.example/blog/new-model"]
+
+    # The page adds a link to a favourite from 2024, and a post from today.
+    from_2024 = '<meta property="article:published_time" content="2024-01-10T09:00:00+00:00">'
+    today = '<meta property="article:published_time" content="2026-11-30T09:00:00+00:00">'
+    net.put("https://lab.example/blog/favourite", article("favourite", head=from_2024))
+    net.put("https://lab.example/blog/today", article("today", head=today))
+    net.put("https://lab.example/blog", listing(card("today"), card("new-model"), card("favourite")))
+    for _ in range(2):
+        clock.forward(days=1)
+        run(dsn, week, transport=net.transport, clock=clock)
+
+    assert keys(db) == ["https://lab.example/blog/new-model", "https://lab.example/blog/today"]
+    # The old post is read once, to learn its date.
+    assert net.asked("https://lab.example/blog/favourite") == 1

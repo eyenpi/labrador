@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from labrador.register import pause, resume
 from labrador.run import run
 from labrador.settings import Settings
 from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, lab, one, post
@@ -401,3 +402,26 @@ def test_the_problems_of_a_channel_whose_connector_was_switched_off_close_at_the
     run(dsn, off, transport=net.transport, clock=clock)
 
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+
+
+def test_a_broken_site_that_was_paused_and_resumed_is_not_called_quiet_while_it_waits_for_its_poll(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    daily_posts(net, range(1, 12))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    # The feed breaks for six days, and the channel has its failing problem.
+    net.put(FEED, status=404)
+    for _ in range(24 * 6):
+        clock.forward(hours=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    pause(dsn, channel)
+    resume(dsn, channel)
+
+    # Until a poll has worked again, nothing new is known about how quiet the site is. So
+    # the next runs show no problem, or the failing one again, and never a quiet one.
+    for _ in range(30):
+        clock.forward(hours=1)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+        assert [p["kind"] for p in db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL")] in ([], ["channel_failing"])
+    assert quiet_problems(db) == []

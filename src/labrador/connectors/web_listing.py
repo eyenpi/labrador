@@ -1,8 +1,9 @@
 """A web channel read by a small parser for its listing page: the articles the page links to.
 
 An article is a link one step below the listing's own address, on its host: /blog/a-post
-under /blog. A poll takes every article the page links to. There is no window, and the
-next page is not read.
+under /blog. The first poll takes every article the page links to, whatever its age. A
+later poll leaves out a post whose own page dates it before the window. The next page is
+not read.
 """
 
 from html.parser import HTMLParser
@@ -36,8 +37,9 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
             or parts.path.rstrip("/") == listing.path.rstrip("/")
         ):
             continue
-        # A listing page starts on our first day: what it lists is taken whatever its age.
-        one = found.setdefault(key, Listed(address=address, record={"listing": []}, window=False))
+        # A listing page starts on our first day: what it lists then is taken whatever its
+        # age. An old post the page starts to link to later is not news.
+        one = found.setdefault(key, Listed(address=address, record={"listing": []}, window=not poll.first))
         one.record["listing"].append({"href": href, "text": " ".join(" ".join(words).split())})
     if not found:
         raise NothingFound(page)
