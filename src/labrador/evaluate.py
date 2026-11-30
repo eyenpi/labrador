@@ -43,10 +43,11 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
         sections = [
             _known(conn, settings, now),
             _feeds(conn, settings, now, Fetcher(settings, clock, transport)),
-            _second_polls(conn),
+            _second_polls(conn, settings),
             _gaps(conn, settings),
             _failed_polls(conn, settings),
             _parsed(conn, settings),
+            _runs(conn, settings, now),
             _x_spend(conn),
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
@@ -74,6 +75,11 @@ def _starts(day: date) -> datetime:
     return datetime.combine(day, time(), timezone.utc) - AHEAD
 
 
+def _ends(day: date) -> datetime:
+    """The first moment after a date of the list, in the zone furthest behind."""
+    return datetime.combine(day, time(), timezone.utc) + timedelta(days=1) + BEHIND
+
+
 def _on(published: datetime, date_only: bool, day: date) -> bool:
     """Whether a published time falls on a date of the list.
 
@@ -82,21 +88,37 @@ def _on(published: datetime, date_only: bool, day: date) -> bool:
     """
     if date_only:
         return published.date() == day
-    return _starts(day) <= published < _starts(day) + AHEAD + timedelta(days=1) + BEHIND
+    return _starts(day) <= published < _ends(day)
+
+
+def _forms(key: str) -> list[str]:
+    """A key as written, and a web key also with www. the other way round.
+
+    The key of a web page keeps www., and the list may write an address either way.
+    """
+    if key.startswith("https://www."):
+        return [key, "https://" + key.removeprefix("https://www.")]
+    if key.startswith("https://"):
+        return [key, "https://www." + key.removeprefix("https://")]
+    return [key]
 
 
 def _stored(conn, keys: list[str]):
-    """The stored item of the first of these keys that has one."""
+    """The stored item of the first of these keys that has one, in the order of the keys."""
     loose = [key.lower() for key in keys if key.startswith(ANY_CASE)]
-    found = {}
-    for row in conn.execute(
+    rows = conn.execute(
         "SELECT key, published_at, published_date_only FROM item WHERE key = ANY(%s) OR lower(key) = ANY(%s)",
-        (keys, loose),
-    ):
-        found[row["key"]] = row
-        if row["key"].startswith(ANY_CASE):
-            found[row["key"].lower()] = row
-    return next((found[key] for key in [*keys, *loose] if key in found), None)
+        ([form for key in keys for form in _forms(key)], loose),
+    ).fetchall()
+    as_stored = {row["key"]: row for row in rows}
+    in_any_case = {row["key"].lower(): row for row in rows if row["key"].startswith(ANY_CASE)}
+    for key in keys:
+        for form in _forms(key):
+            if form in as_stored:
+                return as_stored[form]
+        if key.lower() in in_any_case:
+            return in_any_case[key.lower()]
+    return None
 
 
 def _known(conn, settings, now) -> list[str]:
@@ -132,27 +154,38 @@ def _known(conn, settings, now) -> list[str]:
                 other_date.append(f"{name} Stored as published {stated}.")
             continue
         # A watched page's items are keyed by the page and the time we saw each change.
-        # Its first poll stores the page as it stood, which is no find of a later event.
+        # Its first poll stores the page as it stood, which is no find of any event.
         changes = conn.execute(
             "SELECT i.first_seen_at,"
             " EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.first_poll) AS first_poll"
             " FROM item i WHERE split_part(i.key, '#', 1) = ANY(%s) AND i.key LIKE '%%#%%' ORDER BY i.first_seen_at",
-            (keys,),
+            ([form for key in keys for form in _forms(key)],),
         ).fetchall()
-        caught = next(
-            (c for c in changes if not c["first_poll"] and (not day or c["first_seen_at"] >= _starts(day))), None
-        )
-        if caught:
-            no_date.append(
-                f"{name} A change to a watched page, first seen {caught['first_seen_at'].date()}."
-                " A watched page gives no published time."
-            )
-        elif changes:
+        if changes:
             polled = changes[0]["first_seen_at"].date()
-            if not day:
-                why = "No change to it was stored after that."
-            elif day < polled:
+            # The first change we saw on or after the event's date. It is the event's when it
+            # came within one read of the page after that date. A later one is another change.
+            later = [
+                c["first_seen_at"]
+                for c in changes
+                if not c["first_poll"] and (not day or c["first_seen_at"] >= _starts(day))
+            ]
+            in_time = later and (not day or later[0] < _ends(day) + timedelta(days=settings.read_every_days.page))
+            if day and day < polled:
                 why = "A watched page has no past before its first poll."
+            elif in_time:
+                no_date.append(
+                    f"{name} A change to a watched page, first seen {later[0].date()}."
+                    " A watched page gives no published time."
+                )
+                continue
+            elif later:
+                why = (
+                    f"The first change stored after the event's date was seen on {later[0].date()},"
+                    " more than one read interval after it."
+                )
+            elif not day:
+                why = "No change to it was stored after that."
             else:
                 why = "No change to it was stored on or after the event's date."
             missed.append(f"{name} Its address is a watched page, first polled {polled}. {why}")
@@ -224,8 +257,9 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
         for key, one in dated.items():
             if key in stored:
                 continue
-            if one.published > last_ok:
-                # No poll has had the chance to find it yet.
+            # No poll has had the chance to find it yet. A date with no time may be any
+            # hour of its day, so the day of the last poll counts too.
+            if one.published.date() >= last_ok.date() if one.date_only else one.published > last_ok:
                 since += 1
                 continue
             waits = ". It waits for another try" if key in waiting else ""
@@ -251,7 +285,7 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
     ]
 
 
-def _second_polls(conn) -> list[str]:
+def _second_polls(conn, settings) -> list[str]:
     """What a later poll added though the poll before it could have seen it.
 
     Every poll after a channel's first reads the channel's window again. So an item such
@@ -264,7 +298,7 @@ def _second_polls(conn) -> list[str]:
     ).fetchone()["n"]
     added = conn.execute(
         "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at,"
-        " before.started_at, before.error IS NOT NULL AS waited"
+        " before.started_at, before.error AS note"
         " FROM item i"
         # The sighting made by the poll that added the item.
         " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
@@ -279,9 +313,17 @@ def _second_polls(conn) -> list[str]:
         ([f"{start}%" for start in DATED_BY_MAKING],),
     ).fetchall()
     # A poll that worked and left a note had things that failed or wait. What the next
-    # poll adds then is the article it read on a later try.
-    counted = [row for row in added if not row["waited"]]
-    waited = [row for row in added if row["waited"]]
+    # poll adds then may be what it read on a later try. The note says how many waited,
+    # and not which, so these are shown with it and a person compares the two.
+    counted = [row for row in added if not row["note"]]
+    waited = [row for row in added if row["note"]]
+    channels = conn.execute(
+        "SELECT count(*) AS is_on, count(*) FILTER (WHERE worked = 0) AS none,"
+        " count(*) FILTER (WHERE worked < 2) AS no_second"
+        ' FROM (SELECT (SELECT count(*) FROM "fetch" f WHERE f.channel_id = c.id AND f.status = \'ok\') AS worked'
+        "       FROM channel c WHERE NOT c.paused AND c.connector = ANY(%s)) c",
+        (settings.connectors_on,),
+    ).fetchone()
     pairs = conn.execute(
         "SELECT a.key AS with_www, b.key AS without FROM item a"
         " JOIN item b ON b.key = 'https://' || substr(a.key, length('https://www.') + 1)"
@@ -293,11 +335,14 @@ def _second_polls(conn) -> list[str]:
             f"    {row['connector']} {row['channel']}: {row['address']}, published {_when(row['published_at'])},"
             f" first seen {_when(row['first_seen_at'])}."
             f" The last poll before it that worked started {_when(row['started_at'])}."
+            + (f" Its note: {row['note']}" if row["note"] else "")
         )
 
     lines = [
         f"Items added by a second poll of the same window: {len(counted)}",
         "  Duplicates. Anything above zero is a bug.",
+        f"  Channels that are on: {channels['is_on']}. With no poll that worked yet: {channels['none']}."
+        f" With no second poll that worked yet: {channels['no_second']}.",
     ]
     if again:
         lines += [
@@ -308,7 +353,8 @@ def _second_polls(conn) -> list[str]:
         ]
         if waited:
             lines += [
-                f"  Not counted, {numbered(len(waited), 'item')} that poll had left waiting for another try:",
+                f"  Not counted, {numbered(len(waited), 'item')} added after a poll that left things failing"
+                " or waiting. That poll's note says how many:",
                 *map(line, waited),
             ]
         lines.append(
@@ -334,14 +380,15 @@ def _gaps(conn, settings) -> list[str]:
     """How late we are, for each connector that is on, on items found after a first poll.
 
     An item is live when the poll that added it was not a first poll. A published date
-    with no time is counted from the start of that day in UTC, and by itself.
+    with no time is counted from the start of that day in UTC, and by itself. A repository
+    or a model is dated by when it was made, which says nothing of how late we are.
     """
     found = {
         (row["connector"], row["kind"]): row
         for row in conn.execute(
             "SELECT c.connector,"
-            " CASE WHEN i.published_at IS NULL THEN 'undated' WHEN i.published_date_only THEN 'dated'"
-            "      ELSE 'timed' END AS kind,"
+            " CASE WHEN i.published_at IS NULL THEN 'undated' WHEN i.key LIKE ANY(%s) THEN 'made'"
+            "      WHEN i.published_date_only THEN 'dated' ELSE 'timed' END AS kind,"
             " count(*) AS n,"
             " percentile_cont(0.5) WITHIN GROUP (ORDER BY i.first_seen_at - i.published_at) AS median,"
             " max(i.first_seen_at - i.published_at) AS largest"
@@ -350,7 +397,8 @@ def _gaps(conn, settings) -> list[str]:
             " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
             " JOIN channel c ON c.id = s.channel_id"
             " WHERE NOT s.first_poll"
-            " GROUP BY 1, 2"
+            " GROUP BY 1, 2",
+            ([f"{start}%" for start in DATED_BY_MAKING],),
         )
     }
 
@@ -366,10 +414,13 @@ def _gaps(conn, settings) -> list[str]:
         )
 
     def line(connector: str) -> str:
-        undated = found.get((connector, "undated"))
+        made, undated = found.get((connector, "made")), found.get((connector, "undated"))
         parts = [
             gap(connector, "timed", ","),
             gap(connector, "dated", " with a date and no time, from the start of that day"),
+            made
+            and f"{numbered(made['n'], 'item')} dated by when {'it was' if made['n'] == 1 else 'they were'} made,"
+            " not published",
             undated and f"{numbered(undated['n'], 'item')} with no published time",
         ]
         return ". ".join(part for part in parts if part) or "no live items"
@@ -416,6 +467,31 @@ def _parsed(conn, settings) -> list[str]:
             lambda row: f"{numbered(row['items'], 'item')}, {row['no_text']} with no text,"
             f" {row['summary']} with only its listing's summary, {row['no_time']} with no published time",
         ),
+    ]
+
+
+def _runs(conn, settings, now) -> list[str]:
+    """The runs of the last hours: who started them, and the longest wait between two by the timer."""
+    hours = settings.evaluate_feed_hours
+    runs = conn.execute(
+        "SELECT count(*) FILTER (WHERE started_by = 'timer') AS timer,"
+        " count(*) FILTER (WHERE started_by = 'person') AS person,"
+        " count(*) FILTER (WHERE ended_at IS NULL) AS unfinished,"
+        " max(gap) FILTER (WHERE started_by = 'timer') AS longest"
+        " FROM (SELECT *, started_at - lag(started_at) OVER (PARTITION BY started_by ORDER BY started_at) AS gap"
+        "       FROM run WHERE started_at >= %s) r",
+        (now - timedelta(hours=hours),),
+    ).fetchone()
+    between = (
+        f"The longest time between two starts by the timer: {_hours(runs['longest'])}."
+        if runs["longest"]
+        else "The timer has not started two runs in that time."
+    )
+    unfinished = runs["unfinished"]
+    not_done = f" {numbered(unfinished, 'run')} {'has' if unfinished == 1 else 'have'} not finished." if unfinished else ""
+    return [
+        f"Runs over the last {hours:g} hours: {runs['timer']} started by the timer, {runs['person']} by a person",
+        f"  Whether the timer runs with no help. {between}{not_done}",
     ]
 
 

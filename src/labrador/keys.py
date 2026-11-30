@@ -25,6 +25,15 @@ def web_key(address: str) -> str:
     return f"https://{host}{path}" + (f"?{query}" if query else "")
 
 
+# The start of the DOI arXiv gives each of its papers.
+ARXIV_DOI = "10.48550/arxiv."
+
+
+def _is_the_thing(path: list[str], inside: tuple[str, ...]) -> bool:
+    """Whether a path names a repository or a model: owner and name, or a folder or file inside it."""
+    return len(path) == 2 or (len(path) > 2 and path[2] in inside)
+
+
 def item_key(address: str) -> str:
     """The key of the item at an address, whichever connector finds it.
 
@@ -34,19 +43,24 @@ def item_key(address: str) -> str:
     parts = urlsplit(address.strip())
     host = (parts.hostname or "").lower().removeprefix("www.")
     path = [part for part in parts.path.split("/") if part]
-    if host == "arxiv.org" and len(path) == 2 and path[0] in ("abs", "pdf"):
+    if host == "arxiv.org" and len(path) == 2 and path[0] in ("abs", "pdf", "html"):
         # A paper keeps its key through its versions.
         return "arxiv:" + path[1].removesuffix(".pdf").split("v")[0]
     if host in ("doi.org", "dx.doi.org") and path:
         # A DOI reads the same in any case, and OpenAlex gives it in lower case.
-        return "doi:" + "/".join(path).lower()
+        doi = "/".join(path).lower()
+        # arXiv gives each paper a DOI of its own, and the paper is keyed as arXiv's.
+        if doi.startswith(ARXIV_DOI):
+            return "arxiv:" + doi.removeprefix(ARXIV_DOI)
+        return "doi:" + doi
     if host == "openalex.org" and path and path[-1].startswith("W"):
         return "openalex:" + path[-1]
-    if host == "github.com" and len(path) == 2:
+    if host == "github.com" and _is_the_thing(path, ("tree", "blob")):
         return f"gh:repo:{path[0]}/{path[1]}"
     if host == "github.com" and len(path) == 5 and path[2:4] == ["releases", "tag"]:
         return f"gh:release:{path[0]}/{path[1]}@{path[4]}"
-    if host == "huggingface.co" and len(path) == 2 and path[0] not in ("blog", "docs", "spaces", "datasets", "papers"):
+    not_a_model = ("blog", "docs", "spaces", "datasets", "papers")
+    if host == "huggingface.co" and _is_the_thing(path, ("tree", "blob", "resolve")) and path[0] not in not_a_model:
         return f"hf:{path[0]}/{path[1]}"
     if host in ("x.com", "twitter.com") and len(path) == 3 and path[1] == "status":
         return "x:post:" + path[2]

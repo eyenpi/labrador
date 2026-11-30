@@ -31,6 +31,13 @@ ITEM_KEYS = {
     "https://arxiv.org/abs/2611.00002": "arxiv:2611.00002",
     "https://arxiv.org/abs/2611.00002v3": "arxiv:2611.00002",
     "https://arxiv.org/pdf/2611.00002": "arxiv:2611.00002",
+    "https://arxiv.org/html/2611.00002v1": "arxiv:2611.00002",
+    # arXiv gives each paper a DOI of its own.
+    "https://doi.org/10.48550/arXiv.2611.00002": "arxiv:2611.00002",
+    # A folder or a file of a repository or a model is that repository or model.
+    "https://github.com/lab-one/tool/tree/main/src": "gh:repo:lab-one/tool",
+    "https://github.com/lab-one/tool/blob/main/README.md": "gh:repo:lab-one/tool",
+    "https://huggingface.co/lab-one/model-seven/tree/main": "hf:lab-one/model-seven",
     "https://github.com/lab-one/tool": "gh:repo:lab-one/tool",
     "https://github.com/lab-one/tool/": "gh:repo:lab-one/tool",
     "https://github.com/lab-one/tool/releases/tag/v2.0": "gh:release:lab-one/tool@v2.0",
