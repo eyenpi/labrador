@@ -192,6 +192,11 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/with-time", published="Fri, 27 Nov 2026 23:30:00 -0800"),
         post(net, "/news/time-with-no-zone", published="2026-11-27T09:30:00"),
         post(net, "/news/date-only", published="2026-11-20"),
+        # A source that knows only the day often writes midnight. That is a date with no time.
+        post(net, "/news/midnight", published="Mon, 23 Nov 2026 00:00:00 GMT"),
+        post(net, "/news/midnight-in-its-own-zone", published="Tue, 24 Nov 2026 00:00:00 -0800"),
+        post(net, "/news/midnight-another-way", published="2026-11-25T00:00:00Z"),
+        post(net, "/news/a-second-past-midnight", published="Thu, 26 Nov 2026 00:00:01 GMT"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -204,9 +209,27 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         # A time with no zone is taken as UTC, since the feed says no more.
         "time-with-no-zone": (datetime(2026, 11, 27, 9, 30, tzinfo=UTC), False),
         "date-only": (datetime(2026, 11, 20, tzinfo=UTC), True),
+        "midnight": (datetime(2026, 11, 23, tzinfo=UTC), True),
+        # The day is the one the feed wrote, not the day that midnight falls on in UTC.
+        "midnight-in-its-own-zone": (datetime(2026, 11, 24, tzinfo=UTC), True),
+        "midnight-another-way": (datetime(2026, 11, 25, tzinfo=UTC), True),
+        "a-second-past-midnight": (datetime(2026, 11, 26, 0, 0, 1, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }
+
+
+def test_a_feed_entry_dated_past_the_end_of_the_calendar_does_not_fail_the_poll(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # The last evening a calendar holds, in a zone behind UTC. Moved to UTC it is no date at all.
+    lab(net, post(net, "/news/forever", published="9999-12-31T23:30:00-01:00"), post(net, "/news/new-model"))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    # The entry is stored with no published time, like one that gives none. The other is stored too.
+    assert one(db, 'SELECT status, new_items FROM "fetch"') == {"status": "ok", "new_items": 2}
+    assert one(db, "SELECT published_at FROM item WHERE key = 'https://lab.example/news/forever'")["published_at"] is None
 
 
 def test_a_feed_entry_with_no_address_is_left_out(db, dsn):
@@ -268,6 +291,17 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
         post(net, "/news/json-ld-with-time", published=None, head=json_ld),
         post(net, "/news/meta-with-date", published=None,
              head='<meta property="article:published_time" content="2026-11-18">'),
+        # A page that knows only the day often states midnight. That is a date with no time.
+        post(net, "/news/meta-at-midnight", published=None,
+             head='<meta property="article:published_time" content="2026-11-19T00:00:00+00:00">'),
+        post(net, "/news/json-ld-at-midnight", published=None,
+             head='<script type="application/ld+json">{"@type": "NewsArticle", "datePublished": "2026-11-20T00:00:00.000Z"}</script>'),
+        post(net, "/news/midnight-in-its-own-zone", published=None,
+             head='<meta property="article:published_time" content="2026-11-21T00:00:00-08:00">'),
+        post(net, "/news/midnight-with-no-zone", published=None,
+             head='<meta property="article:published_time" content="2026-11-22T00:00:00">'),
+        post(net, "/news/a-second-past-midnight", published=None,
+             head='<meta property="article:published_time" content="2026-11-23T00:00:01+00:00">'),
     )
 
     run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
@@ -278,6 +312,12 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
         # 22:05 in a zone eight hours behind is the next day in UTC.
         "json-ld-with-time": (datetime(2026, 11, 19, 6, 5, tzinfo=UTC), False),
         "meta-with-date": (datetime(2026, 11, 18, tzinfo=UTC), True),
+        "meta-at-midnight": (datetime(2026, 11, 19, tzinfo=UTC), True),
+        "json-ld-at-midnight": (datetime(2026, 11, 20, tzinfo=UTC), True),
+        # The day is the one the page wrote, not the day that midnight falls on in UTC.
+        "midnight-in-its-own-zone": (datetime(2026, 11, 21, tzinfo=UTC), True),
+        "midnight-with-no-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
+        "a-second-past-midnight": (datetime(2026, 11, 23, 0, 0, 1, tzinfo=UTC), False),
     }
 
 

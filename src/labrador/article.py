@@ -1,7 +1,6 @@
 """Reading article pages: the text, the title and the date a page gives, and the tries."""
 
 import json
-import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
@@ -19,6 +18,21 @@ class Article:
     published: datetime | None = None
     # The page gave a date with no time.
     date_only: bool = False
+
+
+def stated(time: datetime) -> tuple[datetime, bool]:
+    """A time as a source wrote it, in UTC, and whether it is a date with no time.
+
+    A time of exactly midnight, in the zone it was written in, is a date with no time: a
+    source that knows only the day writes it so. It is kept as that day, like a date
+    written with no time. A time with no zone is taken as UTC, since the source says no more.
+    """
+    # First as a moment in UTC, also for a midnight. A time that no calendar holds once it
+    # is moved to UTC is no time at all, and this raises OverflowError for it.
+    in_utc = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
+    if (time.hour, time.minute, time.second, time.microsecond) == (0, 0, 0, 0):
+        return datetime(time.year, time.month, time.day, tzinfo=timezone.utc), True
+    return in_utc, False
 
 
 def read_article(body: bytes, address: str) -> Article:
@@ -60,15 +74,12 @@ def _stated_time(body: bytes) -> tuple[datetime, bool] | None:
             elif isinstance(node, list):
                 waiting.extend(node)
     for value in candidates:
-        value = value.strip()
         try:
-            time = datetime.fromisoformat(value)
-            # A time with no zone is taken as UTC, since the page says no more.
-            time = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
+            # A date written with no time reads as midnight, so it is marked like one.
+            return stated(datetime.fromisoformat(value.strip()))
         except (ValueError, OverflowError):
             # Not a time, or one no calendar holds. The page then states none.
             continue
-        return time, bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value))
     return None
 
 
