@@ -45,7 +45,7 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 | Script | What it does |
 |---|---|
 | `infra/bootstrap` | Creates the private bucket for Terraform's state, once |
-| `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments |
+| `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments. `shared` also holds the month's AWS budget, which emails the address in `BUDGET_EMAIL` of the keys file when the spend passes its amount or is forecast to |
 | `infra/put-keys <env> NAME ...` | Copies source keys from the keys file on this machine into Parameter Store |
 | `infra/put-seed <env>` | Copies the seed rows from this machine into the environment's private bucket |
 | `lab <env> <command>` | Runs a labrador command on the environment's server, for example `./lab dev status` or `./lab dev pause 12` |

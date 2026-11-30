@@ -72,3 +72,38 @@ resource "aws_iam_openid_connect_provider" "github" {
 output "image_store" {
   value = aws_ecr_repository.labrador.repository_url
 }
+
+# ---------- Money ----------
+
+variable "budget_usd" {
+  description = "The month's spend on AWS, in dollars, above which AWS sends one email"
+  type        = number
+  default     = 60
+}
+
+variable "budget_email" {
+  description = "Where the budget's email goes. infra/tf reads it from BUDGET_EMAIL in the keys file"
+  type        = string
+  sensitive   = true
+}
+
+# The only email the system sends. It is about money: the month's spend passed the amount,
+# or AWS forecasts that it will.
+resource "aws_budgets_budget" "month" {
+  name         = "labrador-month"
+  budget_type  = "COST"
+  limit_amount = tostring(var.budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  dynamic "notification" {
+    for_each = ["ACTUAL", "FORECASTED"]
+    content {
+      notification_type          = notification.value
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = 100
+      threshold_type             = "PERCENTAGE"
+      subscriber_email_addresses = [var.budget_email]
+    }
+  }
+}

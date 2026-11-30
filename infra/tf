@@ -13,7 +13,18 @@ region=$(aws configure get region)
 account=$(aws sts get-caller-identity --query Account --output text)
 
 case "$part" in
-    shared) dir=shared; vars=() ;;
+    shared)
+        dir=shared
+        vars=()
+        # The address the budget's email goes to. It is read from the keys file for this run
+        # only, and Terraform hides it as a sensitive value.
+        file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
+        email=$(grep -E '^BUDGET_EMAIL=' "$file" 2>/dev/null | head -1 | cut -d= -f2- || true)
+        email=${email#[\"\']}
+        email=${email%[\"\']}
+        [ -n "$email" ] || { echo "infra/tf: BUDGET_EMAIL is not in $file" >&2; exit 1; }
+        export TF_VAR_budget_email="$email"
+        ;;
     dev | prod) dir=env; vars=(-var-file="../$part.tfvars") ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
 esac
