@@ -8,6 +8,9 @@ SITE_QUIET = "site_quiet"
 # X has spent its cap for the day, or its budget for first polls.
 X_DAILY_CAP = "x_daily_cap"
 X_FIRST_POLL_BUDGET = "x_first_poll_budget"
+# Held posts wait to be looked up again on X for want of money, and the deletion stream is away.
+X_RECHECK_WAITS = "x_recheck_waits"
+X_STREAM_AWAY = "x_stream_away"
 
 
 def opened(conn, kind, *, what, since, to_try, channel_id=None, connector=None, times=None):

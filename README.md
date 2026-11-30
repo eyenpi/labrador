@@ -32,6 +32,7 @@ The program is one command.
 | `labrador channels` | Lists the channels, each with its number |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
 | `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD` |
+| `labrador deletions` | Removes each post deleted on X that we hold, within the day, as X's terms ask. It keeps one `post.delete` subscription of X's Activity API for each X account whose id a poll has found, and keeps X's stream of those events open. When the stream was away for longer than X sends again, it looks up every held post again, paid from X's cap for the day, and removes those X no longer gives. It runs until stopped, and ends at once without `X_BEARER_TOKEN` |
 | `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
@@ -40,7 +41,7 @@ It reads two names from the environment. `DATABASE_URL` is the address of the da
 
 ## Dev
 
-A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once. The deploy fails unless the program on dev then says it runs that commit.
+A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once, and restarts the status page and the deletion service on the new version. The deploy fails unless the program on dev then says it runs that commit.
 
 | Script | What it does |
 |---|---|

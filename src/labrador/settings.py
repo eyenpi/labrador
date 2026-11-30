@@ -65,6 +65,9 @@ class Settings(_Strict):
     status_port: int = 8080
     # How long a deploy waits for the status page to start on the new version, in seconds.
     status_start_seconds: int = 30
+    # How long the server waits before it starts a service that failed again: the status page
+    # and the deletion service.
+    service_restart_seconds: int = Field(30, ge=1)
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
     # X's prices for reading, from its pricing page, docs.x.com/x-api/getting-started/pricing,
@@ -76,6 +79,19 @@ class Settings(_Strict):
     x_request_usd: float = Field(0, ge=0)
     # Posts asked for in one page of a timeline. X gives at most 100.
     x_page_size: int = Field(100, ge=5, le=100)
+    # The deletion stream. On connecting, X sends again what it sent this many minutes back, 5 at most.
+    x_stream_backfill_minutes: int = Field(5, ge=0, le=5)
+    # X sends a line at least every 20 seconds. A stream silent for longer than this is gone.
+    x_stream_silence_seconds: float = Field(60, gt=0)
+    # The wait before connecting again, doubled after each failure in a row, up to the longest.
+    x_stream_first_wait_seconds: float = Field(5, gt=0)
+    x_stream_longest_wait_seconds: float = Field(320, gt=0)
+    # A stream away for this long opens a problem.
+    x_stream_down_minutes: float = Field(15, gt=0)
+    # How often an open stream makes sure every X account we know has its subscription.
+    x_subscribe_every_minutes: float = Field(10, gt=0)
+    # Held posts asked for in one look-up. X takes at most 100.
+    x_lookup_ids: int = Field(100, ge=1, le=100)
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
     rate_limit_wait_seconds: float = 60
     # The time cap of one request.

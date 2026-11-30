@@ -25,6 +25,9 @@ log = logging.getLogger("labrador")
 
 # The database lock that one run holds. It is a name, not a limit.
 LOCK = 1_260_611
+# The database lock held by whatever spends X's money: a run that polls X, or a look-up of
+# held posts by the deletion service. So the two never spend the same money.
+X_MONEY = 1_260_612
 
 # X is the one source that costs money. A first poll pays from the budget for first polls,
 # and every other poll from the cap of the day. Each opens its own problem when it runs out.
@@ -155,7 +158,11 @@ def run(
             channels.append(channel)
         fetcher = Fetcher(settings, clock, transport)
         x_is_on = "x" in settings.connectors_on and "x" in CONNECTORS
-        x_purses = _x_purses(conn, settings, now) if any(c["connector"] == "x" for c in channels) else {}
+        x_purses = {}
+        if any(c["connector"] == "x" for c in channels):
+            # Held until the run ends, with the connection.
+            conn.execute("SELECT pg_advisory_lock(%s)", (X_MONEY,))
+            x_purses = x_money(conn, settings, now)
         # The connectors whose key was refused in this run, and a lock so one poll says so.
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
@@ -182,21 +189,23 @@ def run(
     return True
 
 
-def _x_purses(conn, settings, now) -> dict[bool, Purse]:
-    """What X may still spend in this run, by whether a poll is a first poll.
+def x_money(conn, settings, now) -> dict[bool, Purse]:
+    """What X may still spend now, by whether a poll is a first poll.
 
-    A poll was a first poll when its channel had no poll that worked before it. The day
-    is the UTC day, which is also the day X counts in.
+    A poll was a first poll when its channel had no poll that worked before it. Every other
+    poll, and the deletion service's look-ups of held posts, pay from the cap of the day.
+    The day is the UTC day, which is also the day X counts in.
     """
     day = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     spent = conn.execute(
         "SELECT coalesce(sum(f.cost) FILTER (WHERE f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
-        "       coalesce(sum(f.cost) FILTER (WHERE f.started_at > w.first_ok AND f.started_at >= %s), 0) AS day"
+        "       coalesce(sum(f.cost) FILTER (WHERE f.started_at > w.first_ok AND f.started_at >= %s), 0)"
+        "       + (SELECT coalesce(sum(cost), 0) FROM x_lookup WHERE at >= %s) AS day"
         ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id'
         ' LEFT JOIN (SELECT channel_id, min(started_at) AS first_ok FROM "fetch" WHERE status = %s'
         "            GROUP BY channel_id) w USING (channel_id)"
         " WHERE c.connector = 'x'",
-        (day, "ok"),
+        (day, day, "ok"),
     ).fetchone()
     return {
         True: Purse(usd(settings.x_first_poll_budget_usd), spent["first"]),

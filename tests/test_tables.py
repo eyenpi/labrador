@@ -4,11 +4,11 @@ import pytest
 from labrador import db as labrador_db
 from tests.made_up import count
 
-# The eight tables of the page, run, which records each run of fetch, and the known
-# items, which only the evaluation reads.
+# The eight tables of the page, run, which records each run of fetch, the known items,
+# which only the evaluation reads, the cases, and how deletions on X are learnt.
 TABLES = {
     "org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run", "known_item",
-    "case", "case_event",
+    "case", "case_event", "x_stream", "x_recheck", "x_lookup",
 }
 
 
@@ -23,6 +23,7 @@ def test_migrate_applies_each_file_once(blank):
     # The table that keeps count of the files is itself made by the first file.
     assert labrador_db.migrate(blank) == [
         "0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql", "0004_case.sql",
+        "0005_x_deletions.sql",
     ]
     assert labrador_db.migrate(blank) == []
 

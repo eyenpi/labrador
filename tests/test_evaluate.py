@@ -497,19 +497,21 @@ def test_a_miss_counts_the_channels_of_the_connector_that_reads_its_host(db, dsn
     ]
 
 
-def test_x_spend_is_the_sum_of_what_each_poll_cost(db, dsn):
+def test_x_spend_is_the_sum_of_what_each_poll_and_each_look_up_of_held_posts_cost(db, dsn):
     posts = add_channel(db, "x", "LabOne")
     feed = add_web_channel(db, FEED)
     polled(db, posts, NOON, cost="0.52")
     polled(db, posts, NOON + timedelta(days=1), cost="0.02")
     polled(db, posts, NOON + timedelta(days=2), status="failed")
     polled(db, feed, NOON)
+    # The deletion service looked up 7 held posts again, and X gave 6 of them.
+    db.execute("INSERT INTO x_lookup (at, asked, gone, cost) VALUES (%s, 7, 1, 0.03)", (NOON,))
 
     text = report(dsn, Settings(), clock=Clock(NOON), transport=Net().transport)
 
     assert section(text, "X spend") == [
-        "X spend, by our own count: $0.54 over 3 polls",
-        "  What X cost. The one-dollar test checks this count against X's own bill.",
+        "X spend, by our own count: $0.57: $0.54 over 3 polls and $0.03 over 1 look-up of held posts",
+        "  What X cost. X's own count is in its console, and at /2/usage/credits.",
     ]
 
 
