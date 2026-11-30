@@ -215,3 +215,51 @@ def test_the_filter_s_problems_close_when_it_is_turned_off(dsn, db):
     assert "jev_key_refused" in open_problems(db)
     go(dsn, jev, Settings(filter_on=False))
     assert open_problems(db) == {}
+
+
+def test_429s_that_ask_for_no_wait_still_end_the_run(dsn, db):
+    # A wait of 0, as an empty Retry-After or retry-after-ms 0 reads, counts as the setting's wait.
+    setup(db, 2)
+    clock = Clock()
+    jev = Jev(clock)
+    zero = httpx2.Response(429, json={"detail": "Too many requests"}, headers={"retry-after-ms": "0"})
+    # After 500 requests the fake answers with a refused key, so a run that would not end still stops.
+    jev.put("Post 0", *([zero] * 500), refused())
+    jev.put("Post 1", *([zero] * 500), refused())
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_busy_wait_seconds=10, jev_busy_run_seconds=100), clock=clock)
+    assert len(jev.asked) <= 2 * 10 and open_problems(db) == {}
+
+
+def test_when_jev_starts_refusing_everything_in_the_middle_of_a_run_nothing_more_is_marked(dsn, db):
+    # Post 0 is answered. Then TypeSafe refuses every request, as when credit runs out.
+    setup(db, 6)
+    jev = Jev()
+    out = httpx2.Response(402, json={"detail": "Made up: no credit left"})
+    for i in range(1, 6):
+        jev.put(f"Post {i}", out)
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_at_once=1))
+    assert results(db) == {"Post 0": [("kept", "kept: done, first hand, measured")]}
+    # It stopped after the refusals that one round of tries allows in a row: 1 at once, 3 tries.
+    assert len(jev.asked) == 1 + 3
+
+
+def test_answers_jev_gives_that_the_filter_can_not_use_count_against_the_day_s_cap(dsn, db):
+    setup(db, 6)
+    jev = Jev()
+    jev.put("Post 0", good(KEPT, leave_out=["done"]))
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_daily_cap=4, jev_at_once=1))
+    # Post 0's unusable answer, then three good ones: four requests, the day's cap.
+    assert len(jev.asked) == 4 and sorted(results(db)) == ["Post 1", "Post 2", "Post 3"]
+
+
+def test_an_item_refused_only_after_jev_stopped_answering_waits(dsn, db):
+    # Posts 0 and 1 are answered. Then Jev refuses Posts 2 and 3 at both their tries, and answers
+    # nothing more. Nobody passed while they failed, so they wait.
+    setup(db, 4)
+    jev = Jev()
+    out = httpx2.Response(402, json={"detail": "Made up: no credit left"})
+    jev.put("Post 2", out)
+    jev.put("Post 3", out)
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_at_once=2, jev_tries=2))
+    assert jev.asked.count("Post 2") == 2 and jev.asked.count("Post 3") == 2
+    assert sorted(results(db)) == ["Post 0", "Post 1"]

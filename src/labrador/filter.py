@@ -228,10 +228,11 @@ class Run:
             "SELECT count(*) AS n FROM filter_result WHERE tokens IS NOT NULL AND decided_at >= %s", (day,)
         ).fetchone()["n"]
         at_once, jev, capped = settings.jev_at_once, None, False
-        # Requests in this run that Jev answered with a refusal of the item, and the items whose tries ran out.
-        tries, spent = Counter(), []
-        # Whether Jev answered anything in this run, the items it was asked about, and the time waited for 429s.
-        answered, tried, waited, last_failure = False, [], 0.0, None
+        # Requests in this run that Jev answered with a refusal of the item, the items whose tries ran
+        # out, how many items Jev had answered when each was first refused, and refusals in a row.
+        tries, spent, refused_at, in_a_row = Counter(), [], {}, 0
+        # How many items Jev answered in this run, the items it was asked about, and the time waited for 429s.
+        answered, tried, waited, last_failure = 0, [], 0.0, None
         while queue:
             batch = []
             while queue and len(batch) < at_once:
@@ -255,6 +256,8 @@ class Run:
                     self._key_refused(refusal)
                     return
             tried += [item for item, _ in batch]
+            # Every request counts against the day's cap, also one whose answer can't be used.
+            sent_today += len(batch)
             passed, refusals, down, busy, refused = 0, [], [], [], None
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 asked = {pool.submit(jev.ask, state): item for item, state in batch}
@@ -272,12 +275,13 @@ class Run:
                         refusals.append((item, failure))
                     else:
                         passed += 1
-                        sent_today += 1
                         self.tokens += answer.tokens or 0
                         decision = decide(answer.answers, settings, firsts.get(item["id"]))
                         self._write(item, decision, answer.answers, answer.tokens)
+            # Items answered in the same batch as a refusal count as answered while it failed.
+            before = answered
             if passed:
-                answered = True
+                answered += passed
                 problems.cleared(self.conn, problems.JEV_KEY_REFUSED, self.clock.now())
                 problems.cleared(self.conn, problems.JEV_FAILING, self.clock.now())
             if refused:
@@ -288,11 +292,13 @@ class Run:
                 # The items Jev refused or was too busy for come again, and use up no try.
                 queue.extendleft(reversed([item for item, _ in busy + refusals]))
                 wait = max((w if w is not None else settings.jev_busy_wait_seconds) for _, w in busy)
-                if wait > settings.jev_busy_longest_seconds or waited + wait > settings.jev_busy_run_seconds:
+                # A round counts as the setting's wait at least, so 429s that ask for no wait end too.
+                counted = max(wait, settings.jev_busy_wait_seconds)
+                if wait > settings.jev_busy_longest_seconds or waited + counted > settings.jev_busy_run_seconds:
                     log.warning("filter: Jev asks to wait %s seconds. The rest wait for the next run", wait)
                     break
                 self.clock.sleep(wait)
-                waited += wait
+                waited += counted
                 at_once = max(1, int(at_once * settings.jev_busy_share))
                 continue
             if down and not passed and not refusals:
@@ -303,15 +309,23 @@ class Run:
             # refused comes again at the end of the queue, until its tries run out.
             for item, failure in refusals:
                 tries[item["id"]] += 1
+                refused_at.setdefault(item["id"], before)
                 if tries[item["id"]] < settings.jev_tries:
                     queue.append(item)
                 else:
                     spent.append((item, failure))
-        # An item Jev refused at every try while it answered others is kept with no answers. When
-        # Jev answered nothing in the whole run, the refusals are no fault of the items: they wait.
-        for item, failure in spent if answered else ():
-            log.warning("filter: item %s could not be filtered: %s", item["id"], failure)
-            self._write(item, Decision("kept", COULD_NOT, None))
+            in_a_row = 0 if passed else in_a_row + len(refusals)
+            if in_a_row >= settings.jev_at_once * settings.jev_tries:
+                # More refusals in a row than one round of tries for a full batch: Jev refuses
+                # everything now, for no fault of the items. The run ends and they wait.
+                log.warning("filter: Jev refused %s requests in a row, the last: %s", in_a_row, last_failure)
+                break
+        # An item Jev refused at every try is kept with no answers, when Jev answered other items
+        # after it first refused this one. Otherwise the refusals are no fault of the item: it waits.
+        for item, failure in spent:
+            if answered > refused_at[item["id"]]:
+                log.warning("filter: item %s could not be filtered: %s", item["id"], failure)
+                self._write(item, Decision("kept", COULD_NOT, None))
         if tried and not answered:
             self._maybe_failing(tried, last_failure)
         if capped:
