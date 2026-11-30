@@ -147,7 +147,7 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
         alive = written = now
         why = "it ended"
         try:
-            _upkeep(client, conn, settings, now)
+            _upkeep(client, conn, settings, clock)
             for line in answer.iter_lines():
                 alive = clock.now()
                 if alive - written >= timedelta(seconds=settings.x_stream_silence_seconds):
@@ -157,7 +157,7 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
                 if done:
                     log.info("deletions: %s", done)
                 if alive >= upkeep:
-                    _upkeep(client, conn, settings, alive, subscribed)
+                    _upkeep(client, conn, settings, clock, subscribed)
                     upkeep = alive + timedelta(minutes=settings.x_subscribe_every_minutes)
         except httpx.HTTPError as error:
             why = f"{type(error).__name__}: {error}"
@@ -169,11 +169,11 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
             )
 
 
-def _upkeep(client, conn, settings, now, subscribed=None) -> None:
+def _upkeep(client, conn, settings, clock, subscribed=None) -> None:
     """Look up the posts that wait, then make the subscriptions that are missing. A failure in either
     is logged and tried again at the next upkeep: the stream itself is fine."""
     try:
-        look_up_again(client, conn, settings, now)
+        look_up_again(client, conn, settings, clock)
         if subscribed is not None:
             subscribe(client, conn, subscribed)
     except (Away, httpx.HTTPError, ValueError) as fault:
@@ -218,13 +218,14 @@ NO_LONGER_GIVEN = (
 )
 
 
-def look_up_again(client, conn, settings, now) -> None:
+def look_up_again(client, conn, settings, clock) -> None:
     """Look up again on X the held posts that wait for it, newest first, as far as the day's money goes.
 
     A post X still gives stays. A post X says it no longer gives is removed with its sightings.
     Each post given costs what a post read costs, from X's cap for the day. What the money
     can't cover waits, and a problem says so until it is done.
     """
+    now = clock.now()
     if not conn.execute("SELECT EXISTS (SELECT 1 FROM x_recheck) AS waits").fetchone()["waits"]:
         problems.cleared(conn, problems.X_RECHECK_WAITS, now)
         return
@@ -281,9 +282,10 @@ def look_up_again(client, conn, settings, now) -> None:
                     "DELETE FROM x_recheck WHERE item_id = ANY(%s)",
                     ([row["id"] for row in rows if row["post_id"] in answered],),
                 )
+                # When X answered this one.
                 conn.execute(
                     "INSERT INTO x_lookup (at, asked, gone, cost) VALUES (%s, %s, %s, %s)",
-                    (now, len(rows), len(gone), cost),
+                    (clock.now(), len(rows), len(gone), cost),
                 )
             left -= cost
             log.info("deletions: looked up %s held posts again, %s no longer on X", len(rows), len(gone))

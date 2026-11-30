@@ -572,3 +572,24 @@ def test_a_run_of_chosen_channels_leaves_the_money_problems_as_they_are(db, dsn)
     run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), only=[feed])
 
     assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'x_daily_cap'")["cleared_at"] is None
+
+
+def snowflake(time):
+    """An id as X makes one, which carries the time it was made."""
+    return str((int(time.timestamp() * 1000) - 1288834974657) << 22)
+
+
+def test_an_edited_post_is_dated_by_when_it_was_first_published_not_by_its_edit(db, dsn):
+    # Seen on dev: X gives an edited post as its newest version. Its created_at is the edit's
+    # time, and its edit history names the post as first published, whose id carries that time.
+    first = snowflake(datetime(2026, 11, 27, 9, 30, 0, tzinfo=UTC))
+    edited = snowflake(datetime(2026, 11, 27, 9, 41, 12, tzinfo=UTC))
+    add_channel(db, "x", "LabOne")
+    net = Net()
+    lookup(net, "LabOne", LAB)
+    timeline(net, LAB, [[post(edited, "2026-11-27T09:41:12.000Z", "A post, fixed.", LAB["id"],
+                              edit_history_tweet_ids=[first, edited])]], **WEEK_BACK)
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT published_at FROM item")["published_at"] == datetime(2026, 11, 27, 9, 30, 0, tzinfo=UTC)

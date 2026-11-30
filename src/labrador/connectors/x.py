@@ -5,7 +5,7 @@ Only the posts are stored, and nothing else about the account.
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from labrador.http import Failed, FetchError, KeyRefused
@@ -18,6 +18,8 @@ ROBOTS = False
 KEY = "X_BEARER_TOKEN"
 # What every item of X begins its key with.
 POST_KEY = "x:post:"
+# X's ids carry the time they were made: the milliseconds since this moment, shifted 22 bits up.
+ID_EPOCH_MS = 1288834974657
 
 # A channel's address is a handle, as X allows them.
 HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}")
@@ -187,8 +189,19 @@ def _item(handle: str, post: dict) -> Found:
         record={"data": post},
         # A long post's whole text is in note_tweet. Its text is cut.
         text=post.get("note_tweet", {}).get("text") or post["text"],
-        published_at=datetime.fromisoformat(post["created_at"]),
+        published_at=_published(post),
     )
+
+
+def _published(post: dict) -> datetime:
+    """When a post was first published. For an edited post X gives its newest version, whose
+    created_at is the edit's time. The first id of its edit history is the post as first
+    published, and that id carries its time, to the millisecond."""
+    history = post.get("edit_history_tweet_ids") or []
+    if len(history) > 1:
+        first = min(history, key=int)
+        return datetime.fromtimestamp(((int(first) >> 22) + ID_EPOCH_MS) / 1000, tz=timezone.utc)
+    return datetime.fromisoformat(post["created_at"])
 
 
 def iso(time: datetime) -> str:
