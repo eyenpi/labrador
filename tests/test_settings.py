@@ -38,6 +38,13 @@ def test_the_x_defaults_are_the_numbers_x_publishes():
     assert {name: got[name] for name in X_DEFAULTS} == X_DEFAULTS
 
 
+@pytest.mark.parametrize("name", ["x_post_usd", "x_user_usd", "x_request_usd"])
+def test_a_price_below_zero_is_refused(name):
+    # A price below zero would fill the purse with every answer, and the cap would never stop X.
+    with pytest.raises(ValueError):
+        Settings(**{name: -0.5})
+
+
 def test_the_defaults_are_the_numbers_on_the_page():
     got = Settings().model_dump()
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS

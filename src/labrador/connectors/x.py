@@ -158,6 +158,11 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, auth
         if token:
             query["pagination_token"] = token
         page = _get(poll, f"{API}/users/{user_id}/tweets?" + urlencode(query, safe=",:"))
+        # X can answer 200 with an error and no posts, for an account it will not show. That
+        # is a failure, not an empty timeline. An error beside posts is about one of them.
+        if "data" not in page and page.get("errors"):
+            first = page["errors"][0]
+            raise Failed(f"X gave no posts and an error: {first.get('title')}. {first.get('detail')}")
         found, users = page.get("data", []), page.get("includes", {}).get("users", [])
         bill.paid(found, users)
         posts += found

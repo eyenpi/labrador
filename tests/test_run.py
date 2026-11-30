@@ -367,3 +367,37 @@ def test_what_a_paid_poll_spent_is_on_a_row_even_when_another_poll_was_refused_f
     assert rows[1]["channel_id"] == later
     # It is still one refusal of one key.
     assert one(db, "SELECT times FROM problem WHERE kind = 'key_refused'")["times"] == 1
+
+
+def test_a_poll_that_could_not_be_stored_leaves_what_its_channel_remembers_as_it_was(db, dsn, monkeypatch):
+    def odd(poll):
+        found = Found(key="gh:repo:lab-one/x", address="https://github.example/x", record={"when": {1, 2}})
+        # The connector has moved on to the second thing it read.
+        return Result(found=[found], memory={"last": 2})
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(odd))
+    channel = add_channel(db, "github", "org/lab-one")
+    db.execute("UPDATE channel SET memory = '{\"last\": 1}' WHERE id = %s", (channel,))
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    assert "could not be stored" in one(db, 'SELECT error FROM "fetch"')["error"]
+    # Nothing was stored, so the next poll must start from where the last stored thing stands.
+    assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == {"last": 1}
+
+
+def test_half_of_a_character_pair_which_json_can_carry_and_the_database_cant_is_stored_as_a_mark(db, dsn, monkeypatch):
+    half = "A post that ends in half an emoji \ud83d"
+
+    def cut(poll):
+        return Result(found=[Found(key="gh:repo:lab-one/x", address="https://github.example/x", record={"text": half}, title=half, text=half)])
+
+    monkeypatch.setitem(CONNECTORS, "github", made_up_connector(cut))
+    add_channel(db, "github", "org/lab-one")
+
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    assert one(db, 'SELECT status, new_items FROM "fetch"') == {"status": "ok", "new_items": 1}
+    item = one(db, "SELECT title, text, record FROM item")
+    assert item["title"] == item["text"] == item["record"]["text"]
+    assert item["text"].startswith("A post that ends in half an emoji ") and "\ud83d" not in item["text"]

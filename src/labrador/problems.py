@@ -112,15 +112,15 @@ def quiet_sites(conn, settings, now) -> None:
 
 def nobody_left(conn, settings, now) -> None:
     """Close the problems that nothing would ever close: those of a channel that is paused
-    or whose connector is switched off, and that of a refused key when no channel of its
-    connector is polled any more."""
+    or whose connector is switched off, and those of a connector, such as a refused key or
+    money that ran out, when no channel of that connector is polled any more."""
     conn.execute(
         "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL"
         " AND channel_id IN (SELECT id FROM channel WHERE paused OR NOT connector = ANY(%s))",
         (now, settings.connectors_on),
     )
     conn.execute(
-        "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL AND kind = %s"
+        "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL"
         " AND NOT connector IN (SELECT connector FROM channel WHERE NOT paused AND connector = ANY(%s))",
-        (now, KEY_REFUSED, settings.connectors_on),
+        (now, settings.connectors_on),
     )

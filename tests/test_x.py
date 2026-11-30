@@ -518,3 +518,48 @@ def test_the_budget_problem_closes_when_no_channel_waits_for_a_first_poll_any_mo
     run(dsn, tight, transport=net.transport, clock=clock)
 
     assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()
+
+
+def test_an_account_x_refuses_to_show_fails_the_poll_and_is_not_read_as_empty(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    net, clock = Net(), Clock(NOON)
+    lookup(net, "LabOne", LAB)
+    # X answers 200 with an error and no posts, for an account that went protected or was suspended.
+    refusal = {"errors": [{"title": "Authorization Error", "detail": f"Sorry, you are not authorized to see the user with id: [{LAB['id']}].",
+                           "resource_type": "user", "parameter": "id", "resource_id": LAB["id"],
+                           "type": "https://api.x.com/2/problems/not-authorized-for-resource"}]}
+    put(net, timeline_address(LAB["id"], **WEEK_BACK), refusal)
+
+    run(dsn, X_ON, transport=net.transport, clock=clock)
+
+    poll = one(db, 'SELECT status, new_items, error FROM "fetch"')
+    assert (poll["status"], poll["new_items"]) == ("failed", 0)
+    assert "Authorization Error" in poll["error"]
+    assert one(db, "SELECT failures FROM channel WHERE id = %s", channel)["failures"] == 1
+
+
+def test_a_page_with_posts_and_an_error_beside_them_is_read(db, dsn):
+    add_channel(db, "x", "LabOne")
+    net = Net()
+    lookup(net, "LabOne", LAB)
+    one_post = post("1862000000000000400", "2026-11-28T10:00:00.000Z", "A post.", LAB["id"])
+    # An error about something a post points to comes beside the posts, and is no failure.
+    put(net, timeline_address(LAB["id"], **WEEK_BACK), {
+        "data": [one_post], "includes": {"users": [LAB]}, "meta": {"result_count": 1},
+        "errors": [{"title": "Not Found Error", "detail": "Could not find tweet with id: [1].", "resource_type": "tweet"}],
+    })
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
+
+    assert polls(db) == [("ok", 1)]
+
+
+def test_a_money_problem_closes_when_x_is_switched_off(db, dsn):
+    add_channel(db, "x", "LabOne")
+    for kind in ("x_first_poll_budget", "x_daily_cap"):
+        db.execute("INSERT INTO problem (kind, connector, what, since, try) VALUES (%s, 'x', 'spent', %s, 'raise it')", (kind, NOON))
+
+    # X is not among the connectors that are on, so no channel waits for money any more.
+    run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
+
+    assert [p["cleared_at"] for p in db.execute("SELECT cleared_at FROM problem")] == [NOON, NOON]

@@ -249,16 +249,10 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses):
             new = _write(conn, channel, result, started, clock.now(), first, settings)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
-            # What the channel remembers is kept: for a paid source it holds what was paid for.
-            result = Result(
-                failed=True, error=f"the poll could not be stored: {error}", cost=result.cost, memory=result.memory
-            )
-            try:
-                new = _write(conn, channel, result, started, clock.now(), first, settings)
-            except Exception:
-                # The memory itself can't be stored. The poll's row and its cost still are.
-                result.memory = None
-                new = _write(conn, channel, result, started, clock.now(), first, settings)
+            # So what the channel remembers stays as it was, and the next poll reads the same
+            # things again. Only the cost is kept: a paid source was paid all the same.
+            result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
+            new = _write(conn, channel, result, started, clock.now(), first, settings)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -291,9 +285,11 @@ def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_p
 
 
 def _clean(value):
-    """PostgreSQL holds no NUL character, in text or inside JSON. Everything else stays as it came."""
+    """PostgreSQL holds no NUL character, in text or inside JSON, and no half of a character
+    pair, which JSON can carry. The first is dropped and the second becomes the mark for a
+    character that can't be shown. Everything else stays as it came."""
     if isinstance(value, str):
-        return value.replace("\x00", "")
+        return value.replace("\x00", "").encode("utf-8", "surrogatepass").decode("utf-8", "replace")
     if isinstance(value, dict):
         return {_clean(name): _clean(inner) for name, inner in value.items()}
     if isinstance(value, list):
