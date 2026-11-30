@@ -563,3 +563,16 @@ def test_a_money_problem_closes_when_x_is_switched_off(db, dsn):
     run(dsn, Settings(), transport=Net().transport, clock=Clock(NOON))
 
     assert [p["cleared_at"] for p in db.execute("SELECT cleared_at FROM problem")] == [NOON, NOON]
+
+
+def test_a_run_of_chosen_channels_leaves_the_money_problems_as_they_are(db, dsn):
+    add_channel(db, "x", "LabOne")
+    feed = add_channel(db, "web", "https://lab.example/feed.xml", via="feed")
+    db.execute("INSERT INTO problem (kind, connector, what, since, try) VALUES ('x_daily_cap', 'x', 'spent', %s, 'wait')", (NOON,))
+    net = Net()
+    net.put("https://lab.example/feed.xml", status=404)
+
+    # Such a run asks no X channel, so it can't know whether one still waits for money.
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), only=[feed])
+
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'x_daily_cap'")["cleared_at"] is None

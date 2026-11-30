@@ -30,12 +30,19 @@ LOCK = 1_260_611
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
-# What a poll for a case leaves alone, and why. A change to a watched page that such a
-# poll stored would be stored again by the page's next regular poll.
-NOT_FOR_A_CASE = {
-    "x": "a poll for a case does not ask X, which costs money",
-    "page": "a watched page has no past to read",
-}
+def _not_for_a_case(channel) -> str | None:
+    """Why a poll for a case leaves this channel alone, or None when it reads it.
+
+    A watched page and a listing page have no past to read. And what such a poll stored
+    of them would be the next regular poll's to find: a change to the page, or a new post.
+    """
+    if channel["connector"] == "x":
+        return "a poll for a case does not ask X, which costs money"
+    if channel["connector"] == "page":
+        return "a watched page has no past to read"
+    if channel["via"] == "listing":
+        return "a listing page has no past to read"
+    return None
 
 
 class CantPoll(Exception):
@@ -73,7 +80,7 @@ def run(
             asked_for = {
                 row["id"]: row
                 for row in conn.execute(
-                    "SELECT id, connector, address, paused FROM channel WHERE id = ANY(%s)", (list(only),)
+                    "SELECT id, connector, via, address, paused FROM channel WHERE id = ANY(%s)", (list(only),)
                 )
             }
             chosen, only = only, []
@@ -82,8 +89,8 @@ def run(
                 if channel is None:
                     raise CantPoll(f"There is no channel {number}.")
                 connector = channel["connector"]
-                if since is not None and connector in NOT_FOR_A_CASE:
-                    log.info("channel %s %s: left alone, %s", number, channel["address"], NOT_FOR_A_CASE[connector])
+                if since is not None and (why := _not_for_a_case(channel)):
+                    log.info("channel %s %s: left alone, %s", number, channel["address"], why)
                     continue
                 if channel["paused"]:
                     raise CantPoll(f"Channel {number} is paused. Resume it first.")
@@ -130,7 +137,8 @@ def run(
         problems.quiet_sites(conn, settings, clock.now())
         # A money problem is open while a channel waits for that money. A channel that waits
         # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
-        for first, kind in X_PROBLEMS.items() if x_is_on else ():
+        # A run of chosen channels asks no other channel, so it can't know whether one waits.
+        for first, kind in X_PROBLEMS.items() if x_is_on and only is None else ():
             if first in x_purses and x_purses[first].ran_out:
                 _write_out_of_money(conn, first, x_purses[first], now)
             else:
@@ -251,7 +259,9 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
 
         try:
             poll = Poll(
-                channel=channel,
+                # A first poll finds a channel that remembers nothing. So does a poll for a
+                # case: what the regular polls remember is theirs, and is not used here.
+                channel={**channel, "memory": {}} if for_a_case else channel,
                 settings=settings,
                 started=started,
                 since=since or started - timedelta(days=settings.first_poll_days),
@@ -277,7 +287,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                 # What a poll paid before it was refused is on its row, whoever said so first.
                 if first_to_say or cost():
                     _write_refused(
-                        conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(), first_to_say
+                        conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(), first_to_say, since
                     )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
@@ -299,14 +309,22 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
             result = Result(failed=True, error=f"{type(error).__name__}: {error}")
         if purse:
             result.cost = cost()
+        if for_a_case and channel["last_ok_at"]:
+            # What came out since the channel's last regular poll is the next regular poll's
+            # to find, as a find of its own. Taken here, it would be marked as old news.
+            result.found = [
+                found
+                for found in result.found
+                if not (found.published_at and found.published_at > channel["last_ok_at"])
+            ]
         try:
-            new = _write(conn, channel, result, started, clock.now(), first, settings, for_a_case)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, since)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
             # So what the channel remembers stays as it was, and the next poll reads the same
             # things again. Only the cost is kept: a paid source was paid all the same.
             result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings, for_a_case)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, since)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -317,13 +335,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
     )
 
 
-def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True):
+def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None):
     """A refused key is the connector's problem. The channel's own count is left alone."""
     with conn.transaction():
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost)'
-            " VALUES (%s, %s, %s, %s, %s, %s)",
-            (channel["id"], started, ended, "refused", error, cost),
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost, case_from)'
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (channel["id"], started, ended, "refused", error, cost, case_from),
         )
         if not opens_problem:
             return
@@ -351,11 +369,12 @@ def _clean(value):
     return value
 
 
-def _write(conn, channel, result: Result, started, ended, first, settings, for_a_case=False) -> int:
+def _write(conn, channel, result: Result, started, ended, first, settings, case_from=None) -> int:
     """The items, the sightings and the poll's own row, in one short transaction.
 
-    Returns the number of new items. A poll for a case stops there: it leaves the channel
-    and its problems as they were.
+    Returns the number of new items. A poll for a case, which has the time it started at
+    in case_from, stops there: its row says what it was, and the channel is left as it
+    was, with its failures in a row and its own problems.
     """
     failures = channel["failures"] + 1 if result.failed else 0
     with conn.transaction():
@@ -390,8 +409,8 @@ def _write(conn, channel, result: Result, started, ended, first, settings, for_a
             [(channel["id"], ended, first_poll, key) for key, first_poll in sightings],
         )
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, cost, kept_page)'
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, cost, kept_page,'
+            " case_from) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 channel["id"],
                 started,
@@ -401,9 +420,10 @@ def _write(conn, channel, result: Result, started, ended, first, settings, for_a
                 _clean(result.error),
                 result.cost,
                 result.kept_page,
+                case_from,
             ),
         )
-        if for_a_case:
+        if case_from:
             return new
         conn.execute(
             "UPDATE channel SET last_polled_at = %s, last_ok_at = %s, failures = %s, memory = %s"
@@ -423,7 +443,8 @@ def _write(conn, channel, result: Result, started, ended, first, settings, for_a
             # The first of the failures in a row. This poll's own row is written already.
             first_failure = conn.execute(
                 'SELECT min(started_at) AS at FROM (SELECT started_at FROM "fetch"'
-                " WHERE channel_id = %s AND status = %s ORDER BY started_at DESC LIMIT %s) in_a_row",
+                " WHERE channel_id = %s AND status = %s AND case_from IS NULL"
+                " ORDER BY started_at DESC LIMIT %s) in_a_row",
                 (channel["id"], "failed", failures),
             ).fetchone()["at"]
             problems.opened(

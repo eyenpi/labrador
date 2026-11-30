@@ -114,6 +114,10 @@ REFUSED_KNOWN_FILES = {
         + "investment,2,Lab One hires a marketer,2026-11,https://lab.example/news/marketer,\n",
         "known_items.csv, line 3",
     ),
+    "an address that can't be read as one": (
+        KNOWN_HEADER + "investment,1,Lab One opens an office,2026-11-21,https://lab.example:99999/news/office,\n",
+        "known_items.csv, line 2",
+    ),
     "the same event twice": (
         KNOWN_HEADER
         + "investment,1,Lab One opens an office,2026-11-21,https://lab.example/news/office,\n"
@@ -159,12 +163,12 @@ def test_cases_fills_the_cases_and_their_events_from_their_two_files(db, dsn, se
 
     assert rows(db, 'SELECT id, title, fact_at, starts_at, ends_at, must_name, kind FROM "case" ORDER BY id') == [
         (1, "Lab One's essay moves two groups of shares", at(11, 16, 14, 30), at(11, 9), at(11, 16, 14, 30),
-         ["security software, up", "chip makers, down"], "came from"),
+         ["widget makers, up", "gadget makers, down"], "came from"),
         # A window may be left open at either end, and what must be named may be left to a person.
         (2, "Check Co's model and a made-up share", at(11, 20, 14, 30), None, None, [], "came next"),
     ]
     assert rows(db, "SELECT case_id, public_at, date_only, left(time_from, 7), address, connector, channel FROM case_event ORDER BY id") == [
-        (1, at(11, 14, 15, 3, 53), False, "by hand", "https://lab.example/news/essay", "web", "https://lab.example/sitemap.xml"),
+        (1, at(11, 14, 16, 20, 7), False, "by hand", "https://lab.example/news/essay", "web", "https://lab.example/sitemap.xml"),
         # A date alone, when no time is known. The event was on X, so it has a channel and no address.
         (1, at(11, 14), True, "the pre", None, "x", "LabOne"),
         (1, at(11, 13, 9), False, "the fee", "https://lab.example/news/office", "web", "https://lab.example/feed.xml"),
@@ -195,6 +199,11 @@ REFUSED_CASE_FILES = {
         EVENTS_HEADER + "1,2026-11-14,the press,,,,An event\n" + "7,2026-11-14,the press,,,,An event of no case\n",
         "case_events.csv, line 3",
     ),
+    "an event at an address that can't be read as one": (
+        CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
+        EVENTS_HEADER + "1,2026-11-14,the press,https://lab.example:99999/news/x,,,An event\n",
+        "case_events.csv, line 2",
+    ),
     "an event with a connector and no channel": (
         CASES_HEADER + "1,A case,A fact.,2026-11-16T14:30:00Z,,,,came from,solid\n",
         EVENTS_HEADER + "1,2026-11-14,the press,,web,,An event\n",
@@ -224,3 +233,27 @@ def test_cases_again_replaces_what_the_two_tables_held(db, dsn, seed_folder):
     assert cases(dsn, seed_folder) == {"case": 1, "case_event": 1}
 
     assert rows(db, "SELECT c.id, e.what FROM \"case\" c JOIN case_event e ON e.case_id = c.id") == [(3, "Its one event")]
+
+
+def test_a_window_written_in_dates_alone_runs_from_the_start_of_its_first_day_to_the_end_of_its_last(db, dsn, seed_folder):
+    (seed_folder / "cases.csv").write_text(
+        CASES_HEADER
+        + "1,A case in days,A fact.,2026-11-17,2026-11-09,2026-11-16,,came from,solid\n"
+        + "2,A case with no end,A fact.,2026-11-17,,,,came from,solid\n"
+    )
+    (seed_folder / "case_events.csv").write_text(EVENTS_HEADER)
+
+    cases(dsn, seed_folder)
+
+    last_moment = dict(hour=23, minute=59, second=59, microsecond=999999)
+    assert rows(db, 'SELECT id, starts_at, ends_at, fact_at FROM "case" ORDER BY id') == [
+        (1, at(11, 9), at(11, 16).replace(**last_moment), at(11, 17).replace(**last_moment)),
+        (2, None, None, at(11, 17).replace(**last_moment)),
+    ]
+
+
+def test_a_case_file_that_is_not_there_is_said_plainly(db, dsn, seed_folder):
+    (seed_folder / "case_events.csv").unlink()
+
+    with pytest.raises(SeedError, match="case_events.csv"):
+        cases(dsn, seed_folder)

@@ -11,6 +11,11 @@ def at(day, hour=0, minute=0):
     return datetime(2026, 11, day, hour, minute, tzinfo=timezone.utc)
 
 
+def end_of(day):
+    """The last moment of a day of November 2026."""
+    return datetime(2026, 11, day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+
+
 def item(published=None, date_only=False, listing=None, first_seen=at(29, 12), seen_live=False):
     return {
         "published_at": published,
@@ -27,14 +32,14 @@ TIMES = {
         (at(14, 15, 3), "given by the case"),
     ),
     "a date the case gives counts as the end of that day": (
-        item(), (at(14), True), (at(15), "given by the case"),
+        item(), (at(14), True), (end_of(14), "given by the case"),
     ),
     "the published time": (
         item(published=at(20, 9, 30), listing="2026-11-25T10:00:00Z", seen_live=True), None,
         (at(20, 9, 30), "its published time"),
     ),
     "a published date with no time counts as the end of that day": (
-        item(published=at(20), date_only=True), None, (at(21), "its published time"),
+        item(published=at(20), date_only=True), None, (end_of(20), "its published time"),
     ),
     "with no published time, the date its listing gave": (
         item(listing="2026-11-25T10:00:00.000Z", seen_live=True), None, (at(25, 10), "the date its listing gave"),
@@ -43,10 +48,10 @@ TIMES = {
         item(listing="2026-11-25T10:00:00-08:00"), None, (at(25, 18), "the date its listing gave"),
     ),
     "a listing's date with no time counts as the end of that day": (
-        item(listing="2026-11-25"), None, (at(26), "the date its listing gave"),
+        item(listing="2026-11-25"), None, (end_of(25), "the date its listing gave"),
     ),
     "a listing's midnight is a date with no time too": (
-        item(listing="2026-11-25T00:00:00+00:00"), None, (at(26), "the date its listing gave"),
+        item(listing="2026-11-25T00:00:00+00:00"), None, (end_of(25), "the date its listing gave"),
     ),
     "a feed's date of the last change, written the feed's way": (
         item(listing="Wed, 25 Nov 2026 10:00:00 GMT"), None, (at(25, 10), "the date its listing gave"),

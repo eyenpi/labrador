@@ -12,6 +12,9 @@ from pathlib import Path
 
 import psycopg
 
+from labrador.cases import end_of_day
+from labrador.keys import item_key
+
 TABLES = ("org", "person", "affiliation", "channel")
 
 
@@ -20,8 +23,11 @@ class SeedError(Exception):
 
 
 def _rows(folder: Path, name: str) -> list[dict]:
-    with open(folder / name, newline="") as f:
-        rows = list(csv.DictReader(f))
+    try:
+        with open(folder / name, newline="") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        raise SeedError(f"there is no {name} in {folder}") from None
     for number, row in enumerate(rows, start=2):
         # The csv reader marks a row with too many or too few fields with a None.
         if None in row or None in row.values():
@@ -126,15 +132,20 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                                 int(row["case"]),
                                 row["title"],
                                 row["fact"],
-                                _time(row["fact_time"])[0],
+                                # A window written in dates alone runs from the start of its
+                                # first day to the end of its last. So does the day of a fact.
+                                end_of_day(*_time(row["fact_time"])),
                                 _time(row["start"])[0] if row["start"] else None,
-                                _time(row["end"])[0] if row["end"] else None,
+                                end_of_day(*_time(row["end"])) if row["end"] else None,
                                 [name.strip() for name in row["must_name"].split("|") if name.strip()],
                                 row["kind"],
                                 row["sure"],
                             ),
                         )
                     else:
+                        # An address that can't be read as one is refused here, with its line.
+                        if row["address"]:
+                            item_key(row["address"])
                         conn.execute(
                             "INSERT INTO case_event"
                             " (case_id, public_at, date_only, time_from, address, connector, channel, what)"
@@ -166,6 +177,10 @@ def known(dsn: str, folder: Path) -> int:
         conn.execute("DELETE FROM known_item")
         for number, row in enumerate(rows, start=2):
             try:
+                # An address that can't be read as one is refused here, with its line.
+                for address in [row["primary_address"], *row["other_addresses"].split()]:
+                    if address:
+                        item_key(address)
                 conn.execute(
                     "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses)"
                     " VALUES (%s, %s, %s, %s, %s, %s)",

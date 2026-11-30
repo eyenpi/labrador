@@ -612,6 +612,7 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
     stored(db, sitemap, "https://lab.example/news/seen-live", None, seen=day(11, 11, 12))
     # Not in it: too early, a date whose day ends after the window, no time at all, and another channel's item.
     stored(db, feed, "https://lab.example/news/too-early", day(11, 8, 23), first_poll=True)
+    stored(db, feed, "https://lab.example/news/the-day-before-the-start", day(11, 8), date_only=True, first_poll=True)
     stored(db, feed, "https://lab.example/news/the-last-day", day(11, 16), date_only=True, first_poll=True)
     stored(db, sitemap, "https://lab.example/news/no-time", None, first_poll=True)
     stored(db, other, "https://lab.example/research/paper", day(11, 12, 9), first_poll=True)
@@ -621,10 +622,10 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
 
     assert blocks[1] == [
         "Case 1: Lab One's essay moves two groups of shares",
-        "  The window: 2026-11-09 00:00 UTC to 2026-11-16 14:30 UTC. It must name: security software, up | chip makers, down.",
+        "  The window: 2026-11-09 00:00 UTC to 2026-11-16 14:30 UTC. It must name: widget makers, up | gadget makers, down.",
         "  Its events:",
-        "    2026-11-14 15:03 UTC. Lab One's essay asks for a slower pace",
-        "      Held, with 100 characters of text. Its time is 2026-11-14 15:03 UTC, given by the case. Inside the window.",
+        "    2026-11-14 16:20 UTC. Lab One's essay asks for a slower pace",
+        "      Held, with 100 characters of text. Its time is 2026-11-14 16:20 UTC, given by the case. Inside the window.",
         "    2026-11-14. Lab One agrees with itself on X",
         "      Not held. Its channel, x LabOne, is paused.",
         "    2026-11-13 09:00 UTC. Lab One opens an office",
@@ -646,8 +647,10 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
 
 def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_or_falls_outside_its_window(db, dsn, seed_folder):
     feed = add_web_channel(db, FEED)
-    add_channel(db, "github", "org/lab-one")
+    add_web_channel(db, "https://lab.example/sitemap.xml", via="sitemap")
     stored(db, feed, "https://lab.example/news/no-text", day(11, 12, 9), text=None, error="no article text")
+    stored(db, feed, "https://lab.example/news/summary", day(11, 12, 9), text="Short summary.", error="500 from the page, on try 3")
+    stored(db, feed, "https://lab.example/news/elsewhere", day(11, 12, 9))
     stored(db, feed, "https://lab.example/news/late", day(11, 17, 9))
     stored(db, feed, "https://lab.example/news/undated", None, first_poll=True)
     (seed_folder / "cases.csv").write_text(
@@ -660,6 +663,8 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/no-text,web,https://lab.example/feed.xml,A post with no text\n"
         "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/late,web,https://lab.example/feed.xml,A post dated after the fact\n"
         "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/undated,web,https://lab.example/feed.xml,A post with no time\n"
+        "7,2026-11-12T09:00:00Z,the feed,https://lab.example/news/summary,web,https://lab.example/feed.xml,A post we could not read\n"
+        "7,2026-11-12T09:00:00Z,the page,https://lab.example/news/elsewhere,web,https://lab.example/sitemap.xml,A post only another channel found\n"
         "7,2026-11-12,the press,,web,https://gone.example/feed.xml,A post on a channel that is not in the register\n"
         "7,2026-11-12,the press,,x,LabOne,A post on X\n"
     )
@@ -681,10 +686,58 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "      Held, with 13 characters of text. Its time is 2026-11-17 09:00 UTC, its published time. Outside the window.",
         "    2026-11-12 09:00 UTC. A post with no time",
         "      Held, with 13 characters of text. It has no time.",
+        "    2026-11-12 09:00 UTC. A post we could not read",
+        "      Held, with only its listing's summary. Its time is 2026-11-12 09:00 UTC, its published time. Inside the window.",
+        "    2026-11-12 09:00 UTC. A post only another channel found",
+        "      Held through another channel, not through its own, web https://lab.example/sitemap.xml.",
         "    2026-11-12. A post on a channel that is not in the register",
         "      Not held. Its channel, web https://gone.example/feed.xml, is not in the register.",
         "    2026-11-12. A post on X",
         "      Not held. Its channel, x LabOne, reads x, which is switched off in the settings.",
-        "  Items in the window: 1.",
-        "  Can run: no. 4 of its 4 events on channels that are on are not ready.",
+        "  Items in the window: 3.",
+        "  Can run: no. 6 of its 6 events on channels that are on are not ready.",
     ]
+
+
+def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can_run(db, dsn, seed_folder):
+    feed = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(
+        net,
+        post(net, "/news/new-model"),
+        post(net, "/news/summer", "A post from the summer", "Sat, 01 Aug 2026 09:00:00 GMT"),
+    )
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    (seed_folder / "cases.csv").write_text(
+        "case,title,fact,fact_time,start,end,must_name,kind,sure\n"
+        "3,A case from the summer,A fact.,2026-08-03T14:30:00Z,2026-07-27T00:00:00Z,,\"Lab One, up\",came from,solid\n"
+    )
+    (seed_folder / "case_events.csv").write_text(
+        "case,time,time_from,address,connector,channel,what\n"
+        "3,2026-08-01T09:00:00Z,the feed,https://lab.example/news/summer,web,https://lab.example/feed.xml,Lab One's post of the summer\n"
+    )
+    cases(dsn, seed_folder)
+    # The first poll reached back 90 days, which is not as far as the summer.
+    before = case_blocks(report(dsn, ONE_TRY, clock=clock, transport=net.transport))[3]
+    assert before[-3:] == ["      Not held.", "  Items in the window: 0.", "  Can run: no. 1 of its 1 event on channels that are on is not ready."]
+
+    clock.forward(hours=1)
+    since = day(7, 27)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
+    # One more poll for the case fails. It is no part of the channel's regular polls.
+    net.put(FEED, status=404)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
+    lab(net, post(net, "/news/new-model"))
+
+    text = report(dsn, ONE_TRY, clock=clock, transport=net.transport)
+
+    block = case_blocks(text)[3]
+    assert block[-4] == "    2026-08-01 09:00 UTC. Lab One's post of the summer"
+    assert block[-3].startswith("      Held, with ") and block[-3].endswith(
+        " characters of text. Its time is 2026-08-01 09:00 UTC, its published time. Inside the window."
+    )
+    assert block[-2:] == ["  Items in the window: 1.", "  Can run: yes."]
+    assert "  web: 0 of 1 (0.0%)" in section(text, "Polls that failed")
+    assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 1." in section(
+        text, "Items added by a second poll"
+    )

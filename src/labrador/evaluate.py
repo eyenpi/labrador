@@ -298,8 +298,10 @@ def _second_polls(conn, settings) -> list[str]:
     poll should have found. A poll that failed read nothing, so it does not count.
     """
     again = conn.execute(
-        'SELECT count(*) AS n FROM "fetch" f WHERE f.status = \'ok\' AND EXISTS'
-        ' (SELECT 1 FROM "fetch" b WHERE b.channel_id = f.channel_id AND b.status = \'ok\' AND b.id < f.id)'
+        # A poll for a case is no part of a channel's regular polls, here and below.
+        'SELECT count(*) AS n FROM "fetch" f WHERE f.status = \'ok\' AND f.case_from IS NULL AND EXISTS'
+        ' (SELECT 1 FROM "fetch" b WHERE b.channel_id = f.channel_id AND b.status = \'ok\' AND b.case_from IS NULL'
+        " AND b.id < f.id)"
     ).fetchone()["n"]
     added = conn.execute(
         "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at,"
@@ -309,7 +311,7 @@ def _second_polls(conn, settings) -> list[str]:
         " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
         " JOIN channel c ON c.id = s.channel_id"
         ' CROSS JOIN LATERAL (SELECT started_at, error FROM "fetch"'
-        "     WHERE channel_id = s.channel_id AND status = 'ok' AND ended_at < i.first_seen_at"
+        "     WHERE channel_id = s.channel_id AND status = 'ok' AND case_from IS NULL AND ended_at < i.first_seen_at"
         "     ORDER BY started_at DESC LIMIT 1) before"
         # An item that waited since a first poll was found on that poll.
         " WHERE NOT s.first_poll AND i.published_at < before.started_at"
@@ -325,7 +327,8 @@ def _second_polls(conn, settings) -> list[str]:
     channels = conn.execute(
         "SELECT count(*) AS is_on, count(*) FILTER (WHERE worked = 0) AS none,"
         " count(*) FILTER (WHERE worked < 2) AS no_second"
-        ' FROM (SELECT (SELECT count(*) FROM "fetch" f WHERE f.channel_id = c.id AND f.status = \'ok\') AS worked'
+        ' FROM (SELECT (SELECT count(*) FROM "fetch" f WHERE f.channel_id = c.id AND f.status = \'ok\''
+        "        AND f.case_from IS NULL) AS worked"
         "       FROM channel c WHERE NOT c.paused AND c.connector = ANY(%s)) c",
         (settings.connectors_on,),
     ).fetchone()
@@ -446,7 +449,7 @@ def _failed_polls(conn, settings) -> list[str]:
             conn,
             settings,
             "SELECT c.connector, count(*) AS polls, count(*) FILTER (WHERE f.status <> 'ok') AS failed"
-            ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id GROUP BY c.connector',
+            ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id WHERE f.case_from IS NULL GROUP BY c.connector',
             "no polls",
             lambda row: f"{row['failed']} of {row['polls']} ({row['failed'] / row['polls']:.1%})",
         ),
@@ -508,6 +511,8 @@ def _runs(conn, settings, now) -> list[str]:
 # What an item's time for a window is worked out from, for one item or for many.
 TIMED = (
     "SELECT i.id, i.key, i.published_at, i.published_date_only, coalesce(length(i.text), 0) AS text_chars,"
+    # An error beside a text says the text is only what the listing gave.
+    " i.error IS NOT NULL AS in_place_of_text,"
     # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
     " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
     # Whether the poll that stored it was not a first poll.
@@ -520,7 +525,7 @@ def _cases(conn, settings) -> list[list[str]]:
     """One block for each case: what we hold of its events, what its window holds, and whether it can run.
 
     A case can run when it has an event on a channel that is on, and each such event is
-    held as an item with text and a time inside the window.
+    held through that channel, as an item with its text and a time inside the window.
     """
     blocks = []
     for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
@@ -566,7 +571,18 @@ def _cases(conn, settings) -> list[list[str]]:
             if not held:
                 lines.append("      Not held." + (f" {off}" if off else ""))
                 continue
-            text = f"with {held['text_chars']:,} characters of text" if held["text_chars"] else "with no text"
+            # The system reads only what the case's channels published, so the channel must have found it.
+            if not off and not conn.execute(
+                "SELECT 1 FROM sighting WHERE item_id = %s AND channel_id = %s", (held["id"], channel["id"])
+            ).fetchone():
+                lines.append(f"      Held through another channel, not through its own, {name}.")
+                continue
+            if not held["text_chars"]:
+                text = "with no text"
+            elif held["in_place_of_text"]:
+                text = "with only its listing's summary"
+            else:
+                text = f"with {held['text_chars']:,} characters of text"
             timed = item_time(held, by_hand)
             if timed:
                 where = "Inside the window." if inside(timed[0]) else "Outside the window."
@@ -574,7 +590,8 @@ def _cases(conn, settings) -> list[list[str]]:
             else:
                 time = "It has no time."
             lines.append(f"      Held, {text}. {time}" + (f" {off}" if off else ""))
-            ready += bool(not off and held["text_chars"] and timed and inside(timed[0]))
+            has_text = held["text_chars"] and not held["in_place_of_text"]
+            ready += bool(not off and has_text and timed and inside(timed[0]))
         in_window = sum(
             1
             for item in conn.execute(

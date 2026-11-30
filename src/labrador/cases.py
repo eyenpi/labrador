@@ -26,13 +26,13 @@ def item_time(item, given=None) -> tuple[datetime, str] | None:
     first_seen_at, and seen_live.
     """
     if given:
-        return _end_of_day(*given), "given by the case"
+        return end_of_day(*given), "given by the case"
     if item["published_at"]:
-        return _end_of_day(item["published_at"], item["published_date_only"]), "its published time"
+        return end_of_day(item["published_at"], item["published_date_only"]), "its published time"
     listed = as_written(item["listing_date"] or "")
     if listed:
         try:
-            return _end_of_day(*stated(listed)), "the date its listing gave"
+            return end_of_day(*stated(listed)), "the date its listing gave"
         except OverflowError:
             # A date no calendar holds is no date.
             pass
@@ -41,6 +41,10 @@ def item_time(item, given=None) -> tuple[datetime, str] | None:
     return None
 
 
-def _end_of_day(time: datetime, date_only: bool) -> datetime:
-    """A date with no time is kept as its first moment. It counts as the first moment after it."""
-    return time + timedelta(days=1) if date_only else time
+def end_of_day(time: datetime, date_only: bool) -> datetime:
+    """A date with no time is kept as the first moment of its day. It counts as the last one.
+
+    So an item dated the day before a window starts is outside it, and one dated the day
+    a window ends is outside it too, unless the window runs to the end of that day.
+    """
+    return time + timedelta(days=1, microseconds=-1) if date_only else time

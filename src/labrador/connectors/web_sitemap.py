@@ -30,9 +30,7 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
     # Nothing under the paths at all is a broken parse. Nothing changed inside the window is a quiet site.
     if not urls:
         raise NothingFound(page)
-    # A first poll, and a poll for a case, take what changed inside the window, whatever
-    # the sitemap listed before.
-    before = set() if poll.first else set(poll.channel["memory"].get("listed", []))
+    before = set(poll.channel["memory"].get("listed", []))
     found, every = {}, set()
     for address, fields in urls:
         try:
@@ -52,7 +50,7 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
             continue
         found.setdefault(key, Listed(address=address, record={"sitemap": fields}))
     # An address that drops out of the sitemap for a day is still one it listed before.
-    return found, {"listed": sorted({*poll.channel["memory"].get("listed", []), *every})}
+    return found, {"listed": sorted(before | every)}
 
 
 def _entries(page: Page) -> list[tuple[str, dict]]:

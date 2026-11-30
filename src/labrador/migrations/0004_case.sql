@@ -36,3 +36,7 @@ CREATE TABLE case_event (
     what      text NOT NULL,
     CHECK ((connector IS NULL) = (channel IS NULL))
 );
+
+-- A poll for a case reads a channel again from a given time, and is no part of the channel's
+-- regular polls. Its row says so, with that time. Empty for a regular poll.
+ALTER TABLE "fetch" ADD COLUMN case_from timestamptz;

@@ -18,6 +18,7 @@ from labrador.settings import Settings
 from tests.made_up import (
     FEED,
     NOON,
+    ONE_TRY,
     UTC,
     Clock,
     Net,
@@ -548,13 +549,17 @@ def test_a_poll_for_a_case_leaves_the_channel_as_it_was_also_when_it_fails(db, d
     assert count(db, "problem") == 0
 
 
-def test_a_poll_for_a_case_leaves_x_and_watched_pages_alone(db, dsn, caplog):
+def test_a_poll_for_a_case_leaves_x_watched_pages_and_listing_pages_alone(db, dsn, caplog):
     feed = add_web_channel(db, FEED)
     notes_address = "https://lab.example/docs/release-notes"
     notes = add_channel(db, "page", notes_address)
+    blog_address = "https://lab.example/blog"
+    blog = add_web_channel(db, blog_address, via="listing")
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"))
     net.put(notes_address, article("Release notes"))
+    net.put(blog_address, '<html><body><a href="/blog/a-post">A post</a></body></html>')
+    net.put("https://lab.example/blog/a-post", article("A post"))
     x_is_on = Settings(connectors_on=["web", "page", "x"])
     run(dsn, x_is_on, transport=net.transport, clock=clock)
     posts = add_channel(db, "x", "LabOne")
@@ -565,17 +570,17 @@ def test_a_poll_for_a_case_leaves_x_and_watched_pages_alone(db, dsn, caplog):
     clock.forward(hours=1)
     with caplog.at_level(logging.INFO):
         july = datetime(2026, 7, 1, tzinfo=UTC)
-        assert run(dsn, x_is_on, transport=net.transport, clock=clock, only=[feed, posts, notes], since=july) is True
+        assert run(dsn, x_is_on, transport=net.transport, clock=clock, only=[feed, posts, notes, blog], since=july) is True
 
-    # The feed is read again. X costs money, and a watched page has no past, so neither is asked.
-    assert (net.asked(FEED), net.asked(notes_address)) == (2, 1)
+    # The feed is read again. X costs money, and a watched page and a listing page have no past, so none is asked.
+    assert (net.asked(FEED), net.asked(notes_address), net.asked(blog_address)) == (2, 1, 1)
     assert [address for address in net.requests if "api.x.com" in address] == []
     polled = [p["channel_id"] for p in db.execute('SELECT channel_id FROM "fetch" ORDER BY id')]
-    # The first run polled both, in either order. The poll for the case polled the feed alone.
-    assert (sorted(polled[:2]), polled[2:]) == ([feed, notes], [feed])
+    # The first run polled all three, in any order. The poll for the case polled the feed alone.
+    assert (sorted(polled[:3]), polled[3:]) == ([feed, notes, blog], [feed])
     said = [record.getMessage() for record in caplog.records]
-    assert any(f"channel {posts} " in line and "left alone" in line for line in said)
-    assert any(f"channel {notes} " in line and "left alone" in line for line in said)
+    for left in (posts, notes, blog):
+        assert any(f"channel {left} " in line and "left alone" in line for line in said)
 
 
 def test_a_start_date_with_no_chosen_channel_is_refused_and_nothing_is_done(db, dsn):
@@ -588,3 +593,71 @@ def test_a_start_date_with_no_chosen_channel_is_refused_and_nothing_is_done(db, 
 
     assert net.requests == []
     assert (count(db, "run"), count(db, "fetch")) == (0, 0)
+
+
+def test_a_poll_for_a_case_marks_an_article_that_waited_as_found_on_a_first_poll_like_the_rest(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    # A later regular poll finds a new article and can't read it, so it waits, as a find of a later poll.
+    clock.forward(days=1)
+    slow = post(net, "/news/slow", "A slow post", "Sun, 29 Nov 2026 15:00:00 GMT")
+    net.put("https://lab.example/news/slow", status=500)
+    lab(net, post(net, "/news/new-model"), slow, post(net, "/news/second", "A second post", "Sun, 29 Nov 2026 16:00:00 GMT"))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    waiting = one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]
+    assert waiting["failed"]["https://lab.example/news/slow"]["first_poll"] is False
+
+    # The poll for the case can read it. What it finds is found on a first poll, whatever the channel remembers.
+    slow = post(net, "/news/slow", "A slow post", "Sun, 29 Nov 2026 15:00:00 GMT")
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 7, 1, tzinfo=UTC))
+
+    mark = one(db, "SELECT s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id WHERE i.key LIKE %s", "%/slow")
+    assert mark["first_poll"] is True
+    assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == waiting
+
+
+def test_a_poll_for_a_case_leaves_what_came_out_since_the_last_regular_poll_to_the_next_one(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+
+    # Half an hour after the regular poll a new post comes out. The feed also lists one from the summer.
+    entries = [
+        post(net, "/news/just-out", "Just out", "Sun, 29 Nov 2026 12:30:00 GMT"),
+        post(net, "/news/new-model"),
+        post(net, "/news/summer", "A post from the summer", "Sat, 01 Aug 2026 09:00:00 GMT"),
+    ]
+    lab(net, *entries)
+    clock.forward(hours=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 7, 1, tzinfo=UTC))
+
+    # The poll for the case takes the old post. The new one is the regular poll's to find, as a find of its own.
+    assert sorted(key.rsplit("/", 1)[1] for key in (r["key"] for r in db.execute("SELECT key FROM item"))) == ["new-model", "summer"]
+    clock.forward(days=1)
+    run(dsn, Settings(), transport=net.transport, clock=clock)
+    marks = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id").fetchall()
+    assert {m["key"].rsplit("/", 1)[1]: m["first_poll"] for m in marks} == {"new-model": True, "summer": True, "just-out": False}
+
+
+def test_a_failed_poll_for_a_case_is_no_part_of_the_channels_failures_in_a_row(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    three = Settings(retry_waits_seconds=[])
+    # Two regular polls fail, at noon and an hour later.
+    for _ in range(2):
+        run(dsn, three, transport=net.transport, clock=clock)
+        clock.forward(hours=1)
+    # A poll for a case fails too. Its row says it was one, with the time it started at.
+    july = datetime(2026, 7, 1, tzinfo=UTC)
+    run(dsn, three, transport=net.transport, clock=clock, only=[channel], since=july)
+    assert [r["case_from"] for r in db.execute('SELECT case_from FROM "fetch" ORDER BY id')] == [None, None, july]
+
+    # The third regular failure opens the problem: three times, since the first regular failure.
+    clock.forward(hours=1)
+    run(dsn, three, transport=net.transport, clock=clock)
+    problem = one(db, "SELECT times, since FROM problem WHERE cleared_at IS NULL")
+    assert (problem["times"], problem["since"]) == (3, NOON)

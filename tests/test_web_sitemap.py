@@ -401,3 +401,23 @@ def test_a_poll_for_a_case_takes_what_changed_inside_its_window_though_the_sitem
     assert (september["published_at"], september["first_poll"]) == (datetime(2026, 9, 10, 15, 0, tzinfo=UTC), True)
     # What the channel remembers for its regular polls is as it was.
     assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"] == remembered
+
+
+def test_a_poll_for_a_case_reads_a_page_that_a_regular_poll_judged_too_old(db, dsn):
+    channel = sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    week = Settings(first_poll_days=7, retry_waits_seconds=[])
+    # The page was changed last week, and states that it is from September.
+    pages(net, "/news/september", head='<meta property="article:published_time" content="2026-09-10T15:00:00+00:00">')
+    pages(net, "/news/new", head='<meta property="article:published_time" content="2026-11-27T10:00:00+00:00">')
+    net.put(SITEMAP, urlset(url("/news/new", "2026-11-28"), url("/news/september", "2026-11-27T12:00:00Z")), type="application/xml")
+    run(dsn, week, transport=net.transport, clock=clock)
+    # The regular poll read it, found it older than its week, and remembers not to read it again.
+    assert keys(db) == ["https://lab.example/news/new"]
+    assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]["old"] == ["https://lab.example/news/september"]
+
+    clock.forward(hours=1)
+    run(dsn, week, transport=net.transport, clock=clock, only=[channel], since=datetime(2026, 9, 1, tzinfo=UTC))
+
+    # For a window that starts in September it is not too old.
+    assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/september"]
