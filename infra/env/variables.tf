@@ -52,6 +52,12 @@ variable "db_password_version" {
   default     = 1
 }
 
+variable "db_password_length" {
+  description = "How many characters the database password has"
+  type        = number
+  default     = 40
+}
+
 variable "keep_data" {
   description = "Guard the database against deletion, and take a last snapshot if it is deleted"
   type        = bool
@@ -67,6 +73,12 @@ variable "status_password_version" {
   description = "Raise by one to make a new password for the status page"
   type        = number
   default     = 1
+}
+
+variable "status_password_length" {
+  description = "How many characters the status page's password has"
+  type        = number
+  default     = 24
 }
 
 variable "log_days" {

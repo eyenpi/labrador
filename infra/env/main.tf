@@ -123,7 +123,7 @@ resource "aws_db_subnet_group" "db" {
 # The password is made here and written straight to the database and to Parameter Store.
 # It is never in Terraform's state. Raise db_password_version to make a new one.
 ephemeral "random_password" "db" {
-  length  = 40
+  length  = var.db_password_length
   special = false
 }
 
@@ -169,7 +169,7 @@ resource "aws_ssm_parameter" "database_url" {
 # in Terraform's state. Raise status_password_version to make a new one. To read it:
 #   aws ssm get-parameter --with-decryption --name /labrador/<env>/STATUS_PASSWORD
 ephemeral "random_password" "status" {
-  length  = 24
+  length  = var.status_password_length
   special = false
 }
 

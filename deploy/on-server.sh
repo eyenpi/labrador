@@ -8,11 +8,18 @@
 set -euo pipefail
 env=$1
 image=$2
+# One deploy at a time. A second one waits here until the first has ended.
+exec 9>/run/labrador-deploy.lock
+flock 9
 commit=${image##*:}
 registry=${image%%/*}
 region=$(echo "$registry" | cut -d. -f4)
 
-aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1
+# docker warns about where it keeps the sign-in, so its own words are not shown.
+if ! aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1; then
+    echo "The server could not sign in to the image store $registry" >&2
+    exit 1
+fi
 docker pull --quiet "$image" >/dev/null
 
 # What the server will run, and the command that runs it. Both are written beside the
@@ -80,7 +87,6 @@ Description=Starts labrador fetch
 
 [Timer]
 OnCalendar=$calendar
-AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

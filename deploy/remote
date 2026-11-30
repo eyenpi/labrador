@@ -29,6 +29,9 @@ if [ -z "$server" ]; then
     echo "deploy/remote: no running server for $env" >&2
     exit 1
 fi
+case "$server" in
+    *[[:space:]]*) echo "deploy/remote: more than one running server for $env: $server" >&2; exit 1 ;;
+esac
 
 # The script travels as base64, so its quotes and line ends arrive whole.
 packed=$(base64 < "$script" | tr -d '\n')
@@ -49,7 +52,7 @@ while :; do
         esac
     fi
     case "$status" in
-        Pending | InProgress | Delayed) ;;
+        Pending | InProgress | Delayed | Cancelling) ;;
         *) break ;;
     esac
     if [ "$waited" -ge "$at_most" ]; then
