@@ -1,4 +1,13 @@
 # Prod. A setting that is not here has the default in src/labrador/settings.py.
 
-# X stays off until its one-dollar test is done.
+# Far enough back to hold the known events and the cases.
+first_poll_days = 100
+
+# X stays off until it is on for dev, with its deletion service.
 connectors_on = ["web", "page", "openalex", "github", "huggingface"]
+
+[read_every_days]
+# Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time
+# is then exact to the hour.
+web = 0.041666666666666664
+page = 0.041666666666666664
