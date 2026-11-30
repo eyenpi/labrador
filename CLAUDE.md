@@ -27,6 +27,8 @@ A system that follows the frontier AI labs and their key people, stores what the
 - `./check` runs the tests against a throwaway PostgreSQL in Docker. It is the only way to run them, and it needs Docker running.
 - `uv run labrador migrate`, `seed <folder>`, `fetch` and `status` are the program. They read `DATABASE_URL` and `LABRADOR_SETTINGS` from the environment.
 - `uv run labrador known <folder>` loads `known_items.csv` into `known_item`, in place of what it held. `uv run labrador evaluate` prints the numbers of the evaluation for a person to read. It reads each feed that is on now and changes nothing in the database. `deploy/remote dev deploy/known-on-server.sh <bucket>` loads the file on dev from its private bucket.
+- `uv run labrador cases <folder>` loads `cases.csv` and `case_events.csv` into `case` and `case_event`, in place of what they held. `deploy/remote dev deploy/cases-on-server.sh <bucket>` loads them on dev from its private bucket.
+- `uv run labrador fetch --now` polls every channel that is on, due or not, and `fetch --channel <number> ...` polls the channels named. With `--since <date>` it is a poll for a case: a first poll that starts at that date and leaves the channels as they were.
 - The real seed files are in `~/.labrador/seed/`. They never go into the repository.
 - `./check dev` reads the dev environment and changes nothing in it. It needs the AWS sign-in of the profile `labrador`.
 - `infra/tf shared|dev|prod plan` shows what Terraform would change. `apply`, `infra/bootstrap`, `infra/put-keys` and `infra/put-seed` change AWS, so ask first.

@@ -21,11 +21,12 @@ The program is one command.
 | `labrador migrate` | Applies the migration files that have not been applied |
 | `labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
 | `labrador known <folder>` | Fills `known_item` from `known_items.csv`, in place of what it held. Only the evaluation reads it |
+| `labrador cases <folder>` | Fills `case` and `case_event` from `cases.csv` and `case_events.csv`, in place of what they held. A case is a real thing that happened, with the events that led to it |
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
 | `labrador fetch --channel <channel> ... --since <date>` | A poll for a case. The channels are read again as a first poll that starts at the date. What it finds is marked as found on a first poll, and the channels are left as they were. It leaves X and watched pages alone |
 | `labrador status` | Prints the version that is running and the open problems |
-| `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It reads each feed that is on now, and changes nothing in the database |
+| `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
 | `labrador add-channel <owner> <connector> <address>` | Adds a place to fetch for an org or a person. A web channel also takes `--via feed`, `sitemap` or `listing`, and a sitemap takes `--only` with the paths that count |
 | `labrador channels` | Lists the channels, each with its number |
