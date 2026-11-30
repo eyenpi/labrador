@@ -3,7 +3,7 @@
 # Far enough back to hold the known events and the cases.
 first_poll_days = 100
 
-# X stays off until it is on for dev, with its deletion service.
+# X stays off until Ali gives prod's budgets for it.
 connectors_on = ["web", "page", "openalex", "github", "huggingface"]
 
 [read_every_days]

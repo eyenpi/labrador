@@ -34,7 +34,7 @@ class Settings(_Strict):
     read_every_days: ReadEvery = ReadEvery()
     # How often the timer starts a run.
     run_every_hours: float = 1
-    # X stays off until its one-dollar test is done.
+    # X costs money, so it is on only where a settings file turns it on, with its budgets.
     connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30
     # Works asked for in one page. OpenAlex gives at most 200.
@@ -75,7 +75,7 @@ class Settings(_Strict):
     # thing asked for again in the same UTC day is not charged again.
     x_post_usd: float = Field(0.005, gt=0)
     x_user_usd: float = Field(0.010, ge=0)
-    # X lists no price for a request itself. The one-dollar test says whether an empty answer costs.
+    # X lists no price for a request itself. In the one-dollar test an empty answer cost nothing.
     x_request_usd: float = Field(0, ge=0)
     # Posts asked for in one page of a timeline. X gives at most 100.
     x_page_size: int = Field(100, ge=5, le=100)
