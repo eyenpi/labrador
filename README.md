@@ -6,7 +6,7 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is switched off), the problems and the status page, the evaluation, and the dev environment on AWS. Prod and `ship` come next.
+Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is on for dev only), the deletion service for X, the problems and the status page, the evaluation, the dev environment on AWS and the month's AWS budget. Prod and `ship` come next.
 
 ## Commands
 
