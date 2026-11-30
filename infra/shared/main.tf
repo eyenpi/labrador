@@ -17,9 +17,15 @@ provider "aws" {
 }
 
 variable "images_kept" {
-  description = "How many built images the store keeps. Going back needs the earlier ones."
+  description = "How many built images the store keeps, besides those shipped to prod. Going back needs the earlier ones."
   type        = number
   default     = 30
+}
+
+variable "shipped_images_kept" {
+  description = "How many of the images shipped to prod the store keeps, the newest first. Going back needs the one before."
+  type        = number
+  default     = 10
 }
 
 # One image for each commit. A tag is written once and never moved.
@@ -31,13 +37,29 @@ resource "aws_ecr_repository" "labrador" {
 
 resource "aws_ecr_lifecycle_policy" "labrador" {
   repository = aws_ecr_repository.labrador.name
+  # ship tags the image it sends to prod with prod- and the commit. Such an image matches the
+  # first rule, so the second can't remove it: an image is removed by one rule at most, and a
+  # rule never removes what a rule before it matches.
   policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "Keep the newest images"
-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = var.images_kept }
-      action       = { type = "expire" }
-    }]
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep the newest images shipped to prod"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["prod-"]
+          countType     = "imageCountMoreThan"
+          countNumber   = var.shipped_images_kept
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Keep the newest images"
+        selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = var.images_kept }
+        action       = { type = "expire" }
+      },
+    ]
   })
 }
 

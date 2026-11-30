@@ -237,6 +237,18 @@ resource "aws_s3_bucket_public_access_block" "private" {
   restrict_public_buckets = true
 }
 
+# What a command sent to the server printed, written there by Session Manager. It is only
+# needed while the command is read, so it goes after a few days.
+resource "aws_s3_bucket_lifecycle_configuration" "private" {
+  bucket = aws_s3_bucket.private.id
+  rule {
+    id     = "command-output"
+    status = "Enabled"
+    filter { prefix = "commands/" }
+    expiration { days = var.command_output_days }
+  }
+}
+
 resource "aws_cloudwatch_log_group" "program" {
   name              = "/labrador/${var.env}"
   retention_in_days = var.log_days
@@ -304,6 +316,17 @@ data "aws_iam_policy_document" "server" {
     sid       = "ReadItsOwnBucket"
     actions   = ["s3:GetObject", "s3:ListBucket"]
     resources = [aws_s3_bucket.private.arn, "${aws_s3_bucket.private.arn}/*"]
+  }
+  # Session Manager writes what a command printed to the bucket, through the server's role.
+  statement {
+    sid       = "WriteWhatACommandPrinted"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.private.arn}/commands/*"]
+  }
+  statement {
+    sid       = "SeeHowItsBucketIsEncrypted"
+    actions   = ["s3:GetEncryptionConfiguration"]
+    resources = [aws_s3_bucket.private.arn]
   }
   statement {
     sid       = "WriteItsOwnLogs"
@@ -398,10 +421,28 @@ data "aws_iam_policy_document" "github" {
     actions   = ["ssm:SendCommand"]
     resources = [aws_instance.server.arn, "arn:aws:ssm:${local.region}::document/AWS-RunShellScript"]
   }
+  # Until main reads the output from the bucket. AWS lets this action be granted on every
+  # server or on none.
   statement {
     sid       = "ReadWhatTheCommandPrinted"
     actions   = ["ssm:GetCommandInvocation"]
     resources = ["*"]
+  }
+  # What a command printed is in this environment's bucket, and only there may the role read it.
+  statement {
+    sid       = "ReadWhatACommandPrinted"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.private.arn}/commands/*"]
+  }
+  statement {
+    sid       = "FindWhatACommandPrinted"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.private.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["commands/*"]
+    }
   }
   statement {
     sid       = "SignInToTheImageStore"
@@ -422,6 +463,16 @@ data "aws_iam_policy_document" "github" {
         "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer",
         "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
       ]
+      resources = [data.aws_ecr_repository.images.arn]
+    }
+  }
+  dynamic "statement" {
+    # The environment that ships an image built for the other one tags it as shipped, with
+    # its own name before the commit. The image store keeps the images so tagged.
+    for_each = var.github_builds_images ? [] : [1]
+    content {
+      sid       = "TagTheShippedImage"
+      actions   = ["ecr:PutImage"]
       resources = [data.aws_ecr_repository.images.arn]
     }
   }

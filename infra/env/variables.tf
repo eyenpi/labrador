@@ -100,3 +100,9 @@ variable "github_builds_images" {
   description = "Whether the workflow that ships here also builds the image"
   type        = bool
 }
+
+variable "command_output_days" {
+  description = "How many days the output of a command sent to the server stays in the bucket"
+  type        = number
+  default     = 7
+}

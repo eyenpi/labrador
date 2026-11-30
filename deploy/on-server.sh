@@ -35,11 +35,18 @@ cat > /usr/local/bin/labrador.next <<'WRAPPER'
 #!/bin/bash
 # Runs the program in Docker. Its keys come from Parameter Store through the server's
 # own role. They are handed to the program as its environment, and Docker keeps them
-# only for as long as the container runs.
+# only for as long as the container runs. Each command gets only the keys it uses: the
+# status page, which the internet reaches, gets its database and its password, and no
+# other command gets that password.
 set -euo pipefail
 . "${LABRADOR_SERVER:-/etc/labrador/server}"
 keys=$(aws ssm get-parameters-by-path --region "$REGION" --path "/labrador/$ENV/" --with-decryption \
     --query 'Parameters[].[Name,Value]' --output text | sed -E 's|^/labrador/[^/]+/([^[:space:]]+)[[:space:]]+|\1=|')
+if [ "${1:-}" = serve ]; then
+    keys=$(printf '%s\n' "$keys" | grep -E '^(DATABASE_URL|STATUS_PASSWORD)=' || true)
+else
+    keys=$(printf '%s\n' "$keys" | grep -v '^STATUS_PASSWORD=' || true)
+fi
 # --init gives the program a first process that passes a stop signal on. Without it the
 # program ignores the signal, and a stopped service would leave its container running.
 # shellcheck disable=SC2086
@@ -53,10 +60,10 @@ WRAPPER
 chmod 755 /usr/local/bin/labrador.next
 next() { LABRADOR_SERVER=/etc/labrador/server.next /usr/local/bin/labrador.next "$@"; }
 
-# The database changes of the new version, before anything runs on it.
-next migrate
-# Numbers the units below need are settings, so the new version says what they are:
-# when the timer starts a run, the status page's port, and how long the page may take to start.
+# The new version reads its settings first, and a setting it refuses stops the deploy
+# here, before any database change, with the old version still running. Numbers the
+# units below need are settings, so the new version says what they are: when the timer
+# starts a run, the status page's port, and how long the page may take to start.
 calendar=$(next timer)
 # A version from before the status page does not know the command, and says so with the
 # exit code 2. Going back to one takes the page down. Any other failure stops the deploy,
@@ -72,6 +79,9 @@ setting() {
 }
 port=$(setting status_port)
 page_start=$(setting status_start_seconds)
+
+# The database changes of the new version, before anything runs on it.
+next migrate
 
 # The switch.
 mv /etc/labrador/server.next /etc/labrador/server
@@ -122,17 +132,12 @@ Restart=always
 WantedBy=multi-user.target
 UNIT
 
-# The timer is restarted only when its times changed. A restart can make it fire at
-# once, and that run would count as one the timer started by itself.
-if cmp --silent /run/labrador-fetch.timer "$timer" 2>/dev/null; then
-    systemctl daemon-reload
-    systemctl enable --quiet --now labrador-fetch.timer
-else
-    install --mode 644 /run/labrador-fetch.timer "$timer"
-    systemctl daemon-reload
-    systemctl enable --quiet labrador-fetch.timer
-    systemctl restart labrador-fetch.timer
-fi
+# The timer is always restarted. Starting it makes it fire at once, so the timer starts a
+# run on the new version now, and check sees that run within minutes, not at the next hour.
+install --mode 644 /run/labrador-fetch.timer "$timer"
+systemctl daemon-reload
+systemctl enable --quiet labrador-fetch.timer
+systemctl restart labrador-fetch.timer
 
 # The status page moves to the new version. Whatever still holds its port is from an
 # earlier version and must go, or the new page can't start.
