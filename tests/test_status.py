@@ -129,3 +129,16 @@ def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(
     for shown in (report(dsn, Settings(), commit="3f2c1ab", now=NOON), page(dsn, Settings(), "3f2c1ab", NOON)):
         assert "\x1b" not in shown and "\x07" not in shown
         assert "cleared" in shown and "your screen" in shown
+
+
+def test_status_names_the_deletion_service_for_a_problem_of_its_own(db, dsn):
+    # Such a problem belongs to no channel and no connector.
+    db.execute(
+        "INSERT INTO problem (kind, what, since, try) VALUES ('x_stream_away', 'The stream is away.', %s, 'Look.')",
+        (NOON,),
+    )
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+
+    assert "  X's deletion service" in text.splitlines()
+    assert "The stream is away." in text

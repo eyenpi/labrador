@@ -10,7 +10,7 @@ from html import escape
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador import problems
+from labrador.problems import PLACES
 
 
 @dataclass
@@ -85,7 +85,7 @@ def read(dsn: str, settings, now) -> Status:
                 plain(
                     f"{p['channel_connector']} {p['address']}" if p["channel_id"]
                     else f"connector {p['connector']}" if p["connector"]
-                    else problems.PLACES.get(p["kind"], p["kind"])
+                    else PLACES.get(p["kind"], p["kind"])
                 ),
                 plain(p["what"]),
                 f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",

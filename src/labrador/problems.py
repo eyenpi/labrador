@@ -141,8 +141,8 @@ def nobody_left(conn, settings, now) -> None:
 
 def deletions_away(conn, settings, now) -> None:
     """While posts on X are held, the deletion service must keep X's stream open. When its last line
-    is older than the setting, one problem opens, whatever kept it away: a crash, no key, a version
-    from before the service. The service closes it when the stream is back.
+    is older than the setting, one problem opens, whatever kept it away, such as a crash or no key.
+    The service closes it when the stream is back. A version from before the service does not ask.
 
     Before the stream was ever open, the time it is away from is when the first post was stored.
     """

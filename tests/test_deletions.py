@@ -120,7 +120,10 @@ def test_a_deleted_post_that_we_never_held_changes_nothing(db, dsn):
     # about the post we hold.
     created = json.loads(deleted("1862000000000000400"))
     created["data"]["event_type"] = "post.create"
-    net.put_all(STREAM, [stream(deleted("1862000000000000999"), deleted("186200000000000040"), json.dumps(created))])
+    # And lines a service must outlive: data that is not an object, an id that is a number or a word.
+    odd = [json.dumps({"data": ["a", "list"]}), json.dumps({"data": {"event_type": "post.delete", "payload": {"id": 1862000000000000400}}}),
+           json.dumps({"data": {"event_type": "post.delete", "payload": {"id": "1862000000000000400 OR 1=1"}}})]
+    net.put_all(STREAM, [stream(deleted("1862000000000000999"), deleted("186200000000000040"), json.dumps(created), *odd)])
 
     serve(dsn, net)
 

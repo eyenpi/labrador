@@ -82,10 +82,13 @@ port=$(setting status_port)
 page_start=$(setting status_start_seconds)
 # A version from before the deletion service does not know its command, and says so with the
 # exit code 2. It does not know the restart delay either, so its services restart as before.
-restart=""
-if next deletions --help >/dev/null 2>&1; then
-    restart=$(setting service_restart_seconds)
-fi
+restart="" code=0
+next deletions --help >/dev/null 2>&1 || code=$?
+case $code in
+    0) restart=$(setting service_restart_seconds) ;;
+    2) ;;
+    *) echo "The new version could not say whether it has the deletion service" >&2; exit 1 ;;
+esac
 
 # The database changes of the new version, before anything runs on it.
 next migrate

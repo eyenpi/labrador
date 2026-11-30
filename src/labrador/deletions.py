@@ -48,6 +48,8 @@ def serve(dsn, settings, *, transport=None, clock=None, stop=lambda: False) -> N
         psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn,
         httpx.Client(transport=transport, headers=headers, timeout=timeout) as client,
     ):
+        # Times go to X written in UTC.
+        conn.execute("SET TIME ZONE 'UTC'")
         while True:
             try:
                 # What X holds is read again at each connection.
@@ -145,7 +147,7 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
         alive = written = now
         why = "it ended"
         try:
-            look_up_again(client, conn, settings, now)
+            _upkeep(client, conn, settings, now)
             for line in answer.iter_lines():
                 alive = clock.now()
                 if alive - written >= timedelta(seconds=settings.x_stream_silence_seconds):
@@ -155,12 +157,7 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
                 if done:
                     log.info("deletions: %s", done)
                 if alive >= upkeep:
-                    look_up_again(client, conn, settings, alive)
-                    try:
-                        subscribe(client, conn, subscribed)
-                    except Away as away:
-                        # The stream itself is fine. The upkeep tries again next time.
-                        log.warning("deletions: %s", away)
+                    _upkeep(client, conn, settings, alive, subscribed)
                     upkeep = alive + timedelta(minutes=settings.x_subscribe_every_minutes)
         except httpx.HTTPError as error:
             why = f"{type(error).__name__}: {error}"
@@ -170,6 +167,17 @@ def _connection(client, conn, settings, clock, subscribed) -> None:
                 "UPDATE x_stream SET alive_at = %s, ended_at = %s, why = %s WHERE id = %s",
                 (alive, clock.now(), why, this),
             )
+
+
+def _upkeep(client, conn, settings, now, subscribed=None) -> None:
+    """Look up the posts that wait, then make the subscriptions that are missing. A failure in either
+    is logged and tried again at the next upkeep: the stream itself is fine."""
+    try:
+        look_up_again(client, conn, settings, now)
+        if subscribed is not None:
+            subscribe(client, conn, subscribed)
+    except (Away, httpx.HTTPError, ValueError) as fault:
+        log.warning("deletions: the upkeep failed: %s: %s", type(fault).__name__, fault)
 
 
 def handle(conn, line: str) -> str | None:
@@ -185,8 +193,11 @@ def handle(conn, line: str) -> str | None:
         if event.get("event_type") != "post.delete":
             return None
         post_id = event["payload"]["id"]
-    except (ValueError, KeyError, TypeError) as fault:
+    except (ValueError, KeyError, TypeError, AttributeError) as fault:
         return f"a line that is not a post.delete event as X writes one ({type(fault).__name__})"
+    # A post's id is a string of digits. Anything else is no id of ours.
+    if not (isinstance(post_id, str) and post_id.isdigit()):
+        return "a post.delete event whose id is not an id of X's"
     with conn.transaction():
         if remove(conn, post_id):
             return "a post deleted on X was removed with its sightings"
