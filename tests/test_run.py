@@ -576,3 +576,15 @@ def test_a_poll_for_a_case_leaves_x_and_watched_pages_alone(db, dsn, caplog):
     said = [record.getMessage() for record in caplog.records]
     assert any(f"channel {posts} " in line and "left alone" in line for line in said)
     assert any(f"channel {notes} " in line and "left alone" in line for line in said)
+
+
+def test_a_start_date_with_no_chosen_channel_is_refused_and_nothing_is_done(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+
+    # Without chosen channels it would read every due channel and leave each one due.
+    with pytest.raises(CantPoll, match="chosen channels"):
+        run(dsn, Settings(), transport=net.transport, clock=Clock(NOON), since=datetime(2026, 7, 1, tzinfo=UTC))
+
+    assert net.requests == []
+    assert (count(db, "run"), count(db, "fetch")) == (0, 0)

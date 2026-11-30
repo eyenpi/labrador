@@ -66,6 +66,8 @@ def run(
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
+        if since is not None and only is None:
+            raise CantPoll("A poll for a case reads chosen channels.")
         if only is not None:
             # Said before the run starts, so that a channel that can't be polled leaves no run.
             asked_for = {
@@ -76,18 +78,18 @@ def run(
             }
             chosen, only = only, []
             for number in chosen:
-                if number not in asked_for:
+                channel = asked_for.get(number)
+                if channel is None:
                     raise CantPoll(f"There is no channel {number}.")
-                if since is not None and asked_for[number]["connector"] in NOT_FOR_A_CASE:
-                    why = NOT_FOR_A_CASE[asked_for[number]["connector"]]
-                    log.info("channel %s %s: left alone, %s", number, asked_for[number]["address"], why)
+                connector = channel["connector"]
+                if since is not None and connector in NOT_FOR_A_CASE:
+                    log.info("channel %s %s: left alone, %s", number, channel["address"], NOT_FOR_A_CASE[connector])
                     continue
-                only.append(number)
-                if asked_for[number]["paused"]:
+                if channel["paused"]:
                     raise CantPoll(f"Channel {number} is paused. Resume it first.")
-                if asked_for[number]["connector"] not in on:
-                    connector = asked_for[number]["connector"]
+                if connector not in on:
                     raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
+                only.append(number)
         now = clock.now()
         this_run = conn.execute(
             "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
