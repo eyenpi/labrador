@@ -52,17 +52,21 @@ out=$(mktemp)
 err=$(mktemp)
 trap 'rm -f "$out" "$err"' EXIT
 waited=0
-# The output reaches the bucket when the command has ended. Until then there is none.
+# Session Manager writes the output to the bucket once, when the command has ended.
 while :; do
     if ! key=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "commands/$id/" \
-        --query "Contents[?ends_with(Key, '/stdout')].Key | [0]" --output text 2>&1); then
+        --query "Contents[?ends_with(Key, '/stdout')].Key | [0]" --output text 2>"$err"); then
         # Such as a sign-in that ended. It would never get better by waiting.
-        echo "deploy/remote: $key" >&2
+        echo "deploy/remote: $(cat "$err")" >&2
         exit 1
     fi
-    if [ "$key" != None ] && aws s3 cp --quiet "s3://$bucket/$key" "$out" \
-        && [ "$(tail -n 1 "$out" | cut -d' ' -f1)" = "$end" ]; then
-        break
+    if [ "$key" != None ] && aws s3 cp --quiet "s3://$bucket/$key" "$out"; then
+        [ "$(tail -n 1 "$out" | cut -d' ' -f1)" != "$end" ] || break
+        # Output without the last line: the command was stopped before the script's end, such
+        # as by Session Manager's time limit or a stopping server.
+        cat "$out"
+        echo "deploy/remote: the command $id ended before the script could say its exit code" >&2
+        exit 1
     fi
     if [ "$waited" -ge "$at_most" ]; then
         echo "deploy/remote: the command $id has not ended after $at_most seconds" >&2

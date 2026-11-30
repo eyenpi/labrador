@@ -17,7 +17,7 @@ provider "aws" {
 }
 
 variable "images_kept" {
-  description = "How many built images the store keeps, besides those shipped to prod. Going back needs the earlier ones."
+  description = "How many built images the store keeps, the newest first. It never removes one of those shipped to prod that the rule before keeps. Going back needs the earlier ones."
   type        = number
   default     = 30
 }

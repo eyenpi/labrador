@@ -35,9 +35,9 @@ cat > /usr/local/bin/labrador.next <<'WRAPPER'
 #!/bin/bash
 # Runs the program in Docker. Its keys come from Parameter Store through the server's
 # own role. They are handed to the program as its environment, and Docker keeps them
-# only for as long as the container runs. Each command gets only the keys it uses: the
-# status page, which the internet reaches, gets its database and its password, and no
-# other command gets that password.
+# only for as long as the container runs. The status page, which the internet reaches,
+# gets only its database and its password. Every other command gets every key but that
+# password.
 set -euo pipefail
 . "${LABRADOR_SERVER:-/etc/labrador/server}"
 keys=$(aws ssm get-parameters-by-path --region "$REGION" --path "/labrador/$ENV/" --with-decryption \
