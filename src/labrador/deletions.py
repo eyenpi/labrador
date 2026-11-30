@@ -188,13 +188,17 @@ def handle(conn, line: str) -> str | None:
     """
     if not line.strip():
         return None
+    whole = None
     try:
-        event = json.loads(line)["data"]
+        whole = json.loads(line)
+        event = whole["data"]
         if event.get("event_type") != "post.delete":
             return None
         post_id = event["payload"]["id"]
     except (ValueError, KeyError, TypeError, AttributeError) as fault:
-        return f"a line that is not a post.delete event as X writes one ({type(fault).__name__})"
+        # Its form, by the names of its keys, and nothing of its text.
+        keys = ", ".join(sorted(whole)) if isinstance(whole, dict) else "none"
+        return f"a line that is not a post.delete event as X writes one ({type(fault).__name__}; keys: {keys})"
     # A post's id is a string of digits. Anything else is no id of ours.
     if not (isinstance(post_id, str) and post_id.isdigit()):
         return "a post.delete event whose id is not an id of X's"

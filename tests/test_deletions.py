@@ -498,3 +498,12 @@ def test_an_account_x_will_not_subscribe_to_does_not_keep_the_stream_closed_for_
     serve(dsn, net)
 
     assert net.asked(STREAM) == 1
+
+
+def test_a_line_that_is_no_deletion_is_noted_by_its_keys_and_nothing_of_its_text(db):
+    # X ended the stream twice on dev with a line that was no post.delete event. Its form was not
+    # seen, so the note names the keys it had, and never a value from it.
+    note = deletions.handle(db, json.dumps({"errors": [{"title": "A made-up title", "detail": "Secret-ish words."}]}))
+
+    assert "errors" in note
+    assert "Secret-ish" not in note and "made-up title" not in note
