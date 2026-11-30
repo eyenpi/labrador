@@ -76,3 +76,26 @@ def test_it_is_wrong_when_the_pushed_version_is_set_up_but_no_timer_run_of_it_ha
         (NOON - timedelta(minutes=5), NOON - timedelta(minutes=3), new),
     )
     assert wrong(dsn, Settings(), running=new, expected=new, now=NOON) == []
+
+
+def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_limit(db, dsn):
+    from labrador import filter as labrador_filter
+    from tests.made_up_jev import Jev
+    from tests.test_filter_run import add_item
+
+    healthy(db)
+    web = add_channel(db, "web", "https://lab.example/other.xml", "feed")
+    x = add_channel(db, "x", "LabOne")
+    db.execute("UPDATE channel SET last_polled_at = %s", (NOON,))
+    add_item(db, web, "done", "Done", seen=NOON - timedelta(hours=5))
+    labrador_filter.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=Jev().transport)
+    # Seen after the filter ran, and a post on X, which is not sent to Jev.
+    add_item(db, web, "fresh", "Fresh", seen=NOON - timedelta(minutes=30))
+    add_item(db, x, "x:post:1", "A post", seen=NOON - timedelta(hours=5))
+    assert wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON) == []
+
+    add_item(db, web, "old", "Old", seen=NOON - timedelta(hours=3))
+    reasons = wrong(dsn, Settings(), running=COMMIT, expected=COMMIT, now=NOON)
+    assert reasons == ["1 item seen before 2026-11-29 10:00 UTC has no result of the filter under the current versions."]
+    # Off on prod until Ali turns it on: then nobody waits.
+    assert wrong(dsn, Settings(filter_on=False), running=COMMIT, expected=COMMIT, now=NOON) == []

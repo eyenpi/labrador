@@ -13,6 +13,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from labrador import db, evaluate, settings
+from labrador import filter as labrador_filter
 from labrador import register
 from labrador.check import wrong
 from labrador.run import CantPoll, run
@@ -49,6 +50,9 @@ def main(argv=None) -> int:
         help="a poll for a case, by its number: the channels of its events are read again, as a first poll that"
         " starts where its window starts. It takes only what lies inside the window, and leaves the channels as"
         " they were. It leaves X, watched pages and listing pages alone",
+    )
+    commands.add_parser(
+        "filter", help="one run of the filter: every item with no result under the current versions, oldest first"
     )
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
@@ -140,6 +144,10 @@ def main(argv=None) -> int:
             return 1
         if not ran:
             print("Another run holds the lock. Nothing done.")
+    elif args.command == "filter":
+        # The key is read from the environment and handed on, never printed.
+        if not labrador_filter.run(dsn, _settings(), key=os.environ.get("TYPESAFE_API_KEY")):
+            print("Another run of the filter holds the lock. Nothing done.")
     elif args.command == "check":
         loaded = _settings()
         # The open problems are printed either way.

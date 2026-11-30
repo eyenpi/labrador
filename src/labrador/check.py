@@ -5,6 +5,9 @@ from datetime import timedelta
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador import filter as labrador_filter
+from labrador.questions import load
+
 
 def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
     """Everything that is wrong, one line each. An empty list means the check passes."""
@@ -24,11 +27,22 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
                 f"The last run started by the timer finished at {last:%Y-%m-%d %H:%M UTC},"
                 f" which is more than {settings.late_run_hours:g} hours ago."
             )
+        # Every item has one result of the filter, but for those seen since the last run could take them.
+        unfiltered = (
+            labrador_filter.waiting(conn, settings, load(), seen_before=now - timedelta(hours=settings.late_run_hours))
+            if settings.filter_on else []
+        )
         never = conn.execute(
             "SELECT connector, address FROM channel"
             " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",
             (settings.connectors_on,),
         ).fetchall()
+    if unfiltered:
+        before = now - timedelta(hours=settings.late_run_hours)
+        reasons.append(
+            f"{len(unfiltered)} item{'s' if len(unfiltered) > 1 else ''} seen before {before:%Y-%m-%d %H:%M UTC}"
+            f" {'have' if len(unfiltered) > 1 else 'has'} no result of the filter under the current versions."
+        )
     if never:
         names = ", ".join(f"{c['connector']} {c['address']}" for c in never)
         reasons.append(

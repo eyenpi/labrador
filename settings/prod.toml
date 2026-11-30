@@ -2,3 +2,6 @@
 
 # X stays off until its one-dollar test is done.
 connectors_on = ["web", "page", "openalex", "github", "huggingface"]
+
+# The filter of step 2 stays off on prod until Ali turns it on.
+filter_on = false

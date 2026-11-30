@@ -8,6 +8,10 @@ SITE_QUIET = "site_quiet"
 # X has spent its cap for the day, or its budget for first polls.
 X_DAILY_CAP = "x_daily_cap"
 X_FIRST_POLL_BUDGET = "x_first_poll_budget"
+# The filter: Jev refuses the key, has answered nothing for too long, or has had its items for the day.
+JEV_KEY_REFUSED = "jev_key_refused"
+JEV_FAILING = "jev_failing"
+JEV_DAILY_CAP = "jev_daily_cap"
 
 
 def opened(conn, kind, *, what, since, to_try, channel_id=None, connector=None, times=None):

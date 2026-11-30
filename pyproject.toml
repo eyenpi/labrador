@@ -9,6 +9,7 @@ dependencies = [
     "trafilatura",
     "pydantic",
     "psycopg[binary]",
+    "typesafe-sdk[zstd]==0.7.6",
 ]
 
 [project.scripts]

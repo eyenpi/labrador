@@ -29,6 +29,52 @@ PAGE_DEFAULTS = {
 }
 
 
+# The defaults of the filter, as the page "Step 2: filter" lists them under Settings.
+FILTER_DEFAULTS = {
+    "filter_on": True,
+    "jev_model": "jev-1.14.0",
+    "off_topic_below": 0.3,
+    "says_nothing_below": 0.3,
+    "keep_from": 2,
+    "named_from": 0.5,
+    "repeat_overlap": 0.85,
+    "link_repeat_from": 0.5,
+    "repeat_days": 14,
+    "words_to_jev": 1500,
+    "jev_at_once": 4,
+    "jev_daily_cap": 50_000,
+    "jev_tries": 3,
+    "jev_failing_hours": 1,
+    "jev_connectors": ["web", "page", "openalex", "github", "huggingface"],
+    "label_tuning": 200,
+    "label_check_kept": 300,
+    "label_check_dropped": 300,
+    "label_repeats": 50,
+    "label_second": 40,
+}
+
+
+def test_the_filter_defaults_are_the_numbers_on_its_page():
+    got = Settings().model_dump()
+    assert {name: got[name] for name in FILTER_DEFAULTS} == FILTER_DEFAULTS
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"off_topic_below": 1.2}, {"says_nothing_below": -0.1}, {"named_from": 1.5},
+        # Six signs, each at most 1: a bar above 6 would keep nothing.
+        {"keep_from": 6.5}, {"keep_from": -1},
+        {"repeat_overlap": 0}, {"repeat_overlap": 1.1}, {"link_repeat_from": 1.5},
+        {"jev_at_once": 0}, {"jev_tries": 0}, {"words_to_jev": 0},
+        {"jev_connectors": ["web", "gopher"]},
+    ],
+)
+def test_a_filter_setting_that_could_not_work_is_refused(wrong):
+    with pytest.raises(ValueError):
+        Settings(**wrong)
+
+
 # X's prices for reading, as its pricing page lists them, and the most posts it gives in one page.
 X_DEFAULTS = {"x_post_usd": 0.005, "x_user_usd": 0.010, "x_request_usd": 0, "x_page_size": 100}
 
@@ -57,14 +103,15 @@ def test_the_defaults_are_the_numbers_on_the_page():
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS
 
 
-def test_prod_runs_on_the_defaults():
-    assert load(ROOT / "settings/prod.toml") == Settings()
+def test_prod_runs_on_the_defaults_with_the_filter_off():
+    # The filter of step 2 is off on prod until Ali turns it on.
+    assert load(ROOT / "settings/prod.toml") == Settings(filter_on=False)
 
 
 def test_dev_starts_small():
     dev, default = load(ROOT / "settings/dev.toml").model_dump(), Settings().model_dump()
     changed = {name: dev[name] for name in dev if dev[name] != default[name]}
-    assert changed == {"first_poll_days": 7, "x_first_poll_budget_usd": 0, "x_daily_cap_usd": 0}
+    assert changed == {"first_poll_days": 7, "x_first_poll_budget_usd": 0, "x_daily_cap_usd": 0, "jev_daily_cap": 2000}
 
 
 def test_x_is_off_in_every_settings_file():

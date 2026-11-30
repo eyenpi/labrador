@@ -8,11 +8,19 @@ Fetch reads every channel on a timer and stores each published thing once, with 
 
 Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is switched off), the problems and the status page, the evaluation, and the dev environment on AWS. Prod and `ship` come next.
 
+## Step 2: filter
+
+The filter gives every item one of four results, with the reason: not information, a repeat of an item we hold, routine, or kept for a careful read in step 3. Nothing is deleted.
+
+Models observe and code decides. Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/questions.toml`. Code adds up the answers against the bars in the settings, and finds repeats by itself. Each result is written once, under the versions of the questions, the model and the settings. A changed bar gives each item a new result from the stored answers, and Jev is not asked again.
+
+The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. Posts on X are not sent to Jev. It is off on prod until it is turned on there.
+
 ## Commands
 
 `./check` runs the tests against a throwaway PostgreSQL in Docker. It needs Docker and [uv](https://docs.astral.sh/uv/). It exits with 0 when every test passed, and with an error code when a test failed or no test ran.
 
-`./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, or when a channel that is on has never been polled. It prints the open problems. It needs the AWS sign-in.
+`./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, when a channel that is on has never been polled, or when the filter is on and an item seen before the late-run limit has no result under the current versions. It prints the open problems. It needs the AWS sign-in.
 
 The program is one command.
 
@@ -25,6 +33,7 @@ The program is one command.
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
 | `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X, watched pages and listing pages are left alone |
+| `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, four at a time, and each result is written as soon as it is decided |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -55,7 +64,7 @@ Everything under `infra/` except `plan` changes AWS, so ask first.
 
 ## The status page
 
-The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
+The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. Below them it counts each result of the filter's last run, for each connector. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
 
 - `infra/tf dev output status_page` prints its address.
 - The browser asks for a name and a password. Any name works. The password is in Parameter Store, and this prints it: `aws ssm get-parameter --profile labrador --with-decryption --name /labrador/dev/STATUS_PASSWORD --query Parameter.Value --output text`
@@ -76,6 +85,10 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
 | `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. It needs `X_BEARER_TOKEN`, and it costs money, so it is off in every settings file until its one-dollar test. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
+| `src/labrador/filter.py` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
+| `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. A change to the file is a new version, and every item is asked again |
+| `src/labrador/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
+| `src/labrador/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |
 | `deploy/` | The scripts that run on a server, and the one that sends them there |

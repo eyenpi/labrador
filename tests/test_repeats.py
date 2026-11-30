@@ -1,0 +1,107 @@
+from datetime import datetime, timedelta, timezone
+
+from labrador.repeats import first_items
+from labrador.settings import Settings
+
+DAY0 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
+WORDS = [f"w{n}" for n in range(40)]
+
+
+def item(id, key, text="", days=0, record=None, first_item=None):
+    return {"id": id, "key": key, "text": text, "record": record or {}, "when": DAY0 + timedelta(days=days), "first_item": first_item}
+
+
+def run(todo, *items, settings=Settings()):
+    return first_items(todo, {i["id"]: i for i in items}, settings)
+
+
+POST = "https://lab.example/news/model-two"
+
+
+def test_an_item_that_links_to_an_earlier_one_may_be_its_repeat():
+    first = item(1, POST, "Lab One ships Model Two.")
+    # A markdown link, written with www. and a last slash, still names the stored page.
+    pointer = item(2, "x:post:9", "Read it here [link](https://www.lab.example/news/model-two/)", days=1)
+    assert run([2], first, pointer) == {2: (1, "link")}
+
+
+def test_a_bare_link_and_a_paper_link_count():
+    paper = item(1, "arxiv:2611.00001", "An abstract.")
+    post = item(2, "https://lab.example/news/paper", "Our paper: https://arxiv.org/abs/2611.00001v2.", days=1)
+    assert run([2], paper, post) == {2: (1, "link")}
+
+
+def test_a_link_to_a_later_item_makes_no_repeat():
+    # An old launch page updated with a link to the next launch is not a repeat of it.
+    old = item(1, "https://lab.example/news/one", f"Update: see {POST}")
+    new = item(2, POST, "Lab One ships Model Two.", days=60)
+    assert run([1, 2], old, new) == {}
+
+
+def test_a_link_to_itself_makes_no_repeat():
+    assert run([1], item(1, POST, f"Share this: {POST}")) == {}
+
+
+def test_a_post_on_x_links_through_its_record():
+    first = item(1, POST, "Lab One ships Model Two.")
+    record = {"data": {"text": "New model https://t.co/abc", "entities": {"urls": [{"expanded_url": POST + "?utm_source=x"}]}}}
+    post = item(2, "x:post:9", "New model https://t.co/abc", days=1, record=record)
+    assert run([2], first, post) == {2: (1, "link")}
+
+
+def text(n):
+    return " ".join(WORDS[:n])
+
+
+def test_a_text_that_mostly_appears_in_an_earlier_one_is_its_repeat():
+    # 24 words make 20 five-word runs. 21 shared words hold 17 of them, 85%, which is not more
+    # than the bar. 22 hold 18, 90%.
+    copy = " ".join(WORDS[:24])
+    assert run([2], item(1, "a", text(21) + " other words here", days=0), item(2, "b", copy, days=1)) == {}
+    assert run([2], item(1, "a", text(22) + " other words here", days=0), item(2, "b", copy, days=1)) == {2: (1, "overlap")}
+
+
+def test_overlap_is_looked_for_only_in_the_days_before():
+    copy = text(30)
+    assert run([2], item(1, "a", copy), item(2, "b", copy, days=14)) == {2: (1, "overlap")}
+    assert run([2], item(1, "a", copy), item(2, "b", copy, days=14.5)) == {}
+    # An item from after it is not its first item, whatever the order they were stored in.
+    assert run([1], item(1, "a", copy, days=3), item(2, "b", copy)) == {1: (2, "overlap")}
+
+
+def test_a_short_text_is_compared_whole():
+    assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "release   1.2", days=1)) == {2: (1, "overlap")}
+    assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "Release 1.3", days=1)) == {}
+
+
+def test_two_items_with_no_text_are_not_repeats():
+    assert run([2], item(1, "a", ""), item(2, "b", None, days=1)) == {}
+
+
+def test_a_repeat_of_a_repeat_names_the_first_item():
+    copy = text(30)
+    found = run([2, 3], item(1, "a", copy), item(2, "b", copy, days=1), item(3, "c", copy, days=2))
+    assert found == {2: (1, "overlap"), 3: (1, "overlap")}
+
+
+def test_an_earlier_result_names_the_first_item():
+    # Item 2 was found to repeat item 1 in an earlier run. A link to item 2 leads to item 1.
+    found = run([3], item(1, "a", "One."), item(2, "https://lab.example/b", "Two.", days=1, first_item=1),
+                item(3, "c", "See https://lab.example/b", days=2))
+    assert found == {3: (1, "link")}
+
+
+def test_a_text_that_repeats_one_item_and_links_to_another_is_a_repeat_by_its_text():
+    # A copy is a repeat whatever Jev says. A link counts only when Jev says the item mainly points.
+    copy = text(30)
+    found = run([3], item(1, POST, "Lab One ships Model Two."), item(2, "b", copy, days=1),
+                item(3, "c", copy + f" {POST}", days=2))
+    assert found == {3: (2, "overlap")}
+
+
+def test_a_link_to_an_item_that_only_may_be_a_repeat_names_that_item():
+    # Whether item 2 is a repeat by its link depends on Jev's answer, so item 3 does not follow it.
+    found = run([2, 3], item(1, POST, "Lab One ships Model Two."),
+                item(2, "https://lab.example/b", f"See {POST}", days=1),
+                item(3, "c", "See https://lab.example/b", days=2))
+    assert found == {2: (1, "link"), 3: (2, "link")}

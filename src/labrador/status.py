@@ -21,6 +21,10 @@ class Status:
     counts: list[str]
 
 
+# The filter's results, in the order the status counts them.
+RESULTS = ["kept", "routine", "repeat", "not information"]
+
+
 def _when(time) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC")
 
@@ -58,6 +62,13 @@ def read(dsn: str, settings, now) -> Status:
         items = conn.execute("SELECT count(*) AS n FROM item").fetchone()["n"]
         # A poll for a case is a reading by hand, and says nothing about the regular polls.
         last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch" WHERE case_from IS NULL').fetchone()["at"]
+        # The filter's last run that wrote results: each result, counted by the connector that found the item.
+        filtered = conn.execute(
+            "SELECT r.run_at, (SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id"
+            "                  WHERE s.item_id = r.item_id) AS connector, r.result, count(*) AS n"
+            " FROM filter_result r WHERE r.run_at = (SELECT max(run_at) FROM filter_result)"
+            " GROUP BY 1, 2, 3"
+        ).fetchall()
 
     # No run started by the timer has finished for the late-run limit.
     late = None
@@ -76,11 +87,24 @@ def read(dsn: str, settings, now) -> Status:
     if last_run:
         by = "the timer" if last_run["started_by"] == "timer" else "a person"
         counts.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
+    if filtered:
+        by_connector = {}
+        for row in sorted(filtered, key=lambda r: (r["connector"] or "~", RESULTS.index(r["result"]))):
+            by_connector.setdefault(row["connector"] or "no channel", []).append(f"{row['n']} {row['result']}")
+        counts.append(
+            f"Filter's last run, {_when(filtered[0]['run_at'])}: "
+            + "; ".join(f"{connector} {', '.join(each)}" for connector, each in by_connector.items())
+        )
     return Status(
         late=late,
         problems=[
             [
-                plain(f"{p['channel_connector']} {p['address']}" if p["channel_id"] else f"connector {p['connector']}"),
+                plain(
+                    f"{p['channel_connector']} {p['address']}" if p["channel_id"]
+                    else f"connector {p['connector']}" if p["connector"]
+                    # A problem of the filter belongs to no channel and no connector.
+                    else "the filter"
+                ),
                 plain(p["what"]),
                 f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",
                 plain(f"Try: {p['try']}"),

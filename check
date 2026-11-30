@@ -3,8 +3,9 @@
 #   check        runs the code tests against a throwaway PostgreSQL in Docker
 #   check dev    reads the dev environment and changes nothing in it
 # check dev fails when dev does not run the commit that was pushed to main, when no run
-# started by the timer has finished within the late-run limit, or when a channel that is
-# on has never been polled. It prints the open problems.
+# started by the timer has finished within the late-run limit, when a channel that is
+# on has never been polled, or when the filter is on and an item older than that limit has
+# no result. It prints the open problems.
 set -euo pipefail
 cd "$(dirname "$0")"
 
