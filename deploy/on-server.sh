@@ -69,15 +69,9 @@ every=$(next setting run_every_hours)
 # A version from before the status page does not know the command, and says so with the
 # exit code 2. Going back to one takes the page down. Any other failure stops the deploy,
 # so that a passing hiccup can't switch the page off.
-# A version that does not know a setting says so, and its value is then empty too.
 setting() {
-    local value said code=0
-    said=$(mktemp)
-    value=$(next setting "$1" 2>"$said") || code=$?
-    if [ "$code" = 1 ] && grep -q "there is no setting named" "$said"; then
-        code=2
-    fi
-    rm -f "$said"
+    local value code=0
+    value=$(next setting "$1" 2>/dev/null) || code=$?
     case $code in
         0) echo "$value" ;;
         2) ;;
@@ -86,8 +80,12 @@ setting() {
 }
 port=$(setting status_port)
 page_start=$(setting status_start_seconds)
-# A version from before the deletion service knows neither this setting nor the command.
-restart=$(setting service_restart_seconds)
+# A version from before the deletion service does not know its command, and says so with the
+# exit code 2. It does not know the restart delay either, so its services restart as before.
+restart=""
+if next deletions --help >/dev/null 2>&1; then
+    restart=$(setting service_restart_seconds)
+fi
 
 # The database changes of the new version, before anything runs on it.
 next migrate
@@ -221,11 +219,13 @@ if [ -n "$restart" ]; then
     for _ in $(seq "$page_start"); do
         deletions=$(systemctl is-active labrador-deletions.service || true)
         serving=$(docker inspect --format '{{.Config.Image}}' labrador-deletions 2>/dev/null || true)
-        { [ "$deletions" = active ] && [ "$serving" != "$image" ]; } || break
+        stale=no
+        if [ "$deletions" = active ] && [ "$serving" != "$image" ]; then stale=yes; fi
+        [ "$stale" = yes ] || break
         sleep 1
     done
     echo "The deletion service is $deletions${serving:+, on ${serving##*:}}"
-    if [ "$deletions" = failed ] || { [ "$deletions" = active ] && [ "$serving" != "$image" ]; }; then
+    if [ "$deletions" = failed ] || [ "$stale" = yes ]; then
         journalctl --unit labrador-deletions.service --lines 20 --no-pager >&2 || true
         exit 1
     fi

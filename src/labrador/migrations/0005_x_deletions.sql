@@ -13,8 +13,7 @@ CREATE TABLE x_stream (
 -- The held posts to look up again on X, after the stream was away for longer than X sends again.
 -- A row goes when its post was looked up, or when the post goes.
 CREATE TABLE x_recheck (
-    item_id bigint PRIMARY KEY REFERENCES item ON DELETE CASCADE,
-    since   timestamptz NOT NULL
+    item_id bigint PRIMARY KEY REFERENCES item ON DELETE CASCADE
 );
 
 -- One look-up of held posts on X, with what it cost. X's spend for a day counts these too.

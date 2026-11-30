@@ -18,7 +18,7 @@ from labrador import deletions
 from labrador.cli import main
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, Clock, Net, add_channel, count, keys, one
+from tests.made_up import NOON, Clock, Net, add_channel, answer, count, keys, one
 
 API = "https://api.x.com/2"
 STREAM = f"{API}/activity/stream"
@@ -69,8 +69,7 @@ def subscription(user_id, sub_id="2127387201873027072"):
 def subscribed(net, *user_ids):
     """The subscriptions X lists for the app."""
     subs = [subscription(user_id, f"21273872018730270{n:02d}") for n, user_id in enumerate(user_ids)]
-    net.put(SUBSCRIPTIONS, json.dumps({"data": subs, "meta": {"result_count": len(subs)}} if subs
-                                       else {"data": [], "meta": {"result_count": 0}}), type=JSON)
+    net.put(SUBSCRIPTIONS, json.dumps({"data": subs, "meta": {"result_count": len(subs)}}), type=JSON)
 
 
 def deleted(post_id, author_id=LAB_ID):
@@ -89,7 +88,7 @@ def deleted(post_id, author_id=LAB_ID):
 
 def stream(*lines):
     """One connection of the stream: its lines, X's newline between events, and then it ends."""
-    return httpx.Response(200, content="".join(line + "\r\n" for line in lines).encode(), headers={"content-type": JSON})
+    return answer("".join(line + "\r\n" for line in lines), type=JSON)
 
 
 def serve(dsn, net, connections=1, settings=X_ON, clock=None):

@@ -15,21 +15,20 @@ day, and what the money can't cover waits for the next day.
 import json
 import logging
 import os
-from datetime import timedelta, timezone
+from datetime import timedelta
 
 import httpx
 import psycopg
 from psycopg.rows import dict_row
 
 from labrador import problems
-from labrador.clock import Clock
-from labrador.connectors.x import remove
+from labrador.clock import Clock, utc_day
+from labrador.connectors.x import API, KEY, POST_KEY, iso, remove
 from labrador.poll import usd
 from labrador.run import X_MONEY, x_money
 
 log = logging.getLogger("labrador")
 
-API = "https://api.x.com/2"
 # The name our subscriptions carry, among any others the app has.
 TAG = "labrador"
 
@@ -41,7 +40,7 @@ class Away(Exception):
 def serve(dsn, settings, *, transport=None, clock=None, stop=lambda: False) -> None:
     """Keep the stream open, and open it again when it ends. Runs until stop() says so."""
     clock = clock or Clock()
-    key = os.environ.get("X_BEARER_TOKEN")
+    key = os.environ.get(KEY)
     headers = {"Authorization": f"Bearer {key}", "User-Agent": settings.client_name}
     timeout = httpx.Timeout(settings.request_seconds, read=settings.x_stream_silence_seconds)
     wait = settings.x_stream_first_wait_seconds
@@ -52,8 +51,10 @@ def serve(dsn, settings, *, transport=None, clock=None, stop=lambda: False) -> N
     ):
         while True:
             try:
-                subscribe(client, conn)
-                _connection(client, conn, settings, clock)
+                # What X holds is read again at each connection.
+                subscribed = set()
+                subscribe(client, conn, subscribed)
+                _connection(client, conn, settings, clock, subscribed)
                 wait = settings.x_stream_first_wait_seconds
             except (Away, httpx.HTTPError) as away:
                 log.warning("deletions: the stream is away: %s", away)
@@ -79,38 +80,40 @@ def _say_away(conn, settings, now, started, why) -> None:
     )
 
 
-def subscribe(client, conn) -> int:
-    """Each X account whose id we know gets one post.delete subscription. Returns how many were made.
+def subscribe(client, conn, subscribed: set) -> None:
+    """Each X account whose id we know gets one post.delete subscription.
 
-    A paused channel keeps its subscription: its posts stay held, and X's terms still hold for them.
+    subscribed holds the accounts known to have theirs. X is asked only when an account is not
+    among them. A paused channel keeps its subscription: its posts stay held, and X's terms
+    still hold for them.
     """
-    answer = client.get(f"{API}/activity/subscriptions")
-    if answer.status_code != 200:
-        raise Away(f"the subscriptions could not be listed: {answer.status_code} {answer.text[:300]}")
-    have = {
-        sub["filter"].get("user_id")
-        for sub in answer.json().get("data", [])
-        if sub.get("event_type") == "post.delete" and sub.get("tag") == TAG
-    }
     wanted = {
         row["user_id"]
         for row in conn.execute(
             "SELECT memory->>'user_id' AS user_id FROM channel WHERE connector = 'x' AND memory ? 'user_id'"
         )
     }
-    made = 0
-    for user_id in sorted(wanted - have):
-        made_one = client.post(
+    if wanted <= subscribed:
+        return
+    answer = client.get(f"{API}/activity/subscriptions")
+    if answer.status_code != 200:
+        raise Away(f"the subscriptions could not be listed: {answer.status_code} {answer.text[:300]}")
+    subscribed |= {
+        sub["filter"].get("user_id")
+        for sub in answer.json().get("data", [])
+        if sub.get("event_type") == "post.delete" and sub.get("tag") == TAG
+    }
+    for user_id in sorted(wanted - subscribed):
+        made = client.post(
             f"{API}/activity/subscriptions",
             json={"event_type": "post.delete", "filter": {"user_id": user_id}, "tag": TAG},
         )
-        if made_one.status_code != 200:
-            raise Away(f"a subscription could not be made: {made_one.status_code} {made_one.text[:300]}")
-        made += 1
-    return made
+        if made.status_code != 200:
+            raise Away(f"a subscription could not be made: {made.status_code} {made.text[:300]}")
+        subscribed.add(user_id)
 
 
-def _connection(client, conn, settings, clock) -> None:
+def _connection(client, conn, settings, clock, subscribed) -> None:
     """One connection of the stream, from its opening to its end.
 
     Coming back, it asks X for what came since a little before its last line. Our account may not
@@ -119,8 +122,7 @@ def _connection(client, conn, settings, clock) -> None:
     last = conn.execute("SELECT max(alive_at) AS at FROM x_stream").fetchone()["at"]
     address = f"{API}/activity/stream"
     if last and clock.now() - last <= timedelta(hours=settings.x_stream_reach_back_hours):
-        since = last - timedelta(seconds=settings.x_stream_silence_seconds)
-        address += f"?start_time={since:%Y-%m-%dT%H:%M:%SZ}"
+        address += "?start_time=" + iso(last - timedelta(seconds=settings.x_stream_silence_seconds))
     with client.stream("GET", address) as answer:
         if answer.status_code != 200:
             answer.read()
@@ -131,38 +133,45 @@ def _connection(client, conn, settings, clock) -> None:
         ).fetchone()["id"]
         # Before the first connection ever, the posts held were never watched at all.
         away_since = last or conn.execute(
-            "SELECT min(first_seen_at) AS at FROM item WHERE key LIKE 'x:post:%'"
+            "SELECT min(first_seen_at) AS at FROM item WHERE key LIKE %s", (POST_KEY + "%",)
         ).fetchone()["at"]
         gap = timedelta(minutes=settings.x_stream_gap_minutes)
         if away_since and now - away_since > gap:
             # A post stored within the gap went unwatched for less than it, like the gap itself.
             conn.execute(
-                "INSERT INTO x_recheck (item_id, since) SELECT id, %s FROM item"
-                " WHERE key LIKE 'x:post:%%' AND first_seen_at <= %s ON CONFLICT DO NOTHING",
-                (away_since, now - gap),
+                "INSERT INTO x_recheck (item_id) SELECT id FROM item"
+                " WHERE key LIKE %s AND first_seen_at <= %s ON CONFLICT DO NOTHING",
+                (POST_KEY + "%", now - gap),
             )
         problems.cleared(conn, problems.X_STREAM_AWAY, now)
         look_up_again(client, conn, settings, now)
         # While the stream is open, new X accounts get their subscriptions, and posts that wait
         # for money are looked up when a new day brings it.
         upkeep = now + timedelta(minutes=settings.x_subscribe_every_minutes)
+        # The time of the last line is written about once a minute, and when the stream ends.
+        alive = written = now
         why = "it ended"
         try:
             for line in answer.iter_lines():
-                now = clock.now()
-                conn.execute("UPDATE x_stream SET alive_at = %s WHERE id = %s", (now, this))
+                alive = clock.now()
+                if alive - written >= timedelta(seconds=settings.x_stream_silence_seconds):
+                    conn.execute("UPDATE x_stream SET alive_at = %s WHERE id = %s", (alive, this))
+                    written = alive
                 done = handle(conn, line)
                 if done:
                     log.info("deletions: %s", done)
-                if now >= upkeep:
-                    subscribe(client, conn)
-                    look_up_again(client, conn, settings, now)
-                    upkeep = now + timedelta(minutes=settings.x_subscribe_every_minutes)
+                if alive >= upkeep:
+                    subscribe(client, conn, subscribed)
+                    look_up_again(client, conn, settings, alive)
+                    upkeep = alive + timedelta(minutes=settings.x_subscribe_every_minutes)
         except httpx.HTTPError as error:
             why = f"{type(error).__name__}: {error}"
             raise Away(why) from error
         finally:
-            conn.execute("UPDATE x_stream SET ended_at = %s, why = %s WHERE id = %s", (clock.now(), why, this))
+            conn.execute(
+                "UPDATE x_stream SET alive_at = %s, ended_at = %s, why = %s WHERE id = %s",
+                (alive, clock.now(), why, this),
+            )
 
 
 def handle(conn, line: str) -> str | None:
@@ -202,13 +211,18 @@ def look_up_again(client, conn, settings, now) -> None:
     Each post given costs what a post read costs, from X's cap for the day. What the money
     can't cover waits, and a problem says so until it is done.
     """
-    price = usd(settings.x_post_usd)
-    while True:
-        # One process spends X's money at a time. A run of fetch that is spending it now is not waited for.
-        if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (X_MONEY,)).fetchone()["mine"]:
-            return
-        try:
-            left = x_money(conn, settings, now)[False].left
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM x_recheck) AS waits").fetchone()["waits"]:
+        problems.cleared(conn, problems.X_RECHECK_WAITS, now)
+        return
+    # One process spends X's money at a time. A run of fetch that is spending it now is not waited for.
+    if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (X_MONEY,)).fetchone()["mine"]:
+        return
+    try:
+        price = usd(settings.x_post_usd)
+        left = x_money(conn, settings, now)[False].left
+        # X charges for a post once in a UTC day, so a post first read today costs nothing more.
+        today = utc_day(now)
+        while True:
             waiting = conn.execute("SELECT count(*) AS n FROM x_recheck").fetchone()["n"]
             size = min(settings.x_lookup_ids, int(left // price))
             if not waiting:
@@ -227,9 +241,9 @@ def look_up_again(client, conn, settings, now) -> None:
                 )
                 return
             rows = conn.execute(
-                "SELECT i.id, substr(i.key, 8) AS post_id, i.first_seen_at FROM x_recheck r"
+                "SELECT i.id, substr(i.key, %s) AS post_id, i.first_seen_at FROM x_recheck r"
                 " JOIN item i ON i.id = r.item_id ORDER BY i.id DESC LIMIT %s",
-                (size,),
+                (len(POST_KEY) + 1, size),
             ).fetchall()
             # Post ids are digits, so they go in the address as they are.
             answer = client.get(f"{API}/tweets?ids=" + ",".join(row["post_id"] for row in rows))
@@ -243,22 +257,24 @@ def look_up_again(client, conn, settings, now) -> None:
                 for error in body.get("errors", [])
                 if error.get("type") in NO_LONGER_GIVEN and error.get("resource_type") == "tweet"
             }
-            # X charges for a post once in a UTC day, so a post first read today costs nothing more.
-            today = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-            paid = [row for row in rows if row["post_id"] in given and row["first_seen_at"] < today]
+            answered = given | no_longer
+            gone = [row for row in rows if row["post_id"] in no_longer]
+            cost = price * sum(row["post_id"] in given and row["first_seen_at"] < today for row in rows)
             with conn.transaction():
-                for row in rows:
-                    if row["post_id"] in no_longer:
-                        remove(conn, row["post_id"])
-                answered = [row["id"] for row in rows if row["post_id"] in given | no_longer]
-                conn.execute("DELETE FROM x_recheck WHERE item_id = ANY(%s)", (answered,))
+                for row in gone:
+                    remove(conn, row["post_id"])
+                conn.execute(
+                    "DELETE FROM x_recheck WHERE item_id = ANY(%s)",
+                    ([row["id"] for row in rows if row["post_id"] in answered],),
+                )
                 conn.execute(
                     "INSERT INTO x_lookup (at, asked, gone, cost) VALUES (%s, %s, %s, %s)",
-                    (now, len(rows), len(no_longer & {row["post_id"] for row in rows}), price * len(paid)),
+                    (now, len(rows), len(gone), cost),
                 )
-            log.info("deletions: looked up %s held posts again, %s no longer on X", len(rows), len(no_longer))
-            if not answered:
+            left -= cost
+            log.info("deletions: looked up %s held posts again, %s no longer on X", len(rows), len(gone))
+            if not answered & {row["post_id"] for row in rows}:
                 # X answered about none of them. Asking again now would get the same.
                 return
-        finally:
-            conn.execute("SELECT pg_advisory_unlock(%s)", (X_MONEY,))
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(%s)", (X_MONEY,))

@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from labrador import problems
 from labrador.cases import TIMED, Window, not_stored_yet, window_of
-from labrador.clock import Clock
+from labrador.clock import Clock, utc_day
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
 from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result, usd
@@ -196,7 +196,7 @@ def x_money(conn, settings, now) -> dict[bool, Purse]:
     poll, and the deletion service's look-ups of held posts, pay from the cap of the day.
     The day is the UTC day, which is also the day X counts in.
     """
-    day = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    day = utc_day(now)
     spent = conn.execute(
         "SELECT coalesce(sum(f.cost) FILTER (WHERE f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
         "       coalesce(sum(f.cost) FILTER (WHERE f.started_at > w.first_ok AND f.started_at >= %s), 0)"

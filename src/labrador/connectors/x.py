@@ -16,6 +16,8 @@ API = "https://api.x.com/2"
 HOSTS = ("api.x.com",)
 ROBOTS = False
 KEY = "X_BEARER_TOKEN"
+# What every item of X begins its key with.
+POST_KEY = "x:post:"
 
 # A channel's address is a handle, as X allows them.
 HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}")
@@ -50,7 +52,7 @@ def poll(poll: Poll) -> Result:
     # Posts a later poll did not reach for want of money come first. Then what is new.
     windows = [("owed", memory["owed"])] if "owed" in memory else []
     held = memory.get("last_post_id")
-    windows.append(("new", {"since_id": held} if held else {"start_time": _iso(poll.since)}))
+    windows.append(("new", {"since_id": held} if held else {"start_time": iso(poll.since)}))
     posts, failure = [], None
     try:
         for kind, window in windows:
@@ -157,7 +159,7 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list) -> b
             first = page["errors"][0]
             raise Failed(f"X gave no posts and an error: {first.get('title')}. {first.get('detail')}")
         found = page.get("data", [])
-        bill.paid(found, page.get("includes", {}).get("users", []))
+        bill.paid(found, [])
         posts += found
         token = page.get("meta", {}).get("next_token")
         if not token:
@@ -179,7 +181,7 @@ def _get(poll: Poll, address: str) -> dict:
 
 def _item(handle: str, post: dict) -> Found:
     return Found(
-        key=f"x:post:{post['id']}",
+        key=POST_KEY + post["id"],
         address=f"https://x.com/{handle}/status/{post['id']}",
         # The post as X gives one post.
         record={"data": post},
@@ -189,7 +191,7 @@ def _item(handle: str, post: dict) -> Found:
     )
 
 
-def _iso(time: datetime) -> str:
+def iso(time: datetime) -> str:
     """A time as X takes it: 2026-11-22T12:00:00Z."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -198,6 +200,6 @@ def remove(conn, post_id: str) -> bool:
     """Remove a post that was deleted on X, with its sightings. False when it is not held.
 
     X's terms ask for a post deleted on X to leave our store within 24 hours. This is the one
-    case where an item is removed. How fetch learns of a deletion is not settled yet.
+    case where an item is removed. The deletion service, in deletions.py, calls it.
     """
-    return conn.execute("DELETE FROM item WHERE key = %s", (f"x:post:{post_id}",)).rowcount == 1
+    return conn.execute("DELETE FROM item WHERE key = %s", (POST_KEY + post_id,)).rowcount == 1
