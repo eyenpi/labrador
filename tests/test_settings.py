@@ -45,7 +45,7 @@ FILTER_DEFAULTS = {
     "jev_daily_cap": 50_000,
     "jev_tries": 3,
     "jev_failing_hours": 1,
-    "jev_connectors": ["web", "page", "openalex", "github", "huggingface"],
+    "jev_connectors": ["web", "page", "openalex", "github", "huggingface", "x"],
     "label_tuning": 200,
     "label_check_kept": 300,
     "label_check_dropped": 300,

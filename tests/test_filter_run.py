@@ -158,14 +158,17 @@ def test_a_changed_bar_takes_no_request_and_leaves_the_old_rows(dsn, db):
     assert new["tokens"] is None and len(new["answers"]) == 11
 
 
-def test_a_post_on_x_is_not_sent_to_jev(dsn, db):
+def test_an_item_of_a_connector_the_settings_leave_out_is_not_sent_to_jev(dsn, db):
     x = add_channel(db, "x", "LabOne")
     web = add_channel(db, "web", "https://lab.example/feed.xml", "feed")
     add_item(db, x, "x:post:1", "A post")
     add_item(db, web, "a", "Model Two")
     jev = Jev()
-    go(dsn, jev)
+    go(dsn, jev, Settings(jev_retry_seconds=0, jev_connectors=["web"]))
     assert jev.asked == ["Model Two"] and list(results(db)) == ["Model Two"]
+    # Every connector is in by default, posts on X too.
+    go(dsn, jev)
+    assert sorted(results(db)) == ["A post", "Model Two"]
 
 
 def test_a_repeat_is_attached_to_its_first_item(dsn, db):

@@ -14,7 +14,7 @@ The filter gives every item one of four results, with the reason: not informatio
 
 Models observe and code decides. Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/questions.toml`. Code adds up the answers against the bars in the settings, and finds repeats by itself. Each result is written once, under the versions of the questions, the model and the settings. A changed bar gives each item a new result from the stored answers, and Jev is not asked again.
 
-The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. Posts on X are not sent to Jev. It is off on prod until it is turned on there.
+The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. It is off on prod until it is turned on there.
 
 ## Commands
 

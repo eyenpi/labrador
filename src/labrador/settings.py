@@ -128,8 +128,8 @@ class Settings(_Strict):
     # the longest ends the run, and the items wait for the next one.
     jev_busy_wait_seconds: float = Field(10, ge=0)
     jev_busy_longest_seconds: float = Field(60, ge=0)
-    # The connectors whose items are sent to Jev. X's terms are not read yet.
-    jev_connectors: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
+    # The connectors whose items are sent to Jev. X's terms, read on 30 November 2026, allow it.
+    jev_connectors: list[Connector] = ["web", "page", "openalex", "github", "huggingface", "x"]
     # Items labelled: the tuning set, the check set (kept, and dropped or routine), repeats, second labels.
     label_tuning: int = 200
     label_check_kept: int = 300
