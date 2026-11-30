@@ -421,14 +421,8 @@ data "aws_iam_policy_document" "github" {
     actions   = ["ssm:SendCommand"]
     resources = [aws_instance.server.arn, "arn:aws:ssm:${local.region}::document/AWS-RunShellScript"]
   }
-  # Until main reads the output from the bucket. AWS lets this action be granted on every
-  # server or on none.
-  statement {
-    sid       = "ReadWhatTheCommandPrinted"
-    actions   = ["ssm:GetCommandInvocation"]
-    resources = ["*"]
-  }
   # What a command printed is in this environment's bucket, and only there may the role read it.
+  # ssm:GetCommandInvocation would show it too, but AWS grants that action on every server or none.
   statement {
     sid       = "ReadWhatACommandPrinted"
     actions   = ["s3:GetObject"]
