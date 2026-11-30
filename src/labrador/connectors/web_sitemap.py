@@ -10,8 +10,13 @@ from labrador.keys import web_key
 from labrador.poll import NothingFound, Poll
 
 
-def listed(poll: Poll) -> dict[str, Listed]:
-    """The sitemap's addresses under the paths that count, by key."""
+def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
+    """The sitemap's new addresses under the paths that count, by key, and what to remember.
+
+    A first poll takes what changed inside its window. A later poll takes new addresses:
+    the channel remembers every address the sitemap listed, and one it listed before is
+    not new, whatever date the sitemap now gives it.
+    """
     page = poll.get(poll.channel["address"])
     entries = _entries(page)
     # An index names sitemaps, and those name the addresses.
@@ -25,20 +30,26 @@ def listed(poll: Poll) -> dict[str, Listed]:
     # Nothing under the paths at all is a broken parse. Nothing changed inside the window is a quiet site.
     if not urls:
         raise NothingFound(page)
-    found = {}
+    before = set(poll.channel["memory"].get("listed", []))
+    found, every = {}, set()
     for address, fields in urls:
-        # A sitemap's date is the last change, which never comes before publication.
-        # An address with no date may be new, so it is read.
-        changed = _time(fields.get("lastmod"))
-        if changed and changed < poll.since:
-            continue
         try:
             key = web_key(address)
         except ValueError:
             # An address that can't be read as one has no key.
             continue
+        every.add(key)
+        # An article that waits for another try was listed before too. The channel
+        # remembers it with the rest of what waits, so it is still read.
+        if key in before:
+            continue
+        # A sitemap's date is the last change, which never comes before publication.
+        # An address with no date may be new, so it is read.
+        changed = _time(fields.get("lastmod"))
+        if changed and changed < poll.since:
+            continue
         found.setdefault(key, Listed(address=address, record={"sitemap": fields}))
-    return found
+    return found, {"listed": sorted(every)}
 
 
 def _entries(page: Page) -> list[tuple[str, dict]]:
@@ -70,6 +81,7 @@ def _name(tag: str) -> str:
 
 
 def _counts(address: str, paths: list[str]) -> bool:
-    """Under one of the paths, and not the section's own page."""
+    """Inside one of the paths, as a folder: /news holds /news/a and not /newsletter. The
+    section's own page does not count."""
     path = urlsplit(address).path
-    return any(path.startswith(p) and path.rstrip("/") != p.rstrip("/") for p in paths)
+    return any(path.startswith(p.rstrip("/") + "/") and path.rstrip("/") != p.rstrip("/") for p in paths)

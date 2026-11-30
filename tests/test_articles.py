@@ -354,3 +354,19 @@ def test_an_article_from_a_first_poll_stays_marked_so_when_another_channel_store
         "SELECT s.channel_id, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id WHERE i.key = %s", (POST,)
     ).fetchall()
     assert {m["channel_id"]: m["first_poll"] for m in marks} == {first: True, second: False}
+
+
+def test_a_403_that_names_a_wait_is_a_failure_like_any_other_on_a_site(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/open"), post(net, "/news/closed"))
+    net.put("https://lab.example/news/closed", status=403, headers={"retry-after": "3600"})
+
+    # Only a 429 leaves a host. A 403 uses up a try, so the article does not wait for ever.
+    for _ in range(Settings().article_tries):
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+
+    assert keys(db) == ["https://lab.example/news/closed", "https://lab.example/news/open"]
+    closed = one(db, "SELECT text, error FROM item WHERE key = 'https://lab.example/news/closed'")
+    assert "403" in closed["error"] and closed["text"] == "Short summary."

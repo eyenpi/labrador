@@ -9,7 +9,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, polls
+from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, one, polls
 
 API = "https://api.github.com"
 JSON = "application/json; charset=utf-8"
@@ -379,7 +379,8 @@ def test_what_a_first_poll_could_not_finish_still_counts_as_found_on_the_first_p
     put(net, f"{API}/repos/lab-one/flaky/readme", {"message": "Server Error"}, status=500)
     releases(net, "lab-one/flaky", [release("lab-one/flaky", "v1", "2026-11-27T15:00:00Z")])
     run(dsn, WEEK, transport=net.transport, clock=clock)
-    assert sorted(items(db)) == ["gh:repo:lab-one/fine"]
+    # The repository whose README can't be read waits. Its release is read all the same.
+    assert sorted(items(db)) == ["gh:release:lab-one/flaky@v1", "gh:repo:lab-one/fine"]
 
     put(net, f"{API}/repos/lab-one/flaky/readme", readme("lab-one/flaky", "# flaky\n"))
     clock.forward(days=1)
@@ -427,3 +428,30 @@ def test_a_fault_in_one_repository_does_not_take_the_others_with_it(db, dsn, tok
 
     assert "gh:repo:lab-one/fine" in items(db)
     assert polls(db)[0][0] == "ok"
+
+
+def test_a_readme_that_cant_be_had_does_not_hide_the_repositorys_releases(db, dsn):
+    add_channel(db, "github", "org/lab-one")
+    net = Net()
+    repos(
+        net,
+        "orgs/lab-one",
+        [repo("lab-one/blocked", "2026-11-28T10:00:00Z"), repo("lab-one/flaky", "2026-11-27T10:00:00Z")],
+    )
+    # One README is closed to us for good. The other can't be read just now.
+    put(net, f"{API}/repos/lab-one/blocked/readme", {"message": "Repository access blocked"}, status=451)
+    put(net, f"{API}/repos/lab-one/flaky/readme", {"message": "Server Error"}, status=500)
+    releases(net, "lab-one/blocked", [release("lab-one/blocked", "v1", "2026-11-27T15:00:00Z")])
+    releases(net, "lab-one/flaky", [release("lab-one/flaky", "v2", "2026-11-26T15:00:00Z")])
+
+    run(dsn, WEEK, transport=net.transport, clock=Clock(NOON))
+
+    found = items(db)
+    # The blocked repository is stored without its README, with the reason. The flaky one
+    # waits for the next poll. The releases of both are in.
+    assert sorted(found) == ["gh:release:lab-one/blocked@v1", "gh:release:lab-one/flaky@v2", "gh:repo:lab-one/blocked"]
+    assert found["gh:repo:lab-one/blocked"]["text"] is None
+    assert "451" in found["gh:repo:lab-one/blocked"]["error"]
+    poll = one(db, 'SELECT status, new_items, error FROM "fetch"')
+    assert (poll["status"], poll["new_items"]) == ("ok", 3)
+    assert "1 of 2 repositories" in poll["error"] and "lab-one/flaky" in poll["error"]

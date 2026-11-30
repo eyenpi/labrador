@@ -37,6 +37,8 @@ class Settings(_Strict):
     # X stays off until its one-dollar test is done.
     connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30
+    # Works asked for in one page. OpenAlex gives at most 200.
+    openalex_page_size: int = Field(100, ge=1, le=200)
     # Newest models read per Hugging Face organisation.
     huggingface_newest_models: int = 100
     polls_at_once: int = 8

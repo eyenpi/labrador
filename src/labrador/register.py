@@ -61,7 +61,9 @@ def add_channel(dsn, owner: str, connector: str, address: str, via: str | None =
 
 def _set_paused(dsn, channel_id: int, paused: bool) -> None:
     with psycopg.connect(dsn) as conn:
-        if not conn.execute("UPDATE channel SET paused = %s WHERE id = %s", (paused, channel_id)).rowcount:
+        # Failures in a row are counted afresh on either side of a pause.
+        changed = conn.execute("UPDATE channel SET paused = %s, failures = 0 WHERE id = %s", (paused, channel_id))
+        if not changed.rowcount:
             raise RegisterError(f"There is no channel {channel_id}.")
         if paused:
             # A paused channel is not polled, so nothing else would ever close its problems.

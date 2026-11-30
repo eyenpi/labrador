@@ -1,5 +1,7 @@
 """The status page: a small page served by the program, behind a password."""
 
+import base64
+import socket
 import threading
 
 import httpx
@@ -24,6 +26,7 @@ def page(dsn):
         auth = ("labrador", password) if password else None
         return httpx.request(method, address + path, auth=auth)
 
+    ask.server = server.server_address
     yield ask
     server.shutdown()
     server.server_close()
@@ -98,3 +101,17 @@ def test_no_method_gets_past_the_password_or_names_the_software(page):
         assert answer.status_code in (401, 405, 501)
         assert "Python" not in answer.headers.get("server", "")
     assert "Python" not in page().headers.get("server", "")
+
+
+def test_a_head_request_gets_the_headers_and_no_page(page):
+    # Asked over a plain socket, because a client library drops whatever follows the headers of a HEAD.
+    sign_in = base64.b64encode(f"labrador:{PASSWORD}".encode()).decode()
+    with socket.create_connection(page.server) as connection:
+        connection.sendall(f"HEAD / HTTP/1.0\r\nAuthorization: Basic {sign_in}\r\n\r\n".encode())
+        answer = b""
+        while chunk := connection.recv(65536):
+            answer += chunk
+    headers, _, body = answer.partition(b"\r\n\r\n")
+    assert headers.startswith(b"HTTP/1.0 200")
+    assert f"Content-Length: {len(page().content)}".encode() in headers
+    assert body == b""

@@ -220,10 +220,11 @@ def _known_type(kind: str) -> bool:
 
 
 def _rate_limit_403(response: httpx.Response) -> bool:
-    """Some APIs, GitHub among them, answer 403 where others answer 429: too many requests."""
-    return response.status_code == 403 and (
-        response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
-    )
+    """GitHub answers 403 where others answer 429, and says in a header that nothing is left.
+
+    Any other 403 is a failure like any other, also when it names a wait.
+    """
+    return response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
 
 
 def _retry_after(response: httpx.Response, now: datetime) -> float | None:

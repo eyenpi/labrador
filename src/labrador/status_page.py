@@ -53,7 +53,9 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(data)
+            # A HEAD asks for the headers alone.
+            if self.command != "HEAD":
+                self.wfile.write(data)
 
         def log_message(self, *args):
             # A request line could hold what was typed as a password. Nothing is logged.

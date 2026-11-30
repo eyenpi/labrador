@@ -13,8 +13,8 @@ from labrador.keys import web_key
 from labrador.poll import NothingFound, Poll
 
 
-def listed(poll: Poll) -> dict[str, Listed]:
-    """The articles the listing page links to, by key."""
+def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
+    """The articles the listing page links to, by key. A listing page needs nothing remembered."""
     page = poll.get(poll.channel["address"])
     links = _Links()
     links.feed(page.body.decode("utf-8", "replace"))
@@ -28,15 +28,20 @@ def listed(poll: Poll) -> dict[str, Listed]:
             # A link that can't be read as an address has no key.
             continue
         parts = urlsplit(key)
-        # Not /blog/topic/models, and not /blog?page=2. A listing at the top of a site has no path of its own.
-        if parts.netloc != listing.netloc or parts.path.rsplit("/", 1)[0] != listing.path.rstrip("/"):
+        # Not /blog/topic/models, and not /blog?page=2. A listing at the top of a site has no
+        # path of its own, so there the page itself and its next page are left out by name.
+        if (
+            parts.netloc != listing.netloc
+            or parts.path.rsplit("/", 1)[0] != listing.path.rstrip("/")
+            or parts.path.rstrip("/") == listing.path.rstrip("/")
+        ):
             continue
         # A listing page starts on our first day: what it lists is taken whatever its age.
         one = found.setdefault(key, Listed(address=address, record={"listing": []}, window=False))
         one.record["listing"].append({"href": href, "text": " ".join(" ".join(words).split())})
     if not found:
         raise NothingFound(page)
-    return found
+    return found, {}
 
 
 class _Links(HTMLParser):

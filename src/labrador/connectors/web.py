@@ -9,9 +9,13 @@ HOSTS = ()
 ROBOTS = True
 KEY = None
 
-# How a web channel says it is read, and what lists its articles: (poll) -> {key: Listed}.
+# How a web channel says it is read, and what lists its articles. A lister gives
+# {key: Listed}, and what the channel should remember of the listing for its next poll.
 LISTERS = {"feed": web_feed.listed, "sitemap": web_sitemap.listed, "listing": web_listing.listed}
 
 
 def poll(poll: Poll) -> Result:
-    return read_articles(poll, LISTERS[poll.channel["via"]](poll))
+    listed, remember = LISTERS[poll.channel["via"]](poll)
+    result = read_articles(poll, listed)
+    result.memory = {**result.memory, **remember}
+    return result

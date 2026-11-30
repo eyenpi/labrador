@@ -12,8 +12,8 @@ from labrador.keys import web_key
 from labrador.poll import NothingFound, Poll
 
 
-def listed(poll: Poll) -> dict[str, Listed]:
-    """The feed's entries inside the window, by key."""
+def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
+    """The feed's entries inside the window, by key. A feed needs nothing remembered."""
     listing = poll.get(poll.channel["address"])
     entries = feedparser.parse(listing.body).entries
     if not entries:
@@ -48,7 +48,7 @@ def listed(poll: Poll) -> dict[str, Listed]:
                 date_only=":" not in entry.get("published", ""),
             ),
         )
-    return found
+    return found, {}
 
 
 def _time(entry, name) -> datetime | None:

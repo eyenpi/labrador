@@ -367,10 +367,11 @@ def _write(conn, channel, result: Result, started, ended, first, settings) -> in
             problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
             problems.cleared(conn, problems.KEY_REFUSED, ended, connector=channel["connector"])
         elif failures >= settings.failures_before_problem:
+            # The first of the failures in a row. This poll's own row is written already.
             first_failure = conn.execute(
-                'SELECT min(started_at) AS at FROM "fetch" WHERE channel_id = %s AND status = %s'
-                " AND started_at > coalesce(%s::timestamptz, '-infinity')",
-                (channel["id"], "failed", channel["last_ok_at"]),
+                'SELECT min(started_at) AS at FROM (SELECT started_at FROM "fetch"'
+                " WHERE channel_id = %s AND status = %s ORDER BY started_at DESC LIMIT %s) in_a_row",
+                (channel["id"], "failed", failures),
             ).fetchone()["at"]
             problems.opened(
                 conn,

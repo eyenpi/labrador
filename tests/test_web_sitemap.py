@@ -7,7 +7,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_web_channel, article, keys, one, polls
+from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_web_channel, article, keys, one, polls
 
 SITEMAP = "https://lab.example/sitemap.xml"
 # A page's own published date, as a page states it.
@@ -246,16 +246,16 @@ def test_a_sitemap_an_index_names_that_can_not_be_read_fails_the_poll(db, dsn):
 OLD = '<meta property="article:published_time" content="2024-01-10T09:00:00+00:00">'
 
 
-def test_an_old_article_whose_sitemap_date_moves_into_the_window_is_not_news(db, dsn):
+def test_an_old_article_that_a_sitemap_starts_to_list_with_a_new_date_is_not_news(db, dsn):
     sitemap_channel(db)
     net, clock = Net(), Clock(NOON)
     pages(net, "/news/new-model")
     net.put("https://lab.example/news/from-2024", article("from-2024", head=OLD))
-    net.put(SITEMAP, urlset(url("/news/new-model", "2026-11-28T10:00:00.000Z"), url("/news/from-2024", "2024-01-12T10:00:00.000Z")), type="application/xml")
+    net.put(SITEMAP, urlset(url("/news/new-model", "2026-11-28T10:00:00.000Z")), type="application/xml")
     run(dsn, Settings(), transport=net.transport, clock=clock)
     assert keys(db) == ["https://lab.example/news/new-model"]
 
-    # The site rewrites its sitemap dates, as real ones do in bulk.
+    # The site puts an old article into its sitemap, dated today.
     net.put(SITEMAP, urlset(url("/news/new-model", "2026-11-30T10:00:00.000Z"), url("/news/from-2024", "2026-11-30T10:00:00.000Z")), type="application/xml")
     for _ in range(2):
         clock.forward(days=1)
@@ -293,3 +293,57 @@ def test_a_sitemap_address_that_can_not_be_read_as_one_is_left_out(db, dsn):
 
     assert keys(db) == ["https://lab.example/news/new-model"]
     assert polls(db) == [("ok", 1)]
+
+
+def test_an_address_the_sitemap_listed_before_is_not_new_when_its_date_moves(db, dsn):
+    sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    pages(net, "/news/new", "/news/newer")
+    # An old page that states no date of its own, last changed long before the first poll's reach.
+    pages(net, "/news/old-undated", head="")
+    net.put(SITEMAP, urlset(url("/news/new", "2026-11-28"), url("/news/old-undated", "2025-03-01")), type="application/xml")
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert keys(db) == ["https://lab.example/news/new"]
+
+    # The site writes today's date on every address, and adds one. Only the new address is news.
+    net.put(
+        SITEMAP,
+        urlset(url("/news/new", "2026-11-30"), url("/news/old-undated", "2026-11-30"), url("/news/newer", "2026-11-30")),
+        type="application/xml",
+    )
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/newer"]
+    assert net.asked("https://lab.example/news/old-undated") == 0
+
+
+def test_an_article_that_waits_is_still_read_though_the_sitemap_listed_it_before(db, dsn):
+    sitemap_channel(db)
+    net, clock = Net(), Clock(NOON)
+    pages(net, "/news/fine")
+    net.put("https://lab.example/news/slow", status=500)
+    net.put(SITEMAP, urlset(url("/news/fine", "2026-11-28"), url("/news/slow", "2026-11-28")), type="application/xml")
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert keys(db) == ["https://lab.example/news/fine"]
+
+    pages(net, "/news/slow")
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+
+    assert keys(db) == ["https://lab.example/news/fine", "https://lab.example/news/slow"]
+
+
+def test_a_path_that_counts_is_a_folder_and_not_the_start_of_a_longer_name(db, dsn):
+    sitemap_channel(db, paths=("/news",))
+    net = Net()
+    pages(net, "/news/new-model", "/newsletter/signup", "/newsroom-archive/old")
+    net.put(
+        SITEMAP,
+        urlset(url("/news/new-model", "2026-11-28"), url("/newsletter/signup", "2026-11-28"), url("/newsroom-archive/old", "2026-11-28")),
+        type="application/xml",
+    )
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["https://lab.example/news/new-model"]

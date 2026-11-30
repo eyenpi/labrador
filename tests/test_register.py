@@ -119,3 +119,29 @@ def test_an_x_channel_is_added_as_paused_like_the_seeded_ones(db, dsn):
     added = add_channel(dsn, "Lab One", "x", "LabOne")
 
     assert one(db, "SELECT paused FROM channel WHERE id = %s", added)["paused"] is True
+
+
+def test_a_channel_that_is_resumed_starts_its_count_of_failures_again(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    three = Settings(retry_waits_seconds=[])
+    for _ in range(8):
+        run(dsn, three, transport=net.transport, clock=clock)
+        clock.forward(hours=1)
+    assert one(db, "SELECT times FROM problem WHERE cleared_at IS NULL")["times"] == 4
+    pause(dsn, channel)
+
+    # A month later it is resumed, and its first poll fails. That is one failure, not the fifth.
+    clock.forward(days=30)
+    resume(dsn, channel)
+    resumed = clock.now()
+    run(dsn, three, transport=net.transport, clock=clock)
+    assert db.execute("SELECT 1 FROM problem WHERE cleared_at IS NULL").fetchall() == []
+
+    # Two more in a row open a new problem, counted from the resume.
+    for _ in range(3):
+        clock.forward(hours=1)
+        run(dsn, three, transport=net.transport, clock=clock)
+    problem = one(db, "SELECT times, since FROM problem WHERE cleared_at IS NULL")
+    assert (problem["times"], problem["since"]) == (3, resumed)

@@ -204,7 +204,7 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
             known=None,
         )
         try:
-            entries = web_feed.listed(poll)
+            entries, _ = web_feed.listed(poll)
         except (FetchError, NothingFound) as error:
             lines.append(f"  {channel['address']}: could not be read. {error}")
             continue

@@ -32,15 +32,22 @@ def poll(poll: Poll) -> Result:
         raise NothingFound(listing)
     # A model's time is when its repository was made, which can be long before it goes
     # public. So a model that was not in the list at the last poll is new whatever its
-    # time. The channel remembers the list for that.
+    # time. The channel remembers the list for that, and how far back a full list reached:
+    # a model from before that was below the list all along, and only slid into it.
     memory = poll.channel["memory"]
     last_list = memory.get("listed")
+    reach = memory.get("reach")
     waiting = memory.get("failed", {})
-    listed = {}
+    listed, made = {}, []
     for model in models:
         created = datetime.fromisoformat(model["createdAt"])
+        made.append(created)
         key = "hf:" + model["id"]
-        appeared = last_list is not None and model["id"] not in last_list
+        appeared = (
+            last_list is not None
+            and model["id"] not in last_list
+            and (reach is None or created >= datetime.fromisoformat(reach))
+        )
         if created >= poll.since or appeared or key in waiting:
             listed[key] = (model, created)
 
@@ -69,4 +76,7 @@ def poll(poll: Poll) -> Result:
 
     result = read_each(poll, listed, read, lambda key, one, error, cause: item(one, error=error), "model cards")
     result.memory = {**result.memory, "listed": [model["id"] for model in models]}
+    # A list shorter than was asked for holds every model, so it reaches all the way back.
+    if len(models) >= poll.settings.huggingface_newest_models:
+        result.memory["reach"] = min(made).isoformat()
     return result

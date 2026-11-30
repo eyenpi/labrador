@@ -44,7 +44,8 @@ def quiet_sites(conn, settings, now) -> None:
 
     Only sites are judged, the web channels: a parser can break without an error, and an
     API's times, such as the day a repository was made, say nothing about a gap. A channel
-    that is failing has its own problem already, and is not judged for being quiet too.
+    with a failing problem of its own is not quiet too. A channel with fewer failures in a
+    row is not judged: a poll that failed found nothing out, so its problem stays as it is.
 
     A channel's usual gap is the gap that most of the gaps between the published times of
     what it found stay under (the setting quiet_usual_share). A gap shorter than the time
@@ -58,24 +59,31 @@ def quiet_sites(conn, settings, now) -> None:
     channels = conn.execute(
         """
         WITH found AS (
-            SELECT s.channel_id, i.first_seen_at, least(i.published_at, i.first_seen_at) AS at
+            SELECT s.channel_id, i.first_seen_at,
+                   -- least() alone would give an item with no published time the time we saw it.
+                   CASE WHEN i.published_at IS NOT NULL THEN least(i.published_at, i.first_seen_at) END AS at
             FROM sighting s JOIN item i ON i.id = s.item_id
         ), dated AS (
             SELECT channel_id, at, at - lag(at) OVER (PARTITION BY channel_id ORDER BY at) AS gap
             FROM found WHERE at IS NOT NULL
         )
-        SELECT c.id, c.connector, count(*) AS items, min(d.at) AS earliest,
+        SELECT c.id, c.connector, c.failures, count(*) AS items, min(d.at) AS earliest,
                percentile_cont(%s) WITHIN GROUP (ORDER BY d.gap) AS usual,
                -- An item with no published time still shows that the site is alive.
                (SELECT max(coalesce(f.at, f.first_seen_at)) FROM found f WHERE f.channel_id = c.id) AS latest
         FROM channel c JOIN dated d ON d.channel_id = c.id
-        WHERE NOT c.paused AND c.failures = 0 AND c.connector = 'web' AND c.connector = ANY(%s)
-        GROUP BY c.id, c.connector
+        WHERE NOT c.paused AND c.connector = 'web' AND c.connector = ANY(%s)
+        GROUP BY c.id, c.connector, c.failures
         """,
         (settings.quiet_usual_share, settings.connectors_on),
     ).fetchall()
-    quiet = []
+    quiet, as_it_is = [], []
     for channel in channels:
+        if channel["failures"] >= settings.failures_before_problem:
+            continue
+        if channel["failures"]:
+            as_it_is.append(channel["id"])
+            continue
         read_every = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
         usual = max(channel["usual"] or read_every, read_every)
         silence = settings.quiet_factor * usual
@@ -95,20 +103,21 @@ def quiet_sites(conn, settings, now) -> None:
                 times=1,
                 to_try="Look at the listing by hand. If it shows something newer, the parser has stopped reading it.",
             )
-    # Every other channel is not quiet, or is not judged, so its problem closes by itself.
+    # Every other channel is not quiet, or has a failing problem, so its quiet problem closes by itself.
     conn.execute(
         "UPDATE problem SET cleared_at = %s WHERE kind = %s AND cleared_at IS NULL AND NOT channel_id = ANY(%s)",
-        (now, SITE_QUIET, quiet),
+        (now, SITE_QUIET, quiet + as_it_is),
     )
 
 
 def nobody_left(conn, settings, now) -> None:
-    """Close the problems that nothing would ever close: those of a channel that is paused,
-    and that of a refused key when no channel of its connector is polled any more."""
+    """Close the problems that nothing would ever close: those of a channel that is paused
+    or whose connector is switched off, and that of a refused key when no channel of its
+    connector is polled any more."""
     conn.execute(
         "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL"
-        " AND channel_id IN (SELECT id FROM channel WHERE paused)",
-        (now,),
+        " AND channel_id IN (SELECT id FROM channel WHERE paused OR NOT connector = ANY(%s))",
+        (now, settings.connectors_on),
     )
     conn.execute(
         "UPDATE problem SET cleared_at = %s WHERE cleared_at IS NULL AND kind = %s"

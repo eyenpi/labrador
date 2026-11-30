@@ -348,3 +348,56 @@ def test_a_problem_on_a_channel_that_was_paused_meanwhile_closes_at_the_next_run
 
     assert count(db, "problem") == 2
     assert db.execute("SELECT count(*) AS n FROM problem WHERE cleared_at IS NULL").fetchone()["n"] == 0
+
+
+def test_items_with_no_published_time_say_nothing_about_a_sites_usual_gap(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    # A site that gives no dates: twenty entries on the first poll, then one more each week.
+    entries = [post(net, f"/news/{n}", f"Post {n}", None) for n in range(20)]
+    lab(net, *entries)
+    for day in range(28):
+        if day and day % 7 == 0:
+            entries.insert(0, post(net, f"/news/week-{day}", f"Post of day {day}", None))
+            lab(net, *entries)
+        run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+        clock.forward(days=1)
+
+    # With no published times there are no gaps to know, so the site is never judged.
+    assert quiet_problems(db) == []
+
+
+def test_one_failed_poll_neither_closes_a_quiet_problem_nor_opens_a_second_one(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    daily_posts(net, range(3, 12))
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert [p["cleared_at"] for p in quiet_problems(db)] == [None]
+
+    # One poll fails. The site is still quiet, and one failure opens no problem of its own.
+    net.put(FEED, status=500)
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert [p["cleared_at"] for p in quiet_problems(db)] == [None]
+
+    # The feed answers again, with nothing new: the same problem, since the same time.
+    daily_posts(net, range(3, 12))
+    clock.forward(days=1)
+    run(dsn, ONE_TRY, transport=net.transport, clock=clock)
+    assert [(p["cleared_at"], p["since"]) for p in quiet_problems(db)] == [(None, NOON)]
+
+
+def test_the_problems_of_a_channel_whose_connector_was_switched_off_close_at_the_next_run(db, dsn):
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    net.put(FEED, status=404)
+    failing = Settings(failures_before_problem=1, retry_waits_seconds=[])
+    run(dsn, failing, transport=net.transport, clock=clock)
+    assert one(db, "SELECT kind, cleared_at FROM problem") == {"kind": "channel_failing", "cleared_at": None}
+
+    # The connector is switched off in the settings. Its channels are not polled, so nothing else would close it.
+    clock.forward(hours=1)
+    off = Settings(failures_before_problem=1, retry_waits_seconds=[], connectors_on=["page"])
+    run(dsn, off, transport=net.transport, clock=clock)
+
+    assert one(db, "SELECT cleared_at FROM problem")["cleared_at"] == clock.now()

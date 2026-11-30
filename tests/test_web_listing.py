@@ -6,7 +6,7 @@ import pytest
 
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_web_channel, article, keys, one, polls
+from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_web_channel, article, keys, one, polls
 
 # A page's own published date, as a page states it.
 PUBLISHED = '<meta property="article:published_time" content="2026-11-18T14:05:00+00:00">'
@@ -143,3 +143,21 @@ def test_a_link_that_can_not_be_read_as_an_address_is_left_out(db, dsn):
 
     assert keys(db) == ["https://lab.example/blog/new-model"]
     assert polls(db) == [("ok", 1)]
+
+
+def test_a_listing_at_the_top_of_a_site_does_not_take_itself_or_its_next_page(db, dsn):
+    top = "https://blog.lab.example/"
+    add_web_channel(db, top, via="listing")
+    net = Net()
+    net.put(
+        top,
+        "<!DOCTYPE html><html><body>"
+        '<a href="/">Home</a> <a href="/?page=2">Older posts</a> <a href="/a-post">A post</a>'
+        "</body></html>",
+    )
+    net.put("https://blog.lab.example/a-post", article("a-post", head=PUBLISHED))
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["https://blog.lab.example/a-post"]
+    assert net.asked("https://blog.lab.example/?page=2") == 0

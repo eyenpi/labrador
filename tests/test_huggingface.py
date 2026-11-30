@@ -237,3 +237,46 @@ def test_a_model_made_public_late_is_found_though_it_was_created_before_the_wind
     # It is new. The old one the first poll left out is still not.
     assert keys(db) == ["hf:lab-one/fresh", "hf:lab-one/late"]
     assert one(db, "SELECT s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id WHERE i.key = 'hf:lab-one/late'")["first_poll"] is False
+
+
+def test_an_old_model_that_slides_into_the_newest_ones_is_not_news(db, dsn):
+    add_channel(db, "huggingface", ORG)
+    net, clock = Net(), Clock(NOON)
+    three = Settings(first_poll_days=7, huggingface_newest_models=3, retry_waits_seconds=[])
+    newest_three = LISTING.replace("limit=100", "limit=3")
+    for name in ("new-1", "new-2", "late", "old-4"):
+        put_card(net, name)
+    listing(
+        net,
+        model("new-1", "2026-11-27T09:30:00.000Z"),
+        model("new-2", "2026-11-26T09:30:00.000Z"),
+        model("gone", "2026-11-10T09:30:00.000Z"),
+        address=newest_three,
+    )
+    run(dsn, three, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/new-1", "hf:lab-one/new-2"]
+
+    # One model was deleted, so a model from 2024 slides into the newest three. It was
+    # public all along, below what the last poll's list reached.
+    listing(
+        net,
+        model("new-1", "2026-11-27T09:30:00.000Z"),
+        model("new-2", "2026-11-26T09:30:00.000Z"),
+        model("old-4", "2024-05-02T09:30:00.000Z"),
+        address=newest_three,
+    )
+    clock.forward(days=1)
+    run(dsn, three, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/new-1", "hf:lab-one/new-2"]
+
+    # A model made public late sits inside what the last list reached, and is news.
+    listing(
+        net,
+        model("new-1", "2026-11-27T09:30:00.000Z"),
+        model("new-2", "2026-11-26T09:30:00.000Z"),
+        model("late", "2026-11-12T09:30:00.000Z"),
+        address=newest_three,
+    )
+    clock.forward(days=1)
+    run(dsn, three, transport=net.transport, clock=clock)
+    assert keys(db) == ["hf:lab-one/late", "hf:lab-one/new-1", "hf:lab-one/new-2"]

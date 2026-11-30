@@ -22,8 +22,6 @@ KEY = "OPENALEX_KEY"
 
 # The works of an institution, with the units under it, or of an author.
 FILTERS = {"I": "authorships.institutions.lineage", "A": "authorships.author.id"}
-# OpenAlex's largest page. It is the API's limit, not ours.
-PAGE = 100
 
 
 def poll(poll: Poll) -> Result:
@@ -31,13 +29,13 @@ def poll(poll: Poll) -> Result:
     if not re.fullmatch(r"[IA]\d+", owner):
         raise Failed(f"{owner} is not an OpenAlex institution or author id")
     listing = f"https://api.openalex.org/works?filter={FILTERS[owner[0]]}:{owner},from_publication_date:{_since(poll)}"
-    works, page = {}, 1
+    works, page, size = {}, 1, poll.settings.openalex_page_size
     while True:
-        results = json.loads(poll.get(f"{listing}&per_page={PAGE}&page={page}", bearer=poll.key).body)["results"]
+        results = json.loads(poll.get(f"{listing}&per_page={size}&page={page}", bearer=poll.key).body)["results"]
         for work in results:
             key, address = _key(work)
             works.setdefault(key, (address, work))
-        if len(results) < PAGE:
+        if len(results) < size:
             break
         page += 1
     # OpenAlex adds ids to a work over time, and its key follows the best one. A work
@@ -85,9 +83,8 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
     text = _abstract(work["abstract_inverted_index"])
     if _needs_arxiv(key, work) and not error:
         entry = _arxiv(poll, key.removeprefix("arxiv:"))
-        if entry:
-            record["arxiv"] = entry
-            text = " ".join(entry["summary"].split())
+        record["arxiv"] = entry
+        text = " ".join(entry["summary"].split())
     return Found(
         key=key,
         address=address,
@@ -129,12 +126,18 @@ def _abstract(index: dict | None) -> str | None:
     return " ".join(word for _, word in sorted((at, word) for word, ats in index.items() for at in ats))
 
 
-def _arxiv(poll: Poll, arxiv_id: str) -> dict | None:
-    """arXiv's own record of the paper, or None when arXiv has no paper by that id."""
+def _arxiv(poll: Poll, arxiv_id: str) -> dict:
+    """arXiv's own record of the paper.
+
+    arXiv answers an id it does not have, or does not have yet, with no entry. That is a
+    failure: the paper is tried again, and after the tries it is stored with the reason.
+    """
     page = poll.get(
         "https://export.arxiv.org/api/query?" + urlencode({"id_list": arxiv_id}),
         pause=poll.settings.arxiv_pause_seconds,
     )
     entries = feedparser.parse(page.body).entries
+    if not entries:
+        raise Failed(f"arXiv has no paper {arxiv_id}")
     # Without the times feedparser worked out itself, which are not part of the record.
-    return {name: value for name, value in entries[0].items() if not name.endswith("_parsed")} if entries else None
+    return {name: value for name, value in entries[0].items() if not name.endswith("_parsed")}

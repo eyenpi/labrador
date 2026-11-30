@@ -285,8 +285,7 @@ def test_an_abstract_that_openalex_lacks_is_read_from_arxiv_with_a_pause_between
     assert {key: r["text"] for key, r in items.items()} == {
         "arxiv:2611.00001": "We read a long book and then we wrote a short one.",
         "arxiv:2611.00002": "A second abstract.",
-        # arXiv knows no paper by this id.
-        "arxiv:2611.00003": None,
+        # arXiv has no paper 2611.00003 yet, so that one waits for another try.
         "arxiv:2611.00004": ABSTRACT,
         "doi:10.5281/zenodo.5": None,
     }
@@ -437,3 +436,33 @@ def test_a_work_is_not_stored_again_when_openalex_later_gives_it_a_better_id(db,
 
     assert keys(db) == ["openalex:W7"]
     assert polls(db) == [("ok", 1), ("ok", 0)]
+
+
+def test_an_answer_from_arxiv_with_no_paper_in_it_is_tried_again_and_then_stored_with_the_reason(db, dsn):
+    add_channel(db, "openalex", LAB)
+    net, clock = Net(), Clock(NOON)
+    api = OpenAlex(net)
+    api.add(work(1, doi="10.5555/made-up.1"), work(2, arxiv="2611.00002", abstract=None))
+    # arXiv answers 200 with no entry, for a paper it does not have yet as for one it never will.
+    on_arxiv(net, "2611.00002")
+
+    run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+    assert keys(db) == ["doi:10.5555/made-up.1"]
+
+    for _ in range(Settings().article_tries - 1):
+        clock.forward(days=1)
+        run(dsn, ONE_TRY, transport=api.transport, clock=clock)
+
+    paper = one(db, "SELECT text, error FROM item WHERE key = 'arxiv:2611.00002'")
+    assert paper["text"] is None and "arXiv has no paper 2611.00002" in paper["error"]
+
+
+def test_the_size_of_a_page_of_works_is_a_setting(db, dsn):
+    add_channel(db, "openalex", LAB)
+    api = OpenAlex(Net())
+    api.add(*[work(n) for n in range(1, 151)])
+
+    run(dsn, Settings(openalex_page_size=50), transport=api.transport, clock=Clock(NOON))
+
+    assert count(db, "item") == 150
+    assert len(api.requests) == 4

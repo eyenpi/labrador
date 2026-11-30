@@ -58,9 +58,20 @@ next migrate
 # Numbers the units below need are settings, so the new version says what they are:
 # when the timer starts a run, the status page's port, and how long the page may take to start.
 calendar=$(next timer)
-# A version from before the status page knows no such settings. Going back to one takes the page down.
-port=$(next setting status_port 2>/dev/null || true)
-page_start=$(next setting status_start_seconds 2>/dev/null || true)
+# A version from before the status page does not know the command, and says so with the
+# exit code 2. Going back to one takes the page down. Any other failure stops the deploy,
+# so that a passing hiccup can't switch the page off.
+setting() {
+    local value code=0
+    value=$(next setting "$1" 2>/dev/null) || code=$?
+    case $code in
+        0) echo "$value" ;;
+        2) ;;
+        *) echo "The new version could not say its setting $1" >&2; return 1 ;;
+    esac
+}
+port=$(setting status_port)
+page_start=$(setting status_start_seconds)
 
 # The switch.
 mv /etc/labrador/server.next /etc/labrador/server
@@ -142,16 +153,13 @@ if [ "$running" != "labrador $commit" ]; then
     exit 1
 fi
 # The status page is a container of its own, so it is asked too: it must run this image,
-# and it must answer and ask for its password. It needs a moment to start.
+# and it must answer and ask for its password. It needs a moment to start, so curl tries
+# again until it answers, for page_start seconds at most.
 if [ -n "$port" ]; then
-    serving="" answer=""
-    for _ in $(seq "$page_start"); do
-        serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
-        answer=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time "$page_start" "http://localhost:$port/" || true)
-        [ "$serving" = "$image" ] && [ "$answer" = 401 ] && break
-        sleep 1
-    done
-    if [ "$serving" != "$image" ] || [ "$answer" != 401 ]; then
+    answer=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time "$page_start" \
+        --retry "$page_start" --retry-all-errors --retry-max-time "$page_start" "http://localhost:$port/" || true)
+    serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
+    if [ "$serving" != "$image" ] || [ "${answer: -3}" != 401 ]; then
         echo "The status page runs '$serving' and answers '$answer'. It should run $image and answer 401." >&2
         exit 1
     fi
