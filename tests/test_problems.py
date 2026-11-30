@@ -1,11 +1,11 @@
 """A failure that needs a person opens one problem. It closes by itself when the cause is gone."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from labrador.register import pause, resume
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, lab, one, post
+from tests.made_up import FEED, NOON, ONE_TRY, UTC, Clock, Net, add_case, add_channel, add_web_channel, count, lab, one, post
 
 
 def hourly_runs(dsn, net, clock, hours, settings=ONE_TRY):
@@ -438,3 +438,26 @@ def test_an_item_with_no_date_found_on_a_first_poll_says_nothing_about_a_quiet_s
 
     # On a first poll, or a poll for a case, such an entry is only as new as our reading of it.
     assert [p["cleared_at"] for p in quiet_problems(db)] == [None]
+
+
+def test_what_a_poll_for_a_case_brought_says_nothing_about_a_quiet_site(db, dsn):
+    channel = add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    # One post a day until four days ago, and fifteen from the summer, also one a day.
+    recent = [post(net, f"/news/day-{n}", f"Post of day {n}", NOON - timedelta(days=n, hours=3)) for n in range(4, 9)]
+    summer = [post(net, f"/news/summer-{n}", f"Summer post {n}", datetime(2026, 8, n, 9, tzinfo=UTC)) for n in range(1, 16)]
+    lab(net, *recent, *summer)
+    # The first poll reaches back ten days, which is too short a history to judge the site by.
+    ten_days = Settings(retry_waits_seconds=[], first_poll_days=10)
+    run(dsn, ten_days, transport=net.transport, clock=clock)
+    assert quiet_problems(db) == []
+    add_case(db, 3, datetime(2026, 7, 27, tzinfo=UTC), datetime(2026, 8, 20, tzinfo=UTC), (channel, None))
+
+    clock.forward(hours=1)
+    run(dsn, ten_days, transport=net.transport, clock=clock, case=3)
+    assert count(db, "item") == 20
+    # The next regular run judges the site by what its regular polls found, as before.
+    clock.forward(hours=1)
+    run(dsn, ten_days, transport=net.transport, clock=clock)
+
+    assert quiet_problems(db) == []

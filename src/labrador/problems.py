@@ -58,6 +58,9 @@ def quiet_sites(conn, settings, now) -> None:
     it, unless a first poll or a poll for a case found it. Such a poll reads the past, so
     the item may be from any time.
 
+    What a poll for a case brought is left out. It is a reading of the past by hand, and
+    the regular polls go on as if it had not happened.
+
     The silence that counts as quiet is quiet_factor times the usual gap. A site is judged
     only once we have known it for quiet_factor times that silence, so that a short
     history, such as a first week before a holiday, does not raise an alarm.
@@ -69,6 +72,9 @@ def quiet_sites(conn, settings, now) -> None:
                    -- least() alone would give an item with no published time the time we saw it.
                    CASE WHEN i.published_at IS NOT NULL THEN least(i.published_at, i.first_seen_at) END AS at
             FROM sighting s JOIN item i ON i.id = s.item_id
+            -- A poll writes its sightings with the time its own row ends at.
+            WHERE NOT EXISTS (SELECT 1 FROM "fetch" f WHERE f.channel_id = s.channel_id
+                              AND f.ended_at = s.seen_at AND f.case_from IS NOT NULL)
         ), dated AS (
             SELECT channel_id, at, at - lag(at) OVER (PARTITION BY channel_id ORDER BY at) AS gap
             FROM found WHERE at IS NOT NULL
