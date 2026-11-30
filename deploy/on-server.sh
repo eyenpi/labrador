@@ -65,6 +65,7 @@ next() { LABRADOR_SERVER=/etc/labrador/server.next /usr/local/bin/labrador.next 
 # units below need are settings, so the new version says what they are: when the timer
 # starts a run, the status page's port, and how long the page may take to start.
 calendar=$(next timer)
+every=$(next setting run_every_hours)
 # A version from before the status page does not know the command, and says so with the
 # exit code 2. Going back to one takes the page down. Any other failure stops the deploy,
 # so that a passing hiccup can't switch the page off.
@@ -79,6 +80,15 @@ setting() {
 }
 port=$(setting status_port)
 page_start=$(setting status_start_seconds)
+# A version from before the deletion service does not know its command, and says so with the
+# exit code 2. It does not know the restart delay either, so its services restart as before.
+restart="" code=0
+next deletions --help >/dev/null 2>&1 || code=$?
+case $code in
+    0) restart=$(setting service_restart_seconds) ;;
+    2) ;;
+    *) echo "The new version could not say whether it has the deletion service" >&2; exit 1 ;;
+esac
 
 # The database changes of the new version, before anything runs on it.
 next migrate
@@ -109,6 +119,8 @@ Description=Starts labrador fetch
 
 [Timer]
 OnCalendar=$calendar
+# A time the timer missed while it was stopped, or the server was off, starts a run when it starts again.
+Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -128,16 +140,42 @@ ExecStartPre=-/usr/bin/docker rm --force labrador-status
 ExecStart=/usr/local/bin/labrador serve
 ExecStop=-/usr/bin/docker stop labrador-status
 Restart=always
+${restart:+RestartSec=$restart}
 
 [Install]
 WantedBy=multi-user.target
 UNIT
 
-# The timer is always restarted. Starting it makes it fire at once, so the timer starts a
-# run on the new version now, and check sees that run within minutes, not at the next hour.
+# The service that removes the posts deleted on X. Without X's key it ends at once and stays
+# ended, as on a server where X was never on.
+[ -z "$restart" ] || cat > /etc/systemd/system/labrador-deletions.service <<UNIT
+[Unit]
+Description=Removes the posts deleted on X, from X's stream of deletions
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="DOCKER_ARGS=--name labrador-deletions"
+ExecStartPre=-/usr/bin/docker rm --force labrador-deletions
+ExecStart=/usr/local/bin/labrador deletions
+ExecStop=-/usr/bin/docker stop labrador-deletions
+Restart=on-failure
+RestartSec=$restart
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# The timer is always restarted, and starts a run on the new version at once, so check sees
+# that run within minutes and not at the next hour. A plain restart starts one only now and
+# then. The timer keeps the time of its last run in a stamp. Set back by two of its intervals,
+# it has missed a time, and a persistent timer then starts the run when it starts.
 install --mode 644 /run/labrador-fetch.timer "$timer"
 systemctl daemon-reload
 systemctl enable --quiet labrador-fetch.timer
+touch --date "@$(( $(date +%s) - $(awk -v hours="$every" 'BEGIN { printf "%d", hours * 2 * 3600 }') ))" \
+    /var/lib/systemd/timers/stamp-labrador-fetch.timer
 systemctl restart labrador-fetch.timer
 
 # The status page moves to the new version. Whatever still holds its port is from an
@@ -149,6 +187,13 @@ if [ -n "$port" ]; then
     systemctl start labrador-status.service
 else
     systemctl disable --quiet --now labrador-status.service 2>/dev/null || true
+fi
+
+if [ -n "$restart" ]; then
+    systemctl enable --quiet labrador-deletions.service
+    systemctl restart labrador-deletions.service
+else
+    systemctl disable --quiet --now labrador-deletions.service 2>/dev/null || true
 fi
 
 status=$(labrador status)
@@ -168,6 +213,27 @@ if [ -n "$port" ]; then
     serving=$(docker inspect --format '{{.Config.Image}}' labrador-status 2>/dev/null || true)
     if [ "$serving" != "$image" ] || [ "${answer: -3}" != 401 ]; then
         echo "The status page runs '$serving' and answers '$answer'. It should run $image and answer 401." >&2
+        exit 1
+    fi
+fi
+
+# The deletion service runs on this image, or it ended well because there is no X key. Anything
+# else stops the deploy: one that failed, or one that keeps failing and starting again.
+if [ -n "$restart" ]; then
+    # Its container takes a moment to start.
+    for _ in $(seq "$page_start"); do
+        deletions=$(systemctl is-active labrador-deletions.service || true)
+        serving=$(docker inspect --format '{{.Config.Image}}' labrador-deletions 2>/dev/null || true)
+        result=$(systemctl show --property=Result --value labrador-deletions.service)
+        well=no
+        if [ "$deletions" = active ] && [ "$serving" = "$image" ]; then well=yes; fi
+        if [ "$deletions" = inactive ] && [ "$result" = success ]; then well=yes; fi
+        [ "$well" = no ] || break
+        sleep 1
+    done
+    echo "The deletion service is $deletions${serving:+, on ${serving##*:}}"
+    if [ "$well" = no ]; then
+        journalctl --unit labrador-deletions.service --lines 20 --no-pager >&2 || true
         exit 1
     fi
 fi

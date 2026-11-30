@@ -2,10 +2,11 @@
 
 first_poll_days = 7
 
-# All but X.
-connectors_on = ["web", "page", "openalex", "github", "huggingface"]
-x_first_poll_budget_usd = 0
-x_daily_cap_usd = 0
+# X is on, within the budgets Ali gave on 30 November 2026: $3 for all first polls, and $1
+# for each UTC day after them.
+connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
+x_first_poll_budget_usd = 3
+x_daily_cap_usd = 1
 
 # The filter sends at most this many items to Jev in a day.
 jev_daily_cap = 2000

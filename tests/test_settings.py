@@ -118,15 +118,20 @@ def test_prod_reaches_back_100_days_reads_web_articles_and_watched_pages_every_h
     }
 
 
-def test_dev_starts_small():
+def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
     dev, default = load(ROOT / "settings/dev.toml").model_dump(), Settings().model_dump()
     changed = {name: dev[name] for name in dev if dev[name] != default[name]}
-    assert changed == {"first_poll_days": 7, "x_first_poll_budget_usd": 0, "x_daily_cap_usd": 0, "jev_daily_cap": 2000}
+    assert changed == {
+        "first_poll_days": 7,
+        "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
+        "x_first_poll_budget_usd": 3,
+        "x_daily_cap_usd": 1,
+        "jev_daily_cap": 2000,
+    }
 
 
-def test_x_is_off_in_every_settings_file():
-    for name in ("dev", "prod"):
-        assert "x" not in load(ROOT / f"settings/{name}.toml").connectors_on
+def test_x_is_off_in_prod_until_ali_gives_its_budgets():
+    assert "x" not in load(ROOT / "settings/prod.toml").connectors_on
 
 
 def test_one_line_in_a_file_changes_one_setting(tmp_path):

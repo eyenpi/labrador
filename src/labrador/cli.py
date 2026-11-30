@@ -12,7 +12,7 @@ from pathlib import Path
 
 from datetime import datetime, timezone
 
-from labrador import db, evaluate, settings
+from labrador import db, deletions, evaluate, settings
 from labrador import filter as labrador_filter
 from labrador import register
 from labrador.check import wrong
@@ -65,6 +65,10 @@ def main(argv=None) -> int:
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
     commands.add_parser("setting", help="print one setting of this environment").add_argument("name")
     commands.add_parser("serve", help="serve the status page, behind the password in STATUS_PASSWORD")
+    commands.add_parser(
+        "deletions",
+        help="keep X's stream of deleted posts open and remove each one we hold. It runs until stopped",
+    )
     adding = commands.add_parser("add-org", help="add a lab or an evaluator")
     adding.add_argument("name")
     adding.add_argument("kind", help="lab or evaluator")
@@ -182,6 +186,12 @@ def main(argv=None) -> int:
             port=loaded.status_port,
             now=lambda: datetime.now(timezone.utc),
         ).serve_forever()
+    elif args.command == "deletions":
+        # Without X's key there is nothing to watch, as on a server where X was never on.
+        if not os.environ.get("X_BEARER_TOKEN"):
+            print("deletions: X_BEARER_TOKEN is not set, so there is nothing to watch.")
+            return 0
+        deletions.serve(dsn, _settings())
     elif args.command == "evaluate":
         print(evaluate.report(dsn, _settings()))
     elif args.command == "status":

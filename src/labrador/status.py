@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 
 from labrador import filter as labrador_filter
 from labrador.questions import load
+from labrador.problems import PLACES
 
 
 @dataclass
@@ -108,8 +109,7 @@ def read(dsn: str, settings, now) -> Status:
                 plain(
                     f"{p['channel_connector']} {p['address']}" if p["channel_id"]
                     else f"connector {p['connector']}" if p["connector"]
-                    # A problem of the filter belongs to no channel and no connector.
-                    else "the filter"
+                    else PLACES.get(p["kind"], p["kind"])
                 ),
                 plain(p["what"]),
                 f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",

@@ -6,7 +6,7 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is switched off), the problems and the status page, the evaluation, and the dev environment on AWS. Prod and `ship` come next.
+Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is on for dev only), the deletion service for X, the problems and the status page, the evaluation, the dev environment on AWS and the month's AWS budget. Prod and `ship` come next.
 
 ## Step 2: filter
 
@@ -42,6 +42,7 @@ The program is one command.
 | `labrador channels` | Lists the channels, each with its number |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
 | `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD` |
+| `labrador deletions` | Removes each post deleted on X that we hold, within the day, as X's terms ask. It keeps one `post.delete` subscription of X's Activity API for each X account whose id a poll has found, and keeps X's stream of those events open. Coming back after a gap, it asks X for what came since its last line. After a gap of more than a few minutes, it looks up again every held post it did not watch, paid from X's cap for the day, and removes those X no longer gives. It runs until stopped, and ends at once without `X_BEARER_TOKEN` |
 | `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
@@ -50,7 +51,7 @@ It reads two names from the environment. `DATABASE_URL` is the address of the da
 
 ## Dev
 
-A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once. The deploy fails unless the program on dev then says it runs that commit.
+A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once, and restarts the status page and the deletion service on the new version. The deploy fails unless the program on dev then says it runs that commit.
 
 | Script | What it does |
 |---|---|
@@ -84,7 +85,7 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `src/labrador/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
 | `src/labrador/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
 | `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
-| `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. It needs `X_BEARER_TOKEN`, and it costs money, so it is off in every settings file until its one-dollar test. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
+| `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. Only the posts are stored, and nothing else about the account. It needs `X_BEARER_TOKEN`. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
 | `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
 | `src/labrador/filter.py` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
 | `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |

@@ -34,7 +34,7 @@ class Settings(_Strict):
     read_every_days: ReadEvery = ReadEvery()
     # How often the timer starts a run.
     run_every_hours: float = 1
-    # X stays off until its one-dollar test is done.
+    # X costs money, so it is on only where a settings file turns it on, with its budgets.
     connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30
     # Works asked for in one page. OpenAlex gives at most 200.
@@ -65,6 +65,9 @@ class Settings(_Strict):
     status_port: int = 8080
     # How long a deploy waits for the status page to start on the new version, in seconds.
     status_start_seconds: int = 30
+    # How long the server waits before it starts a service that failed again: the status page
+    # and the deletion service.
+    service_restart_seconds: int = Field(30, ge=1)
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
     # X's prices for reading, from its pricing page, docs.x.com/x-api/getting-started/pricing,
@@ -72,10 +75,27 @@ class Settings(_Strict):
     # thing asked for again in the same UTC day is not charged again.
     x_post_usd: float = Field(0.005, gt=0)
     x_user_usd: float = Field(0.010, ge=0)
-    # X lists no price for a request itself. The one-dollar test says whether an empty answer costs.
+    # X lists no price for a request itself. In the one-dollar test an empty answer cost nothing.
     x_request_usd: float = Field(0, ge=0)
     # Posts asked for in one page of a timeline. X gives at most 100.
     x_page_size: int = Field(100, ge=5, le=100)
+    # The deletion stream. Coming back, it asks X for what came since its last line, if that is no
+    # further back than this. X accepted 2 hours in the one-dollar test.
+    x_stream_reach_back_hours: float = Field(2, ge=0)
+    # Away for longer than this, the stream is followed by a look-up of every held post it did not
+    # watch. A shorter gap, such as a deploy's restart, is left to what X sends again.
+    x_stream_gap_minutes: float = Field(5, ge=0)
+    # X sends a line at least every 20 seconds. A stream silent for longer than this is gone.
+    x_stream_silence_seconds: float = Field(60, gt=0)
+    # The wait before connecting again, doubled after each failure in a row, up to the longest.
+    x_stream_first_wait_seconds: float = Field(5, gt=0)
+    x_stream_longest_wait_seconds: float = Field(60, gt=0)
+    # While posts on X are held and the stream has been away this long, a run of fetch opens a problem.
+    x_stream_down_minutes: float = Field(15, gt=0)
+    # How often an open stream makes sure every X account we know has its subscription.
+    x_subscribe_every_minutes: float = Field(10, gt=0)
+    # Held posts asked for in one look-up. X takes at most 100.
+    x_lookup_ids: int = Field(100, ge=1, le=100)
     # A 429 is waited out when the wait is under this. Otherwise the host is left for the run.
     rate_limit_wait_seconds: float = 60
     # The time cap of one request.

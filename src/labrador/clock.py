@@ -10,3 +10,8 @@ class Clock:
 
     def sleep(self, seconds: float) -> None:
         time.sleep(seconds)
+
+
+def utc_day(time: datetime) -> datetime:
+    """The start of the UTC day a time falls in. X counts its money in UTC days."""
+    return time.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)

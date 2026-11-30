@@ -173,3 +173,16 @@ def test_status_shows_how_many_items_wait_for_the_filter(db, dsn):
     add_item(db, web, "b", "Office move")
     assert "2 items wait for the filter" in report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()
     assert "wait for the filter" not in report(dsn, Settings(filter_on=False), commit="3f2c1ab", now=NOON)
+
+
+def test_status_names_the_deletion_service_for_a_problem_of_its_own(db, dsn):
+    # Such a problem belongs to no channel and no connector.
+    db.execute(
+        "INSERT INTO problem (kind, what, since, try) VALUES ('x_stream_away', 'The stream is away.', %s, 'Look.')",
+        (NOON,),
+    )
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+
+    assert "  X's deletion service" in text.splitlines()
+    assert "The stream is away." in text

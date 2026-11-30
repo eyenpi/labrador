@@ -589,12 +589,15 @@ def _cases(conn, settings) -> list[list[str]]:
 
 
 def _x_spend(conn) -> list[str]:
-    """What the polls of X channels cost, by the count each poll kept."""
+    """What X cost, by the count each poll and each look-up of held posts kept."""
     spent = conn.execute(
         'SELECT coalesce(sum(f.cost), 0) AS usd, count(*) AS polls FROM "fetch" f'
         " JOIN channel c ON c.id = f.channel_id WHERE c.connector = 'x'"
     ).fetchone()
+    looked = conn.execute("SELECT coalesce(sum(cost), 0) AS usd, count(*) AS n FROM x_lookup").fetchone()
     return [
-        f"X spend, by our own count: ${spent['usd']:.2f} over {numbered(spent['polls'], 'poll')}",
-        "  What X cost. The one-dollar test checks this count against X's own bill.",
+        f"X spend, by our own count: ${spent['usd'] + looked['usd']:.2f}:"
+        f" ${spent['usd']:.2f} over {numbered(spent['polls'], 'poll')}"
+        f" and ${looked['usd']:.2f} over {numbered(looked['n'], 'look-up')} of held posts",
+        "  What X cost. X's own count is in its console, and at /2/usage/credits.",
     ]

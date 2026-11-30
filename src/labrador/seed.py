@@ -93,7 +93,7 @@ def seed(dsn: str, folder: Path) -> dict[str, int]:
                         row["address"],
                         row["via"] or None,
                         row["only"].split() or None,
-                        # X channels are seeded as paused, until the one-dollar test.
+                        # X channels are seeded as paused. X costs money, so a person resumes each one.
                         row["paused"] == "yes" or row["connector"] == "x",
                     ),
                 )

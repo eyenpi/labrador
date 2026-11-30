@@ -1,4 +1,7 @@
-"""X: the posts of an account, read from its timeline since the last post we hold. Original posts only."""
+"""X: the posts of an account, read from its timeline since the last post we hold. Original posts only.
+
+Only the posts are stored, and nothing else about the account.
+"""
 
 import json
 import re
@@ -13,6 +16,8 @@ API = "https://api.x.com/2"
 HOSTS = ("api.x.com",)
 ROBOTS = False
 KEY = "X_BEARER_TOKEN"
+# What every item of X begins its key with.
+POST_KEY = "x:post:"
 
 # A channel's address is a handle, as X allows them.
 HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}")
@@ -26,12 +31,6 @@ POST_FIELDS = (
     "display_text_range,edit_controls,edit_history_tweet_ids,entities,geo,id,in_reply_to_user_id,lang,"
     "media_metadata,note_tweet,paid_partnership,possibly_sensitive,public_metrics,referenced_tweets,"
     "reply_settings,scopes,text,withheld"
-)
-# The same for the author, with the fields that are about our own account left out.
-USER_FIELDS = (
-    "affiliation,created_at,description,entities,id,is_identity_verified,location,most_recent_tweet_id,name,"
-    "parody,pinned_tweet_id,profile_banner_url,profile_image_url,protected,public_metrics,url,username,"
-    "verified,verified_followers_count,verified_type,withheld"
 )
 
 
@@ -53,12 +52,12 @@ def poll(poll: Poll) -> Result:
     # Posts a later poll did not reach for want of money come first. Then what is new.
     windows = [("owed", memory["owed"])] if "owed" in memory else []
     held = memory.get("last_post_id")
-    windows.append(("new", {"since_id": held} if held else {"start_time": _iso(poll.since)}))
-    posts, authors, failure = [], {}, None
+    windows.append(("new", {"since_id": held} if held else {"start_time": iso(poll.since)}))
+    posts, failure = [], None
     try:
         for kind, window in windows:
             start = len(posts)
-            done = _read(poll, bill, memory["user_id"], window, posts, authors)
+            done = _read(poll, bill, memory["user_id"], window, posts)
             read = [one["id"] for one in posts[start:]]
             if read and kind == "new":
                 memory["last_post_id"] = max(read, key=int)
@@ -82,7 +81,7 @@ def poll(poll: Poll) -> Result:
     found = []
     for one in posts:
         try:
-            found.append(_item(handle, one, authors))
+            found.append(_item(handle, one))
         except Exception as fault:
             # One post that can't be read must not take the others, which were paid for, with it.
             failure = failure or f"a post could not be read: {type(fault).__name__}: {fault}"
@@ -114,12 +113,11 @@ class _Bill:
     def page_size(self, lookup=False) -> int:
         """The most posts the next page may ask for, so that it costs no more than the money left.
 
-        It counts every post in the page as new, and its author too. With lookup, the look-up
-        of the account is paid for first. 0 when the money left can't pay for X's least page,
-        and then the purse has run out.
+        It counts every post in the page as new. With lookup, the look-up of the account is paid
+        for first. 0 when the money left can't pay for X's least page, and then the purse has run out.
         """
-        page = self._request + self._price["user"]
-        size = min(self._page_size, int((self.purse.left - (page if lookup else 0) - page) // self._price["post"]))
+        first = self._request + self._price["user"] if lookup else 0
+        size = min(self._page_size, int((self.purse.left - first - self._request) // self._price["post"]))
         if size < LEAST_PAGE:
             self.purse.ran_out = True
             return 0
@@ -134,12 +132,11 @@ class _Bill:
         self.answers += 1
 
 
-def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, authors: dict) -> bool:
+def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list) -> bool:
     """Read one window of the timeline, newest first, a page at a time.
 
-    window holds since_id or start_time, and maybe until_id. The posts read are added to posts,
-    and their authors to authors, as each page comes. False when the money ran out before the
-    window's end.
+    window holds since_id or start_time, and maybe until_id. The posts read are added to posts
+    as each page comes. False when the money ran out before the window's end.
     """
     token = None
     while True:
@@ -150,8 +147,6 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, auth
             "max_results": size,
             "exclude": "retweets,replies",
             "tweet.fields": POST_FIELDS,
-            "expansions": "author_id",
-            "user.fields": USER_FIELDS,
             # In one order, whatever order the channel's memory keeps them in.
             **{name: window[name] for name in ("since_id", "start_time", "until_id") if name in window},
         }
@@ -163,18 +158,17 @@ def _read(poll: Poll, bill: _Bill, user_id: str, window: dict, posts: list, auth
         if "data" not in page and page.get("errors"):
             first = page["errors"][0]
             raise Failed(f"X gave no posts and an error: {first.get('title')}. {first.get('detail')}")
-        found, users = page.get("data", []), page.get("includes", {}).get("users", [])
-        bill.paid(found, users)
+        found = page.get("data", [])
+        bill.paid(found, [])
         posts += found
-        authors |= {author["id"]: author for author in users}
         token = page.get("meta", {}).get("next_token")
         if not token:
             return True
 
 
 def _user_id(poll: Poll, handle: str, bill: _Bill) -> str:
-    """The account's id, which the timeline is read by. It is looked up once."""
-    answer = _get(poll, f"{API}/users/by/username/{handle}?" + urlencode({"user.fields": USER_FIELDS}, safe=","))
+    """The account's id, which the timeline is read by. It is looked up once, and no more is asked."""
+    answer = _get(poll, f"{API}/users/by/username/{handle}")
     bill.paid([], [answer["data"]] if "data" in answer else [])
     if "data" not in answer:
         raise Failed(f"X has no account {handle}: {answer.get('errors')}")
@@ -185,20 +179,19 @@ def _get(poll: Poll, address: str) -> dict:
     return json.loads(poll.get(address, bearer=poll.key).body)
 
 
-def _item(handle: str, post: dict, authors: dict) -> Found:
-    author = authors.get(post.get("author_id"))
+def _item(handle: str, post: dict) -> Found:
     return Found(
-        key=f"x:post:{post['id']}",
+        key=POST_KEY + post["id"],
         address=f"https://x.com/{handle}/status/{post['id']}",
-        # The post as X gives one post, with its author at that moment.
-        record={"data": post, "includes": {"users": [author]}} if author else {"data": post},
+        # The post as X gives one post.
+        record={"data": post},
         # A long post's whole text is in note_tweet. Its text is cut.
         text=post.get("note_tweet", {}).get("text") or post["text"],
         published_at=datetime.fromisoformat(post["created_at"]),
     )
 
 
-def _iso(time: datetime) -> str:
+def iso(time: datetime) -> str:
     """A time as X takes it: 2026-11-22T12:00:00Z."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -207,6 +200,6 @@ def remove(conn, post_id: str) -> bool:
     """Remove a post that was deleted on X, with its sightings. False when it is not held.
 
     X's terms ask for a post deleted on X to leave our store within 24 hours. This is the one
-    case where an item is removed. How fetch learns of a deletion is not settled yet.
+    case where an item is removed. The deletion service, in deletions.py, calls it.
     """
-    return conn.execute("DELETE FROM item WHERE key = %s", (f"x:post:{post_id}",)).rowcount == 1
+    return conn.execute("DELETE FROM item WHERE key = %s", (POST_KEY + post_id,)).rowcount == 1

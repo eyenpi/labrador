@@ -92,7 +92,7 @@ def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server
         "Polls that failed",
         "Items with no text, and items with no published time",
         "Runs over the last 48 hours: 0 started by the timer, 0 by a person",
-        "X spend, by our own count: $0.00 over 0 polls",
+        "X spend, by our own count: $0.00: $0.00 over 0 polls and $0.00 over 0 look-ups of held posts",
     ]
 
 
