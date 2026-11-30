@@ -62,10 +62,10 @@ def run(
     due or not. With only, the numbers of channels, it polls those channels, due or not,
     and no other.
 
-    With since as well, it is a poll for a case: each chosen channel is read again as a
-    first poll that starts at that time. What it finds is marked as found on a first
-    poll, and the channel is left as it was, so its regular polls go on as if this one
-    had not happened.
+    With since as well, it is a poll for a case: each chosen channel is polled as usual,
+    and then read again as a first poll that starts at that time. What that second
+    reading finds is marked as found on a first poll, and it leaves the channel as it
+    was, so the channel's regular polls go on as if it had not happened.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -128,7 +128,11 @@ def run(
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
             polls = [
-                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since)
+                pool.submit(
+                    _poll if since is None else _poll_for_a_case,
+                    *(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses),
+                    **({} if since is None else {"since": since}),
+                )
                 for channel in channels
             ]
             for poll in polls:
@@ -217,10 +221,29 @@ def due(channel, now, settings) -> bool:
     return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since=None):
+def _poll_for_a_case(dsn, channel, *how, since):
+    """A poll for a case, after the channel's regular poll.
+
+    The regular poll comes first, so that what came out since the channel's last poll goes
+    on record as a find of its own. Read first by the poll for the case, it would be marked
+    as old news for good, and no regular poll could put that right. When the regular poll
+    does not work, the channel is not read for the case.
+    """
+    if _poll(dsn, channel, *how):
+        _poll(dsn, channel, *how, since=since)
+    else:
+        log.info(
+            "channel %s %s: not read for the case, because its regular poll did not work",
+            channel["id"],
+            channel["address"],
+        )
+
+
+def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, since=None) -> bool:
     """One poll of one channel: all its requests first, then one short transaction.
 
-    With since, it is a poll for a case: a first poll that starts at that time.
+    With since, it is a poll for a case: a first poll that starts at that time. It says
+    whether the poll worked.
     """
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
@@ -278,7 +301,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
         except OutOfMoney as out:
             # Nothing was asked. The channel is not marked, and waits until there is money.
             log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], out)
-            return
+            return False
         except KeyRefused as refusal:
             # The whole connector pauses, and the first poll to be refused says so, once.
             with saying_so:
@@ -290,13 +313,13 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                         conn, channel, connector.KEY, str(refusal), started, clock.now(), cost(), first_to_say, since
                     )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
-            return
+            return False
         except HostLeft as left:
             if not asked:
                 # The host was left before this channel asked it anything. The channel is
                 # not marked at all, and stays due.
                 log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], left)
-                return
+                return False
             # A 429 that stopped the channel's own listing is a failure like any other.
             result = Result(failed=True, error=str(left))
         except FetchError as error:
@@ -309,14 +332,6 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
             result = Result(failed=True, error=f"{type(error).__name__}: {error}")
         if purse:
             result.cost = cost()
-        if for_a_case and channel["last_ok_at"]:
-            # What came out since the channel's last regular poll is the next regular poll's
-            # to find, as a find of its own. Taken here, it would be marked as old news.
-            result.found = [
-                found
-                for found in result.found
-                if not (found.published_at and found.published_at > channel["last_ok_at"])
-            ]
         try:
             new = _write(conn, channel, result, started, clock.now(), first, settings, since)
         except Exception as error:
@@ -333,6 +348,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
         new,
         f", {result.error}" if result.error else "",
     )
+    return not result.failed
 
 
 def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None):

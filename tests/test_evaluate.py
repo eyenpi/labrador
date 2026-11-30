@@ -8,7 +8,7 @@ from labrador.evaluate import report
 from labrador.run import run
 from labrador.seed import cases, known
 from labrador.settings import ReadEvery, Settings
-from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
+from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, answer, count, entry, lab, post, rss
 
 
 def section(text, title):
@@ -724,8 +724,9 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
     clock.forward(hours=1)
     since = day(7, 27)
     run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
-    # One more poll for the case fails. It is no part of the channel's regular polls.
-    net.put(FEED, status=404)
+    # One more poll for the case fails, after a regular poll that worked. It is no part of
+    # the channel's regular polls.
+    net.put_all(FEED, [net.answers[FEED], answer(status=404)])
     run(dsn, ONE_TRY, transport=net.transport, clock=clock, only=[feed], since=since)
     lab(net, post(net, "/news/new-model"))
 
@@ -737,7 +738,9 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
         " characters of text. Its time is 2026-08-01 09:00 UTC, its published time. Inside the window."
     )
     assert block[-2:] == ["  Items in the window: 1.", "  Can run: yes."]
-    assert "  web: 0 of 1 (0.0%)" in section(text, "Polls that failed")
-    assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 1." in section(
+    # Three regular polls worked: the first, and one before each poll for the case.
+    assert "  web: 0 of 3 (0.0%)" in section(text, "Polls that failed")
+    assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 0." in section(
         text, "Items added by a second poll"
     )
+    assert [r["status"] for r in db.execute('SELECT status FROM "fetch" WHERE case_from IS NOT NULL ORDER BY id')] == ["ok", "failed"]
