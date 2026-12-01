@@ -212,6 +212,10 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/midnight-in-its-own-zone", published="Tue, 24 Nov 2026 00:00:00 -0800"),
         post(net, "/news/midnight-another-way", published="2026-11-25T00:00:00Z"),
         post(net, "/news/a-second-past-midnight", published="Thu, 26 Nov 2026 00:00:01 GMT"),
+        # Some feeds write a day as noon. That is a date with no time too.
+        post(net, "/news/noon", published="Sat, 21 Nov 2026 12:00:00 GMT"),
+        post(net, "/news/noon-in-its-own-zone", published="Sun, 22 Nov 2026 12:00:00 -0800"),
+        post(net, "/news/a-second-past-noon", published="Sat, 21 Nov 2026 12:00:01 GMT"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -229,6 +233,9 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "midnight-in-its-own-zone": (datetime(2026, 11, 24, tzinfo=UTC), True),
         "midnight-another-way": (datetime(2026, 11, 25, tzinfo=UTC), True),
         "a-second-past-midnight": (datetime(2026, 11, 26, 0, 0, 1, tzinfo=UTC), False),
+        "noon": (datetime(2026, 11, 21, tzinfo=UTC), True),
+        "noon-in-its-own-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
+        "a-second-past-noon": (datetime(2026, 11, 21, 12, 0, 1, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }
@@ -317,6 +324,8 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
              head='<meta property="article:published_time" content="2026-11-22T00:00:00">'),
         post(net, "/news/a-second-past-midnight", published=None,
              head='<meta property="article:published_time" content="2026-11-23T00:00:01+00:00">'),
+        post(net, "/news/meta-at-noon", published=None,
+             head='<meta property="article:published_time" content="2026-11-17T12:00:00+00:00">'),
     )
 
     run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
@@ -333,6 +342,7 @@ def test_a_time_the_article_page_states_is_kept_with_its_time(db, dsn):
         "midnight-in-its-own-zone": (datetime(2026, 11, 21, tzinfo=UTC), True),
         "midnight-with-no-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
         "a-second-past-midnight": (datetime(2026, 11, 23, 0, 0, 1, tzinfo=UTC), False),
+        "meta-at-noon": (datetime(2026, 11, 17, tzinfo=UTC), True),
     }
 
 

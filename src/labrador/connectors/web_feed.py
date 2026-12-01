@@ -26,12 +26,12 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
         # The window goes by the published time. An entry that gives only its last change
         # is dropped when even that is too old, because a change never comes before publication.
         published = _time(entry, "published")
-        # A feed's date with no time has no colon in it. A time of exactly midnight, as
-        # the feed wrote it, is a date with no time too.
+        # A feed's date with no time has no colon in it. A time of exactly midnight or noon,
+        # as the feed wrote it, is a date with no time too.
         date_only = ":" not in entry.get("published", "")
         if published:
-            day, midnight = stated(as_written(entry["published"]) or published)
-            if midnight:
+            day, only_a_day = stated(as_written(entry["published"]) or published)
+            if only_a_day:
                 published, date_only = day, True
         when = published or _time(entry, "updated")
         if when and when < poll.since:

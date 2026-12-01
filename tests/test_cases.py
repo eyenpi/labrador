@@ -53,6 +53,9 @@ TIMES = {
     "a listing's midnight is a date with no time too": (
         item(listing="2026-11-25T00:00:00+00:00"), None, (end_of(25), "the date its listing gave"),
     ),
+    "a listing's noon is a date with no time too": (
+        item(listing="2026-11-25T12:00:00+00:00"), None, (end_of(25), "the date its listing gave"),
+    ),
     "a feed's date of the last change, written the feed's way": (
         item(listing="Wed, 25 Nov 2026 10:00:00 GMT"), None, (at(25, 10), "the date its listing gave"),
     ),
