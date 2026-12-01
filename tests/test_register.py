@@ -212,3 +212,19 @@ def test_paths_are_refused_for_a_channel_that_is_not_a_sitemap_and_for_no_channe
     assert "is not read by its sitemap" in capsys.readouterr().err
     assert main(["paths", "999", "/news/"]) == 1
     assert "There is no channel 999." in capsys.readouterr().err
+
+
+def test_paths_wait_for_no_run_and_are_refused_while_one_is_going(db, dsn, capsys, monkeypatch):
+    # A poll of the channel that is going would write its memory over the change when it ends.
+    import psycopg
+
+    from labrador.run import LOCK
+
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    add_org(dsn, "Lab One", "lab")
+    channel = add_channel(dsn, "Lab One", "web", SITE_MAP, via="sitemap", only=["/news/"])
+    with psycopg.connect(dsn, autocommit=True) as run_going:
+        run_going.execute("SELECT pg_advisory_lock(%s)", (LOCK,))
+        assert main(["paths", str(channel), "/news/", "/model-*"]) == 1
+        assert "A run of fetch is going" in capsys.readouterr().err
+    assert one(db, "SELECT only_paths FROM channel")["only_paths"] == ["/news/"]

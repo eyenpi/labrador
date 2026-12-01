@@ -54,7 +54,7 @@ def _not_for_a_case(channel, on) -> str | None:
     return None
 
 
-def _lookups(conn, addresses, on) -> dict[int, list[str]]:
+def _lookups(conn, addresses, on, most) -> dict[int, list[str]]:
     """The ids of the posts to look up, by the X channel of each post's account."""
     wanted = {}
     for address in addresses:
@@ -71,7 +71,12 @@ def _lookups(conn, addresses, on) -> dict[int, list[str]]:
             raise CantPoll(f"No X channel follows {handle}.")
         if why := _not_for_a_case(channel, on):
             raise CantPoll(f"Channel {channel['id']} {channel['address']} can't look up its posts: {why}.")
-        wanted.setdefault(channel["id"], []).append(post_id)
+        ids = wanted.setdefault(channel["id"], [])
+        if post_id not in ids:
+            ids.append(post_id)
+        # X answers at most a page of posts at once.
+        if len(ids) > most:
+            raise CantPoll(f"X looks up at most {most} posts at once, and {handle} has more.")
     return wanted
 
 
@@ -141,7 +146,7 @@ def run(
         if case is not None:
             window, only = _case(conn, case, on, settings.day_zones)
         elif posts is not None:
-            lookups = _lookups(conn, posts, on)
+            lookups = _lookups(conn, posts, on, settings.x_page_size)
             only = list(lookups)
         elif only is not None:
             # Said before the run starts, so that a channel that can't be polled leaves no run.

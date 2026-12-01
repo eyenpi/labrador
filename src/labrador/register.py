@@ -94,7 +94,12 @@ def paths(dsn, channel_id: int, only: list[str]) -> None:
     channel's next poll is a first poll: it forgets what the sitemap listed before, and what it
     stores is marked as found on a first poll.
     """
+    from labrador.run import LOCK
+
     with psycopg.connect(dsn) as conn:
+        # The run's own lock: a poll that is going would write its memory over the change when it ends.
+        if not conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK,)).fetchone()[0]:
+            raise RegisterError("A run of fetch is going. Try again when it has ended.")
         channel = conn.execute("SELECT via FROM channel WHERE id = %s", (channel_id,)).fetchone()
         if channel is None:
             raise RegisterError(f"There is no channel {channel_id}.")

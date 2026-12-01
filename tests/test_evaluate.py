@@ -844,7 +844,8 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
     net = Net()
     lab(
         net,
-        post(net, "/news/office", "Lab One opens an office", "Fri, 13 Nov 2026 09:00:00 GMT"),
+        # The case says the office opened at 09:00. Its feed says 10:30.
+        post(net, "/news/office", "Lab One opens an office", "Fri, 13 Nov 2026 10:30:00 GMT"),
         post(net, "/news/hires", "Lab One hires", "Thu, 05 Nov 2026 08:30:00 GMT"),
         # Neither the feed nor the page gives a date.
         post(net, "/news/note", "Lab One posts a note", None),
@@ -859,6 +860,10 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         '    Case 1, 2026-11-14 16:20 UTC, "Lab One\'s essay asks for a slower pace". Not held.',
         # The seed's channels on X are paused.
         '    Case 1, 2026-11-14, "Lab One agrees with itself on X". Not held. Its channel, x LabOne, is paused.',
+        "Their items with the right time: 0 of 1",
+        "  Why not:",
+        '    Case 1, 2026-11-13 09:00 UTC, "Lab One opens an office". Its item\'s time is 2026-11-13 10:30 UTC, the'
+        " time its feed gives.",
         "Known items that a source we follow lists, found: 3 of 4",
         "  Missed:",
         '    investment 3, 2026-07-01, "Lab One\'s old prize". Channels that are on: 2 on lab.example. Older than'
@@ -867,8 +872,8 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         "  Why not:",
         '    investment 2, 2026-11-02, "Lab One hires". Stored as published 2026-11-05 08:30 UTC, the time its'
         " feed gives.",
-        '    investment 5, 2026-11-14, "Lab One posts a note". Stored with no published time. Its page states no'
-        " published time in its markup.",
+        '    investment 5, 2026-11-14, "Lab One posts a note". Stored with no published time. Fetch found none'
+        " in its feed or in its page's markup.",
         "What fetch can't reach, by name. It is no failure:",
         '    Case 2, 2026-11-19, "Check Co announces a model. Not on a channel we follow". On no source we follow.',
         '    investment 4, 2026-11-20, "A made-up report". On no source we follow: news.example.',

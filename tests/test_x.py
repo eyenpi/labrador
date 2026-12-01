@@ -834,3 +834,21 @@ def test_a_lookup_the_money_for_first_polls_cant_pay_for_asks_nothing(db, dsn):
 
     assert net.requests == []
     assert count(db, "fetch") == 0
+
+
+def test_a_post_named_twice_is_looked_up_once_and_more_than_one_answer_holds_is_refused(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    net = Net()
+    one_post = post("2113800000000000100", "2026-10-24T01:09:27.000Z", "A made-up farewell post.", LAB["id"])
+    put(net, lookup_posts_address("2113800000000000100"), {"data": [one_post]})
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), posts=[
+        "https://x.com/LabOne/status/2113800000000000100", "https://x.com/LabOne/status/2113800000000000100",
+    ])
+    assert net.requests == [lookup_posts_address("2113800000000000100")]
+
+    # X answers at most x_page_size posts at once.
+    many = [f"https://x.com/LabOne/status/21138000000000{n:05}" for n in range(6)]
+    with pytest.raises(CantPoll, match="at most 5"):
+        run(dsn, X_ON.model_copy(update={"x_page_size": 5}), transport=net.transport, clock=Clock(NOON), posts=many)

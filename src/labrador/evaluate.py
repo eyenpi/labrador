@@ -285,11 +285,37 @@ def _stated_by(conn, item, date_only) -> str:
 
 
 def _why_no_time(item) -> str:
-    """Why a stored item has no published time, from what its source gave."""
-    none = "Its page states no published time in its markup"
+    """Why a stored item has no published time, from what fetch stored of it."""
+    if item["in_place_of_text"]:
+        none = "Its page could not be read, and its listing gave no published time"
+    else:
+        none = "Fetch found none in its feed or in its page's markup"
     if item["listing_date"]:
-        return f"{none}, and its listing gives only the day of its last change, {item['listing_date']}."
+        return f"{none}. Its listing gives only its last change, {item['listing_date']}."
     return f"{none}."
+
+
+def _wrong_time(conn, event, held, by_hand, settings) -> str | None:
+    """Why a held event's item has another time than the case gives for it, or None when it has the right one.
+
+    A time the case gives by hand is the item's. A date is right in any time zone, as for the known
+    items. A time is right to the minute.
+    """
+    if by_hand:
+        return None
+    published, date_only = as_read(
+        held["published_at"], held["published_date_only"], held["feed_published"], settings.day_zones
+    )
+    if not published:
+        return f"Its item has no published time. {_why_no_time(held)}"
+    if event["date_only"] or date_only:
+        right = _on(published, date_only, event["public_at"].date())
+    else:
+        right = abs(published - event["public_at"]) <= timedelta(minutes=1)
+    if right:
+        return None
+    stated = published.date() if date_only else _when(published)
+    return f"Its item's time is {stated}, {_stated_by(conn, held, date_only)}."
 
 
 def _canonical(known, cases) -> list[str]:
@@ -301,6 +327,8 @@ def _canonical(known, cases) -> list[str]:
         f"Events of the cases on a source we follow, held with their text and a time inside their window:"
         f" {cases['ready']} of {on_a_source}",
         *(["  Not held:", *(f"    {line}" for line in cases["not"])] if cases["not"] else []),
+        f"Their items with the right time: {cases['ready'] - len(cases['time_why'])} of {cases['ready']}",
+        *(["  Why not:", *(f"    {line}" for line in cases["time_why"])] if cases["time_why"] else []),
         f"Known items that a source we follow lists, found: {len(known['found'])} of {reachable}",
         *(["  Missed:", *(f"    {line}" for line in known["missed"])] if known["missed"] else []),
         *([f"  Found by a lookup of their ids on X: {', '.join(known['looked_up'])}."] if known["looked_up"] else []),
@@ -621,7 +649,7 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
     A case can run when it has an event on a channel that is on, and each such event is
     held through that channel, as an item with its text and a time inside the window.
     """
-    blocks, facts = [], {"ready": 0, "not": [], "cant": []}
+    blocks, facts = [], {"ready": 0, "not": [], "cant": [], "time_why": []}
     for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
         events = conn.execute(
             "SELECT e.*, c.connector, c.address AS channel, c.paused FROM case_event e"
@@ -683,6 +711,8 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
             ready += bool(not off and has_text and timed and inside(timed[0]))
             if ready > was_ready:
                 facts["ready"] += 1
+                if why := _wrong_time(conn, event, held, by_hand, settings):
+                    facts["time_why"].append(f"{named} {why}")
             else:
                 facts["not"].append(f"{named} {lines[-1].strip()}")
         in_window = sum(

@@ -142,7 +142,7 @@ def _look_up(poll: Poll, handle: str) -> Result:
              for error in answer.get("errors", [])]
     notes += [f"post {one['id']} is not by {handle}" for one in given if one not in ours]
     result = _result(poll, handle, ours, None, None)
-    result.error = ". ".join(notes) or None
+    result.error = ". ".join(note for note in (result.error, *notes) if note) or None
     return result
 
 
