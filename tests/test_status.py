@@ -131,6 +131,50 @@ def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(
         assert "cleared" in shown and "your screen" in shown
 
 
+def test_status_counts_each_result_of_the_filter_s_last_run_by_connector(db, dsn):
+    from labrador import filter as labrador_filter
+    from tests.made_up_jev import OFF_TOPIC, ROUTINE, Jev
+    from tests.test_filter_run import add_item
+
+    web = add_web_channel(db, FEED)
+    github = add_channel(db, "github", "org/lab-one")
+    add_item(db, web, "a", "Model Two")
+    add_item(db, web, "b", "Office move")
+    add_item(db, github, "gh:repo:lab-one/tool", "lab-one/tool")
+    jev = Jev()
+    jev.put("Office move", ROUTINE)
+    clock = Clock(NOON)
+    labrador_filter.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
+    # A later run counts alone.
+    add_item(db, web, "c", "A cooking show")
+    jev.put("A cooking show", OFF_TOPIC)
+    clock.forward(hours=1)
+    labrador_filter.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON + timedelta(hours=1))
+
+    assert "Filter's last run, 2026-11-29 13:00 UTC: web 1 not information" in text.splitlines()
+    assert "github" not in text
+
+
+def test_a_problem_of_the_filter_says_it_is_the_filter_s(db, dsn):
+    from labrador import problems
+
+    problems.opened(db, problems.JEV_FAILING, what="Jev has given no answer since 2026-11-29 11:00 UTC.",
+                    since=NOON, to_try="Look at TypeSafe's status page.")
+    assert "  the filter" in report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()
+
+
+def test_status_shows_how_many_items_wait_for_the_filter(db, dsn):
+    from tests.test_filter_run import add_item
+
+    web = add_web_channel(db, FEED)
+    add_item(db, web, "a", "Model Two")
+    add_item(db, web, "b", "Office move")
+    assert "2 items wait for the filter" in report(dsn, Settings(), commit="3f2c1ab", now=NOON).splitlines()
+    assert "wait for the filter" not in report(dsn, Settings(filter_on=False), commit="3f2c1ab", now=NOON)
+
+
 def test_status_names_the_deletion_service_for_a_problem_of_its_own(db, dsn):
     # Such a problem belongs to no channel and no connector.
     db.execute(

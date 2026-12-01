@@ -1,0 +1,98 @@
+# The eleven questions Jev is asked about each item, in one request. Each answer is the
+# probability of yes. Code decides from the answers, in filter.py.
+# A change to anything in this file is a new version: raise the number below, and every
+# item is asked again. The examples are made up, and none is copied from a fetched item.
+
+version = 2
+
+# Is it information?
+
+[[question]]
+name = "states_fact"
+question = "Does it state at least one specific fact: something that happened, was decided or was measured?"
+yes = "It states at least one concrete thing that can be checked: a release, a launch, a hire, a result, a price, a deal, a date, or a decision that was taken."
+yes_examples = ["Our new model is available today to all paid users.", "The new version answers twice as fast in our tests.", "The company has opened an office in Tokyo.", "Our next model ships to all users later this week."]
+no = "It states nothing that can be checked: only a mood, a slogan, an opinion with no fact under it, a greeting, a question, a teaser with no detail, or an invitation. An invitation stays an invitation when it names the speakers, the date or the topic. A note that files were copied, archived or issued again, with nothing about what is in them, states nothing either."
+no_examples = ["The future is being built right now.", "Something big is coming. Stay tuned.", "Join us next week for a live session.", "Tune in as two of our engineers talk about agents."]
+
+[[question]]
+name = "about_ai"
+question = "Is it about AI research, models, products, companies, or the people who work on them?"
+yes = "Its main subject is artificial intelligence: AI research, an AI model or product, the AI work or AI business of a company, chips and compute for AI, AI policy or safety, or people in their AI work."
+yes_examples = ["A lab releases a new language model with its prices.", "A chip maker signs a deal to supply AI data centres.", "A researcher leaves one AI lab for another.", "A new law sets rules for AI models."]
+no = "Its main subject is something else, even when the publisher also builds AI: pure mathematics or physics, a social-media or messaging feature, a payment service, a science result that uses no AI, sport or culture, or software and code whose text does not say it has anything to do with AI. A word in a name, such as bot or agent, is not enough when the text itself says nothing about AI."
+no_examples = ["A proof about prime numbers.", "A chat app adds new stickers.", "A football club signs a new coach."]
+
+[[question]]
+name = "joke_or_banter"
+question = "Is it a joke, a meme, banter or a personal remark?"
+yes = "Its main content is humour, a meme, playful back-and-forth, or a personal remark such as a greeting, a congratulation, a feeling or a comment on one's day."
+yes_examples = ["lol our model just wrote a haiku about my cat", "Happy birthday to the best team ever!", "Coffee first, then benchmarks."]
+no = "Its main content is meant to be taken at face value: news, a report, an explanation or an argument, even when its tone is light in places."
+no_examples = ["We are releasing version 2 of our model today.", "This paper measures how often agents fail at long tasks."]
+
+[[question]]
+name = "promotion"
+question = "Is its main purpose to invite the reader to an event, a job, a sign-up or a product page?"
+yes = "Most of it asks the reader to do something: attend or watch an event, apply for a job or a grant, sign up, register, subscribe, or go to a product page. It says little else."
+yes_examples = ["Join our live webinar on Thursday to see the new features.", "We are hiring research engineers. Apply here.", "Sign up for early access."]
+no = "It mainly reports or explains something. An invitation, if any, is a small part of it."
+no_examples = ["A launch post that describes a model's results and ends with a link to try it.", "A research paper with a link to its code."]
+
+[[question]]
+name = "pointer_only"
+question = "Does it mainly point to a link or another post without saying what is in it?"
+yes = "It is mostly a link, a reference or a list of titles, and it does not say in its own words what the linked thing contains."
+yes_examples = ["New post on our blog: [link]", "Worth a read [link]", "Our latest paper is out: [link]"]
+no = "It says in its own words what it is about, even when it also links elsewhere."
+no_examples = ["Our new paper shows that small models can match large ones on maths when trained on more data. [link]", "A full article with its own text."]
+
+# Could it have an effect?
+
+[[question]]
+name = "done"
+question = "Does it report something that has already happened or been decided, as opposed to a plan, a hope or a teaser?"
+yes = "It reports something that has already taken place or has been decided: a release, a launch, a result, a hire or a departure, a signed deal, a price that has been set."
+yes_examples = ["Model X is available today.", "We have signed an agreement with Company Y.", "Our tests found 20% fewer errors."]
+no = "It is about the future or the possible: a plan, a promise, a hope, a prediction, a teaser, or an argument for what should happen."
+no_examples = ["We plan to release Model X later this year.", "Something big is coming next week.", "Labs should slow down."]
+
+[[question]]
+name = "first_hand"
+question = "Is the author speaking about their own organisation or their own work?"
+yes = "The author or publisher reports on its own organisation, products, research, results or decisions, or a person writes about their own work or career."
+yes_examples = ["A lab's blog: Today we are releasing our new model.", "A researcher: I have left my job to start a company.", "The authors of a paper report what they found.", "A company's own release notes."]
+no = "The author reports on another organisation or another person: news coverage, commentary, or a review of someone else's work."
+no_examples = ["A news site reports that a lab raised money.", "A blogger reviews another company's model."]
+
+[[question]]
+name = "measured"
+question = "Does it give a number for something measured or paid: a result, a size, a price, an amount?"
+yes = "It gives at least one number that measures or prices something: a benchmark score, an error rate, a speed, a model's size, a context length, a price, a sum of money, a number of users."
+yes_examples = ["It scores 82% on the test.", "$2 per million input tokens.", "The round raised 3 billion euros.", "The model has 400 billion parameters."]
+no = "It gives no such number. Version numbers, dates, years, the number of points in a list, and identifiers such as commit ids, checksums or the size of a file to download do not count."
+no_examples = ["Version 2.1 is out.", "Released on 3 September.", "Here are five tips."]
+
+[[question]]
+name = "names_others"
+question = "Does it name an organisation, a product or a person other than the author's own?"
+yes = "It names at least one organisation, product or person that does not belong to the author or publisher: a partner, a customer, a rival, a supplier, a regulator, or a person from elsewhere."
+yes_examples = ["A lab's post names the chip maker that supplies it.", "A company's post names a customer that uses its model.", "A post names a person who joined from another company."]
+no = "It names only the author's own organisation, its own products and its own people, or no one at all."
+no_examples = ["A lab's post about its own model that names only its own team.", "Release notes that list only the product's own features."]
+
+[[question]]
+name = "changes_terms"
+question = "Does it say that what users can do, what they pay, or until when, has changed or will change?"
+yes = "It says that a price, a limit, a plan, access, an availability date, or the end of a product or model has changed or will change for users or customers."
+yes_examples = ["Prices drop by 20% from today.", "The old model will be retired on 1 March.", "The feature is now available to all free users."]
+no = "Nothing about prices, access, limits or end dates changes for users."
+no_examples = ["A research result with no change to any product.", "A post about the company's history.", "An opinion essay."]
+
+[[question]]
+name = "unplanned"
+question = "Does it report something that did not go to plan: a delay, a cancellation, a failure, a departure, a reversal?"
+yes = "It reports an event that did not go to plan for the author or for an organisation or person it names: a delay, a cancellation, an outage or a failure, a security flaw, a person leaving, a deal that fell through, a decision reversed, or a result worse than hoped."
+yes_examples = ["The launch is postponed to next quarter.", "Our chief scientist has left the company.", "We are rolling back yesterday's change after reports of errors."]
+no = "What it reports went as planned, or it reports no event. A study, an essay or a guide about how systems can fail in general is not itself something that went wrong."
+no_examples = ["We are releasing our new model on schedule.", "Our model now supports longer inputs.", "A paper measures how often agents make mistakes on long tasks."]

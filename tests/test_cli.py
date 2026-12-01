@@ -110,6 +110,36 @@ def test_a_setting_can_be_read_from_the_command_line(server, capsys):
     assert "no_such_setting" in capsys.readouterr().err
 
 
+def test_filter_from_the_command_line_takes_its_key_from_the_environment(server, monkeypatch, capsys):
+    import psycopg
+    from labrador.cli import main as labrador
+
+    labrador(["migrate"])
+    with psycopg.connect(__import__("os").environ["DATABASE_URL"], autocommit=True) as db:
+        db.execute("INSERT INTO item (key, address, title, text, first_seen_at, record)"
+                   " VALUES ('a', 'https://lab.example/a', 'A post', 'Some text.', now(), '{}')")
+        monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+        assert labrador(["filter"]) == 0
+        what = db.execute("SELECT what FROM problem WHERE kind = 'jev_key_refused'").fetchone()[0]
+    assert what == "there is no TYPESAFE_API_KEY"
+
+
+def test_filter_from_the_command_line_does_nothing_when_it_is_off(server, tmp_path, monkeypatch, caplog):
+    off = tmp_path / "off.toml"
+    off.write_text("filter_on = false\n")
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(off))
+    main(["migrate"])
+    with caplog.at_level("INFO", logger="labrador"):
+        assert main(["filter"]) == 0
+    assert "filter: off in the settings" in caplog.text
+
+
+def test_filter_on_a_case_from_the_command_line_prints_its_lines_and_fails_when_an_event_was_not_kept(server, capsys):
+    main(["migrate"])
+    assert main(["filter", "--case", "9"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "There is no case 9."
+
+
 @pytest.mark.parametrize("bad", ["late_run_hours = 0.5\n", "first_pol_days = 7\n", "first_poll_days = \n"])
 def test_a_setting_the_version_refuses_stops_migrate_before_any_database_change(server, blank, bad, capsys):
     # ship applies the new version's database changes with migrate. A settings file that version

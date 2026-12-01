@@ -8,10 +8,11 @@ from labrador import db as labrador_db
 from tests.made_up import count
 
 # The eight tables of the page, run, which records each run of fetch, the known items,
-# which only the evaluation reads, the cases, and how deletions on X are learnt.
+# which only the evaluation reads, the cases, how deletions on X are learnt, and the two
+# tables of the filter.
 TABLES = {
     "org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run", "known_item",
-    "case", "case_event", "x_stream", "x_recheck", "x_lookup",
+    "case", "case_event", "x_stream", "x_recheck", "x_lookup", "filter_result", "label",
 }
 
 
@@ -26,7 +27,7 @@ def test_migrate_applies_each_file_once(blank):
     # The table that keeps count of the files is itself made by the first file.
     assert labrador_db.migrate(blank) == [
         "0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql", "0004_case.sql",
-        "0005_x_deletions.sql",
+        "0005_x_deletions.sql", "0006_filter.sql",
     ]
     assert labrador_db.migrate(blank) == []
 
@@ -42,7 +43,14 @@ INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (1, 1, no
 INSERT INTO problem (kind, channel_id, what, since, try)
     VALUES ('channel_failing', 1, 'it broke', now(), 'look at it');
 INSERT INTO known_item (list, event, title, date) VALUES ('investment', '1', 'Lab One opens an office', '2026-11-20');
+INSERT INTO item (key, address, first_seen_at, record)
+    VALUES ('https://lab.example/b', 'https://lab.example/b', now(), '{}');
+INSERT INTO filter_result (item_id, questions, model, settings, result, reason, run_at, decided_at)
+    VALUES (1, 1, 'jev-1.14.0', '{"keep_from": 2}', 'routine', 'routine: first hand', now(), now());
+INSERT INTO label (item_id, source, item_set, labelled_at) VALUES (1, 'claude opus', 'tuning', now());
 """
+
+RESULT = "INSERT INTO filter_result (item_id, questions, model, settings, result, reason, first_item_id, run_at, decided_at)"
 
 REFUSED = {
     "a second org of the same name": "INSERT INTO org (name, kind) VALUES ('Lab One', 'lab')",
@@ -75,6 +83,22 @@ REFUSED = {
     " VALUES ('marketing', '2', 'A made-up event')",
     "a second known item for the same event on one list": "INSERT INTO known_item (list, event, title)"
     " VALUES ('investment', '1', 'Again')",
+    "a result that is not one of the four": RESULT
+    + " VALUES (2, 1, 'jev-1.14.0', '{}', 'interesting', 'a guess', NULL, now(), now())",
+    "a second result for an item under the same versions": RESULT
+    + " VALUES (1, 1, 'jev-1.14.0', '{\"keep_from\": 2}', 'kept', 'kept again', NULL, now(), now())",
+    "a repeat that names no first item": RESULT + " VALUES (2, 1, 'jev-1.14.0', '{}', 'repeat', 'r', NULL, now(), now())",
+    "a result that is no repeat and names a first item": RESULT
+    + " VALUES (2, 1, 'jev-1.14.0', '{}', 'kept', 'k', 1, now(), now())",
+    "a repeat of itself": RESULT + " VALUES (2, 1, 'jev-1.14.0', '{}', 'repeat', 'r', 2, now(), now())",
+    "a result for an item that does not exist": RESULT
+    + " VALUES (99, 1, 'jev-1.14.0', '{}', 'kept', 'k', NULL, now(), now())",
+    "a label from a source that is not one of the four": "INSERT INTO label (item_id, source, labelled_at)"
+    " VALUES (1, 'a friend', now())",
+    "a label in a set that is not one of the four": "INSERT INTO label (item_id, source, item_set, labelled_at)"
+    " VALUES (1, 'claude sonnet', 'favourites', now())",
+    "a second label of an item by one source in one set": "INSERT INTO label (item_id, source, item_set, labelled_at)"
+    " VALUES (1, 'claude opus', 'tuning', now())",
 }
 
 

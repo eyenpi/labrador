@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from labrador.check import wrong
 from labrador.settings import Settings
-from tests.made_up import NOON, add_channel, add_web_channel
+from tests.made_up import NOON, Clock, add_channel, add_web_channel
 
 COMMIT = "3f2c1ab"
 
@@ -76,3 +76,35 @@ def test_it_is_wrong_when_the_pushed_version_is_set_up_but_no_timer_run_of_it_ha
         (NOON - timedelta(minutes=5), NOON - timedelta(minutes=3), new),
     )
     assert wrong(dsn, Settings(), running=new, expected=new, now=NOON) == []
+
+
+def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_limit(db, dsn):
+    from labrador import filter as labrador_filter
+    from tests.made_up_jev import Jev
+    from tests.test_filter_run import add_item
+
+    healthy(db)
+    web = add_channel(db, "web", "https://lab.example/other.xml", "feed")
+    x = add_channel(db, "x", "LabOne")
+    db.execute("UPDATE channel SET last_polled_at = %s", (NOON,))
+    add_item(db, web, "done", "Done", seen=NOON - timedelta(hours=5))
+    # Posts on X are left out of the filter here, as a setting can leave out any connector.
+    settings = Settings(jev_retry_seconds=0, jev_connectors=["web"])
+    labrador_filter.run(dsn, settings, key="k", transport=Jev().transport, clock=Clock())
+    # Seen after the filter ran, and a post on X.
+    add_item(db, web, "fresh", "Fresh", seen=NOON - timedelta(minutes=30))
+    add_item(db, x, "x:post:1", "A post", seen=NOON - timedelta(hours=5))
+    assert wrong(dsn, settings, running=COMMIT, expected=COMMIT, now=NOON) == []
+
+    # An item that has waited past the limit, while Jev answered within it: a backlog that shrinks.
+    add_item(db, web, "old", "Old", seen=NOON - timedelta(hours=3))
+    assert wrong(dsn, settings, running=COMMIT, expected=COMMIT, now=NOON) == []
+    # Three hours on, Jev has answered nothing since the run at noon.
+    later = NOON + timedelta(hours=3)
+    db.execute("UPDATE run SET ended_at = %s", (later - timedelta(minutes=30),))
+    reasons = wrong(dsn, settings, running=COMMIT, expected=COMMIT, now=later)
+    assert reasons == [
+        "2 items seen before 2026-11-29 13:00 UTC wait for the filter, and Jev has answered no item since 2026-11-29 12:00 UTC."
+    ]
+    # Off on prod until Ali turns it on: then nobody waits.
+    assert wrong(dsn, Settings(filter_on=False), running=COMMIT, expected=COMMIT, now=later) == []

@@ -7,3 +7,6 @@ first_poll_days = 7
 connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
 x_first_poll_budget_usd = 3
 x_daily_cap_usd = 1
+
+# The filter sends at most this many items to Jev in a day.
+jev_daily_cap = 2000

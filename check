@@ -5,7 +5,8 @@
 #   check prod   the same for prod
 # check dev and check prod fail when the environment does not run the commit that was pushed
 # to main (dev) or shipped (prod), when no run started by the timer has finished within the
-# late-run limit, or when a channel that is on has never been polled. They print the open problems.
+# late-run limit, when a channel that is on has never been polled, or when items have waited for
+# the filter longer than that limit and Jev has answered none within it. They print the open problems.
 set -euo pipefail
 cd "$(dirname "$0")"
 
