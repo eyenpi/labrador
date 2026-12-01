@@ -446,10 +446,12 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
         decided[item["id"]] = decision
         lines.append(f"{item['when']:%Y-%m-%d %H:%M} UTC  {decision.reason}  item {item['id']}, {item['title'] or item['key']}")
     by_key = {form: n for n, item in inside.items() for form in forms(item["key"])}
+    ours = [event for event in events if event["address"] and event["channel_id"]]
+    if not ours:
+        lines.append(f"Case {number} has no event on a channel we follow, so there is nothing for the filter to keep.")
+        return lines, False
     missed = []
-    for event in events:
-        if not (event["address"] and event["channel_id"]):
-            continue
+    for event in ours:
         held = next((by_key[k] for k in forms(item_key(event["address"])) if k in by_key), None)
         if held is None:
             missed.append(f"{event['what']}, not held inside the window")

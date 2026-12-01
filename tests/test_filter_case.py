@@ -100,3 +100,10 @@ def test_a_case_says_so_when_another_run_holds_the_lock(dsn, db):
         other.execute("SELECT pg_advisory_lock(%s)", (LOCK,))
         lines, every = go(dsn, Jev())
     assert "Another run of the filter holds the lock, so Jev was not asked about items with no answers." in lines
+
+
+def test_a_case_with_no_event_on_our_channels_says_it_can_not_run(dsn, db):
+    # As case 4: its events are on a site we do not follow.
+    add_case(db, 4, START, END, (None, "https://investor.example/news/model"), (None, None))
+    lines, every = go(dsn, Jev(), number=4)
+    assert (lines[-1], every) == ("Case 4 has no event on a channel we follow, so there is nothing for the filter to keep.", False)
