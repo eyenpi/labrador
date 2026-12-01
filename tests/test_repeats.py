@@ -73,11 +73,16 @@ def test_overlap_is_looked_for_only_in_the_days_before():
 def test_a_short_text_is_compared_whole_with_its_title():
     assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "release   1.2", days=1)) == {2: (1, "overlap")}
     assert run([2], item(1, "a", "Release 1.2"), item(2, "b", "Release 1.3", days=1)) == {}
-    # Two repositories' releases that both say "Bug fixes." are not repeats. The same release seen twice is.
+    # Two repositories' releases that both say "Bug fixes." are not repeats.
     tool = item(1, "gh:release:lab/tool@v2", "Bug fixes.", title="v2")
     cli = item(2, "gh:release:lab/cli@v7", "Bug fixes.", days=1, title="v7")
+    assert run([2], tool, cli) == {}
+    # Nor, since 1 December 2026, are two tags of one repository with the same title and text: each
+    # key is its own release. The same release seen twice has one key, and fetch holds it once.
     again = item(3, "gh:release:lab/tool@v2.0", "Bug fixes.", days=2, title="v2")
-    assert run([2, 3], tool, cli, again) == {3: (1, "overlap")}
+    assert run([3], tool, cli, again) == {}
+    # With no platform set apart, the short text and its title still make the repeat.
+    assert run([3], tool, cli, again, settings=Settings(apart_by_key=[])) == {3: (1, "overlap")}
 
 
 def test_two_items_with_no_text_are_not_repeats():
@@ -119,3 +124,42 @@ def test_a_post_whose_record_has_links_in_another_shape_is_read_without_them():
     for odd in ({"data": {"entities": {"urls": "https://lab.example"}}}, {"data": {"entities": {"urls": [POST]}}},
                 {"data": "text"}, {"data": {"entities": None}}):
         assert run([2], first, item(2, "x:post:9", "New model", days=1, record=odd)) == {}
+
+
+# Release notes from one template, as a bot writes them for each version.
+TEMPLATE = "## What's Changed * Bump the version * Update the changelog * Fix the build on the release branch by the release bot in this repository"
+
+
+def test_two_github_releases_from_one_template_are_not_repeats():
+    # Decided on 1 December 2026: a release of another version, or another repository, is its own
+    # thing, whatever its text shares with the one before. Of 50 repeats labelled, 18 such carried a fact.
+    one = item(1, "gh:release:lab-one/sdk@v0.1.9", TEMPLATE)
+    two = item(2, "gh:release:lab-one/sdk@v0.1.10", TEMPLATE, days=1)
+    other = item(3, "gh:release:lab-one/sdk-go@v2.0.0", TEMPLATE, days=2)
+    assert run([2, 3], one, two, other) == {}
+
+
+def test_two_hugging_face_models_with_one_card_are_not_repeats():
+    card = text(40)
+    assert run([2], item(1, "hf:lab-one/model-5m", card), item(2, "hf:lab-one/model-123m", card, days=1)) == {}
+
+
+def test_a_github_release_that_copies_another_source_is_still_a_repeat():
+    copy = text(30)
+    assert run([2], item(1, POST, copy), item(2, "gh:release:lab-one/sdk@v1.0.0", copy, days=1)) == {2: (1, "overlap")}
+
+
+def test_a_github_release_that_links_to_an_item_we_hold_may_still_be_its_repeat():
+    release = item(2, "gh:release:lab-one/sdk@v1.0.1", f"{TEMPLATE} See {POST}", days=1)
+    assert run([2], item(1, POST, text(30)), release) == {2: (1, "link")}
+
+
+def test_with_no_platform_set_apart_two_releases_from_one_template_are_repeats():
+    one = item(1, "gh:release:lab-one/sdk@v0.1.9", TEMPLATE)
+    two = item(2, "gh:release:lab-one/sdk@v0.1.10", TEMPLATE, days=1)
+    assert run([2], one, two, settings=Settings(apart_by_key=[])) == {2: (1, "overlap")}
+
+
+def test_one_model_on_github_and_on_hugging_face_with_one_readme_is_a_repeat():
+    readme = text(40)
+    assert run([2], item(1, "gh:repo:lab-one/model", readme), item(2, "hf:lab-one/model", readme, days=1)) == {2: (1, "overlap")}

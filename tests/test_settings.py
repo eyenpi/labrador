@@ -43,6 +43,7 @@ FILTER_DEFAULTS = {
     "repeat_days": 14,
     "words_to_jev": 1500,
     "prereleases_routine": True,
+    "apart_by_key": ["gh:", "hf:"],
     "jev_at_once": 16,
     "jev_daily_cap": 50_000,
     "jev_tries": 3,
