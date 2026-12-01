@@ -254,8 +254,6 @@ class Settings(_Strict):
     sec_per_second: float = Field(2, gt=0, le=10)
     # Hits one search of filings returns, each checked against its time of acceptance.
     sec_hits: int = Field(20, ge=1, le=100)
-    # Whether a live run has Anthropic's web search. A simulated run never has it.
-    day_web_search: bool = False
     # A brief is late this many hours after the run's hour.
     brief_late_hours: float = Field(1, gt=0)
     # Days after its run is recorded that a session is deleted at Anthropic. Empty: never, kept as long

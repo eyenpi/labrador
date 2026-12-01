@@ -5,23 +5,32 @@ goes at a time, under a lock, so the agent's role never sees another run's views
 """
 
 import json
+import logging
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 
+import anthropic
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador import sight
+from labrador import sight, tools
 from labrador.clock import Clock
 from labrador.settings import Settings
 
 LOCK = 3_060_611
+logger = logging.getLogger(__name__)
 
 # The settings that decide what a run does, kept with the run.
 RUN_SETTINGS = (
     "day_run_hour", "day_budget_usd", "day_tool_calls", "query_rows", "query_seconds", "query_value_chars",
-    "page_chars", "screen_items", "quote_refusals", "sec_per_second", "sec_hits", "day_web_search", "day_zones",
+    "page_chars", "screen_items", "quote_refusals", "sec_per_second", "sec_hits", "day_zones",
 )
+
+
+def first_message(run) -> str:
+    return f"The run's time is {run.at:%Y-%m-%d %H:%M} UTC."
 
 
 class Busy(Exception):
@@ -91,3 +100,214 @@ def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings,
         lock.close()
         raise
     return Run(run_id, at, simulation_id, settings, dsn, agents, agent_dsn, lock)
+
+
+# What the program says to the lead, besides the first message.
+REMINDER = "The run is not finished: write the day's brief with write_brief, with what you have."
+AT_CAP = ("This run has used its {cap} tool calls. Stop here: write the brief now with write_brief, with what you"
+          " have, and say in it what you could not do.")
+# Errors of the connection to the session. The stream is opened again and the history read.
+DROPS = (anthropic.APIConnectionError, anthropic.APITimeoutError, anthropic.InternalServerError)
+
+
+class Driver:
+    """Reads a session's events and answers each custom tool call once, until the session ends."""
+
+    def __init__(self, client, run: Run, session_id: str, clock):
+        self.client, self.run, self.session_id, self.clock = client, run, session_id, clock
+        self.sessions = client.beta.sessions
+        self.seen: set[str] = set()
+        self.answered: set[str] = set()
+        self.agents: dict[str, str] = {}
+        self.calls = 0
+        self.reminded = False
+
+    def go(self, message: str) -> tuple[str, str | None]:
+        """Send the first message and follow the session. Returns the run's status and a note."""
+        drops, sent = 0, False
+        while True:
+            try:
+                with self.sessions.events.stream(session_id=self.session_id) as stream:
+                    if not sent:
+                        self._say(message)
+                        sent = True
+                    else:
+                        ended = self._catch_up()
+                        if ended:
+                            outcome = self._ended(ended)
+                            if outcome:
+                                return outcome
+                    for event in stream:
+                        ended = self._handle(event)
+                        if ended:
+                            outcome = self._ended(ended)
+                            if outcome:
+                                return outcome
+                return "unfinished", "The session's stream ended before the session did."
+            except DROPS as error:
+                waits = self.run.settings.retry_waits_seconds
+                if drops >= len(waits):
+                    return "unfinished", f"The stream dropped {drops + 1} times: {type(error).__name__}."
+                logger.info("The stream of %s dropped (%s). Opening it again.", self.session_id, type(error).__name__)
+                self.clock.sleep(waits[drops])
+                drops += 1
+
+    def _say(self, text: str) -> None:
+        self.sessions.events.send(
+            session_id=self.session_id, events=[{"type": "user.message", "content": [{"type": "text", "text": text}]}])
+
+    def _catch_up(self) -> str | None:
+        """Read the session's history after a drop: answer what is waiting, and say whether it ended meanwhile."""
+        last, answered_now = None, False
+        for event in self.sessions.events.list(session_id=self.session_id):
+            before = len(self.answered)
+            ended = self._handle(event)
+            answered_now = answered_now or len(self.answered) > before and event.type == "agent.custom_tool_use"
+            if event.type in ("session.status_idle", "session.status_terminated"):
+                last = ended
+        return None if answered_now else last
+
+    def _ended(self, why: str) -> tuple[str, str | None] | None:
+        if why == "end_turn":
+            if self._brief_written():
+                return "finished", None
+            if not self.reminded:
+                self.reminded = True
+                self._say(REMINDER)
+                return None
+            return "unfinished", "The session ended without a brief."
+        if why == "budget_reached":
+            return "stopped at budget", None
+        return "unfinished", f"The session stopped: {why}."
+
+    def _brief_written(self) -> bool:
+        with psycopg.connect(self.run.dsn) as conn:
+            return conn.execute("SELECT 1 FROM brief WHERE run_id = %s", (self.run.id,)).fetchone() is not None
+
+    def _handle(self, event) -> str | None:
+        if event.id in self.seen:
+            return None
+        self.seen.add(event.id)
+        if event.type == "session.thread_created":
+            self.agents[event.session_thread_id] = event.agent_name
+        elif event.type == "user.custom_tool_result":
+            self.answered.add(event.custom_tool_use_id)
+        elif event.type == "agent.custom_tool_use":
+            if event.id not in self.answered:
+                self._answer(event)
+        elif event.type == "session.status_idle":
+            if event.stop_reason.type != "requires_action":
+                return event.stop_reason.type
+        elif event.type == "session.status_terminated":
+            return "terminated"
+        elif event.type == "session.error":
+            logger.warning("The session reported an error: %s", event)
+        return None
+
+    def _agent(self, thread: str | None) -> str:
+        if not thread:
+            return "lead"
+        if thread not in self.agents:
+            found = self.sessions.threads.retrieve(thread, session_id=self.session_id)
+            self.agents[thread] = found.agent.name
+        return self.agents[thread]
+
+    def _answer(self, event) -> None:
+        agent = self._agent(event.session_thread_id)
+        started = time.monotonic()
+        with psycopg.connect(self.run.dsn, row_factory=dict_row) as conn:
+            stored = conn.execute(
+                "INSERT INTO agent_call (run_id, event_id, session_thread, agent, tool, input, called_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING RETURNING id",
+                (self.run.id, event.id, event.session_thread_id, agent, event.name, json.dumps(event.input),
+                 self.clock.now()),
+            ).fetchone()
+            if stored is None:
+                # Answered before the stream dropped, and the answer did not arrive: send the same one again.
+                kept = conn.execute(
+                    "SELECT output, is_error FROM agent_call WHERE event_id = %s", (event.id,)).fetchone()
+                found = tools.Answer(kept["output"], kept["is_error"]) if kept["output"] is not None else None
+            else:
+                found = None
+        if found is None:
+            self.calls += 1
+            if self.calls > self.run.settings.day_tool_calls and event.name != "write_brief":
+                found = tools.Answer(AT_CAP.format(cap=self.run.settings.day_tool_calls), True)
+            else:
+                try:
+                    found = tools.answer(self.run, agent, event.name, event.input)
+                except Exception as error:  # a fault of ours: the session must still get an answer
+                    logger.exception("The tool %s failed", event.name)
+                    found = tools.Answer(f"The tool failed: {type(error).__name__}. Try again, or go on without it.", True)
+            with psycopg.connect(self.run.dsn) as conn:
+                conn.execute(
+                    "UPDATE agent_call SET output = %s, is_error = %s, took_ms = %s, answered_at = %s WHERE event_id = %s",
+                    (found.text, found.is_error, round((time.monotonic() - started) * 1000), self.clock.now(), event.id),
+                )
+        self.sessions.events.send(session_id=self.session_id, events=[{
+            "type": "user.custom_tool_result", "custom_tool_use_id": event.id,
+            "content": [{"type": "text", "text": found.text}], "is_error": found.is_error,
+        }])
+        self.answered.add(event.id)
+
+
+def _usage(usage) -> dict:
+    """Tokens by kind, as one usage object of the session or of a thread reports them."""
+    written = getattr(usage, "cache_creation", None)
+    return {
+        "input": usage.input_tokens or 0, "output": usage.output_tokens or 0,
+        "cache_read": usage.cache_read_input_tokens or 0,
+        "cache_write_5m": (getattr(written, "ephemeral_5m_input_tokens", None) or 0) if written else 0,
+        "cache_write_1h": (getattr(written, "ephemeral_1h_input_tokens", None) or 0) if written else 0,
+        "list_cost": str(Decimal(usage.list_cost.amount) / 100) if usage.list_cost else None,
+    }
+
+
+def _record_usage(client, run: Run, session_id: str) -> None:
+    session = client.beta.sessions.retrieve(session_id=session_id)
+    threads = []
+    for thread in client.beta.sessions.threads.list(session_id=session_id):
+        if thread.usage:
+            model = getattr(getattr(thread.agent, "model", None), "id", None)
+            threads.append({"thread": thread.id, "agent": getattr(thread.agent, "name", None), "model": model}
+                           | _usage(thread.usage))
+    usage = session.usage
+    with psycopg.connect(run.dsn) as conn:
+        conn.execute(
+            "UPDATE day_run SET tokens = %s, list_cost = %s, active_seconds = %s WHERE id = %s",
+            (json.dumps({"session": _usage(usage), "threads": threads}),
+             Decimal(usage.list_cost.amount) / 100 if usage.list_cost else None, usage.active_seconds, run.id),
+        )
+
+
+def _end(run: Run, status: str, note: str | None, clock) -> None:
+    with psycopg.connect(run.dsn) as conn:
+        conn.execute("UPDATE day_run SET status = %s, note = %s, ended_at = %s WHERE id = %s",
+                     (status, note, clock.now(), run.id))
+
+
+def run_day(dsn: str, at: datetime, simulation_id: int | None, settings: Settings, client, agents: dict,
+            clock=Clock()) -> int:
+    """One run: its session at Anthropic, followed to the end, and recorded. Returns the run's number."""
+    run = begin(dsn, at, simulation_id, settings, agents, clock)
+    status, note = "unfinished", "The run stopped before its session ended."
+    try:
+        message = first_message(run)
+        scope = f"simulation {simulation_id}" if simulation_id is not None else "live"
+        session = client.beta.sessions.create(
+            agent={"type": "agent", "id": agents["lead"]["id"], "version": agents["lead"]["version"]},
+            environment_id=agents["environment"],
+            budget={"type": "limit", "max_list_cost": {"amount": str(round(settings.day_budget_usd * 100)), "currency": "USD"}},
+            title=f"labrador {at:%Y-%m-%d %H:%M} UTC, {scope}",
+            metadata={"run": str(run.id), "scope": scope},
+        )
+        with psycopg.connect(dsn) as conn:
+            conn.execute("UPDATE day_run SET session_id = %s WHERE id = %s", (session.id, run.id))
+        logger.info("Run %s: session %s, https://platform.claude.com/workspaces/%s/sessions/%s",
+                    run.id, session.id, settings.anthropic_workspace, session.id)
+        status, note = Driver(client, run, session.id, clock).go(message)
+        _record_usage(client, run, session.id)
+    finally:
+        _end(run, status, note, clock)
+        run.close()
+    return run.id
