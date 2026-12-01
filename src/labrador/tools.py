@@ -3,7 +3,14 @@
 A tool's answer is text for the agent. A refusal says what to change, and the agent can ask again.
 """
 
+import json
+import math
 from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
 
 from labrador import sight
 
@@ -27,11 +34,361 @@ def _text(given, name) -> str:
     value = given.get(name)
     if not isinstance(value, str) or not value.strip():
         raise Refused(f"{name} is missing. It is text.")
+    return value.strip()
+
+
+def _number(given, name, default=None) -> int:
+    value = given.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise Refused(f"{name} is missing. It is a whole number.")
     return value
+
+
+def _json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, default=lambda v: v.isoformat() if isinstance(v, datetime) else str(v))
+
+
+def _view(run, name: str):
+    """One of the run's views, as the program reads it."""
+    return sql.Identifier(sight.schema_of(run.id), name)
+
+
+def _seen_item(conn, run, item_id: int) -> dict:
+    found = conn.execute(
+        sql.SQL("SELECT id, address, title, text, time, owner FROM {} WHERE id = %s").format(_view(run, "item")),
+        (item_id,),
+    ).fetchone()
+    if not found:
+        raise Refused(f"There is no item {item_id} that this run can see.")
+    return found
+
+
+def _read_item(run, agent, given) -> Answer:
+    item_id, page = _number(given, "item"), _number(given, "page", 1)
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        found = _seen_item(conn, run, item_id)
+    text = found["text"] or ""
+    size = run.settings.page_chars
+    pages = max(1, math.ceil(len(text) / size))
+    if not 1 <= page <= pages:
+        raise Refused(f"Item {item_id} has {pages} pages.")
+    return Answer(_json({
+        "item": item_id, "title": found["title"], "address": found["address"], "time": found["time"],
+        "owner": found["owner"], "page": page, "pages": pages, "text": text[(page - 1) * size: page * size],
+    }))
+
+
+# What each action of the thread tool needs besides its reason.
+ACTIONS = {
+    "open": ("title", "summary", "items"),
+    "add": ("thread", "items"),
+    "remove": ("thread", "item_ids"),
+    "move": ("thread", "into", "item_ids"),
+    "merge": ("thread", "into"),
+    "split": ("thread", "items", "title", "summary"),
+    "close": ("thread", "final_line"),
+    "reopen": ("thread",),
+}
+
+
+def _seen_thread(conn, run, thread_id: int) -> dict:
+    found = conn.execute(
+        sql.SQL("SELECT id, title, summary, state, final_line, merged_into FROM {} WHERE id = %s").format(
+            _view(run, "thread")),
+        (thread_id,),
+    ).fetchone()
+    if not found:
+        raise Refused(f"There is no thread {thread_id} that this run can see.")
+    return found
+
+
+def _items(conn, run, given) -> list[tuple[int, str]]:
+    listed = given.get("items")
+    if not isinstance(listed, list) or not listed:
+        raise Refused("items is missing. It is a list of {item, why}.")
+    out = []
+    for entry in listed:
+        if not isinstance(entry, dict):
+            raise Refused("Each of items is {item, why}.")
+        item_id, why = _number(entry, "item"), _text(entry, "why")
+        _seen_item(conn, run, item_id)
+        out.append((item_id, why))
+    return out
+
+
+def _item_ids(given) -> list[int]:
+    listed = given.get("item_ids")
+    if not isinstance(listed, list) or not listed or not all(isinstance(i, int) for i in listed):
+        raise Refused("item_ids is missing. It is a list of item numbers.")
+    return listed
+
+
+class _Thread:
+    """One action of the thread tool, written in one short transaction."""
+
+    def __init__(self, conn, run, action: str, reason: str):
+        self.conn, self.run, self.action, self.reason = conn, run, action, reason
+        self.now = datetime.now(timezone.utc)
+
+    def state(self, thread_id: int, title: str, summary: str, state: str, final_line=None, merged_into=None):
+        self.conn.execute(
+            "INSERT INTO thread_state (thread_id, run_id, title, summary, state, final_line, merged_into, action,"
+            " reason, written_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (thread_id, self.run.id, title, summary, state, final_line, merged_into, self.action, self.reason, self.now),
+        )
+
+    def add(self, thread_id: int, items: list[tuple[int, str]]):
+        for item_id, why in items:
+            try:
+                with self.conn.transaction():
+                    self.conn.execute(
+                        "INSERT INTO thread_item (thread_id, item_id, added_by, why) VALUES (%s, %s, %s, %s)",
+                        (thread_id, item_id, self.run.id, why),
+                    )
+            except psycopg.errors.UniqueViolation:
+                raise Refused(f"Item {item_id} is in thread {thread_id} already.") from None
+
+    def remove(self, thread_id: int, item_ids: list[int]):
+        for item_id in item_ids:
+            gone = self.conn.execute(
+                "UPDATE thread_item SET removed_by = %s WHERE thread_id = %s AND item_id = %s AND removed_by IS NULL",
+                (self.run.id, thread_id, item_id),
+            ).rowcount
+            if not gone:
+                raise Refused(f"Item {item_id} is not in thread {thread_id}.")
+
+    def open(self, title: str, summary: str, split_from=None) -> int:
+        thread_id = self.conn.execute(
+            "INSERT INTO thread (simulation_id, opened_by, split_from) VALUES (%s, %s, %s) RETURNING id",
+            (self.run.simulation_id, self.run.id, split_from),
+        ).fetchone()["id"]
+        self.state(thread_id, title, summary, "open")
+        return thread_id
+
+    def members(self, thread_id: int) -> list[int]:
+        return [r["item_id"] for r in self.conn.execute(
+            "SELECT item_id FROM thread_item WHERE thread_id = %s AND removed_by IS NULL ORDER BY id", (thread_id,))]
+
+
+def _thread(run, agent, given) -> Answer:
+    if agent != "lead":
+        raise Refused("Only the lead keeps threads.")
+    action = given.get("action")
+    if action not in ACTIONS:
+        raise Refused(f"action is missing or unknown. It is one of {', '.join(ACTIONS)}.")
+    reason = _text(given, "reason")
+    for name in ACTIONS[action]:
+        if name not in given:
+            raise Refused(f"{action} needs {', '.join(ACTIONS[action])}, and {name} is missing.")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        step = _Thread(conn, run, action, reason)
+        if action == "open":
+            items = _items(conn, run, given)
+            thread_id = step.open(_text(given, "title"), _text(given, "summary"))
+            step.add(thread_id, items)
+        else:
+            thread_id = _number(given, "thread")
+            now = _seen_thread(conn, run, thread_id)
+            title = given.get("title") or now["title"]
+            summary = given.get("summary") or now["summary"]
+            if action in ("add", "remove", "move", "merge", "split") and now["state"] != "open":
+                raise Refused(f"Thread {thread_id} is {now['state']}. Reopen it first.")
+            if action == "add":
+                step.add(thread_id, _items(conn, run, given))
+                step.state(thread_id, title, summary, "open")
+            elif action == "remove":
+                step.remove(thread_id, _item_ids(given))
+                step.state(thread_id, title, summary, "open")
+            elif action in ("move", "merge"):
+                into = _number(given, "into")
+                target = _seen_thread(conn, run, into)
+                if target["state"] != "open" or into == thread_id:
+                    raise Refused(f"Thread {into} is not another open thread.")
+                moved = _item_ids(given) if action == "move" else step.members(thread_id)
+                step.remove(thread_id, moved)
+                why = f"moved from thread {thread_id}" if action == "move" else f"merged from thread {thread_id}"
+                step.add(into, [(item_id, why) for item_id in moved])
+                step.state(into, target["title"], target["summary"], "open")
+                if action == "merge":
+                    step.state(thread_id, title, summary, "merged", merged_into=into)
+                else:
+                    step.state(thread_id, title, summary, "open")
+            elif action == "split":
+                items = _items(conn, run, given)
+                step.remove(thread_id, [item_id for item_id, _ in items])
+                new = step.open(_text(given, "title"), _text(given, "summary"), split_from=thread_id)
+                step.add(new, items)
+                step.state(thread_id, now["title"], now["summary"], "open")
+                thread_id = new
+            elif action == "close":
+                if now["state"] != "open":
+                    raise Refused(f"Thread {thread_id} is {now['state']}.")
+                step.state(thread_id, title, summary, "closed", final_line=_text(given, "final_line"))
+            elif action == "reopen":
+                if now["state"] != "closed":
+                    raise Refused(f"Thread {thread_id} is {now['state']}, not closed.")
+                step.state(thread_id, title, summary, "open")
+        conn.commit()
+        after = _seen_thread(conn, run, thread_id)
+        after["items"] = step.members(thread_id)
+    return Answer(_json(after))
+
+
+# Quote marks of every kind, as one of each.
+QUOTE_MARKS = str.maketrans({c: "'" for c in "‘’‚‛′`"} | {c: '"' for c in "“”„‟″«»"})
+
+
+def uniform(text: str) -> str:
+    """Text with its spaces and quote marks made uniform. A quote matches when it is in its source after this."""
+    return " ".join(text.translate(QUOTE_MARKS).split())
+
+
+DIRECTIONS = ("up", "down", "unclear")
+COMPANY = ("name", "ticker", "direction", "how_it_earns", "what_changes")
+
+
+def _source_text(conn, run, source) -> str:
+    """The text a claim quotes: an item the run can see, or a document a tool stored, public at T."""
+    if not isinstance(source, dict) or len(source) != 1 or not {"item", "source"} & set(source):
+        raise Refused("A claim's source is {item: number} or {source: number}.")
+    if "item" in source:
+        found = _seen_item(conn, run, _number(source, "item"))
+        return f"{found['title'] or ''}\n{found['text'] or ''}"
+    source_id = _number(source, "source")
+    found = conn.execute(
+        sql.SQL("SELECT text FROM {} WHERE id = %s").format(_view(run, "source")), (source_id,)).fetchone()
+    if not found:
+        raise Refused(f"There is no source {source_id} that was public at this run's time.")
+    return found["text"]
+
+
+def _holdings(conn, run) -> set[str]:
+    """The tickers in each fund's newest document that was public at the run's time."""
+    return {r["ticker"].upper() for r in conn.execute(sql.SQL(
+        "SELECT ticker FROM {h} WHERE ticker IS NOT NULL AND (fund, public_at) IN"
+        " (SELECT fund, max(public_at) FROM {h} GROUP BY fund)").format(h=_view(run, "holding")))}
+
+
+def _companies(given) -> list[dict]:
+    listed = given.get("companies")
+    if not isinstance(listed, list):
+        raise Refused("companies is missing. It is a list, empty when the reading names none.")
+    out = []
+    for n, company in enumerate(listed, start=1):
+        if not isinstance(company, dict):
+            raise Refused(f"Company {n} is {{{', '.join(COMPANY)}}}.")
+        try:
+            out.append({name: _text(company, name) for name in COMPANY})
+        except Refused as refused:
+            raise Refused(f"Company {n}: {refused} Name a company only with a line on how its revenue changes.") from None
+        if out[-1]["direction"] not in DIRECTIONS:
+            raise Refused(f"Company {n}: direction is one of {', '.join(DIRECTIONS)}.")
+    return out
+
+
+def _claims(given) -> list[dict]:
+    listed = given.get("claims")
+    if not isinstance(listed, list) or not listed:
+        raise Refused("claims is missing. Each fact the reading rests on is a claim: sentence, source and quote.")
+    for n, claim in enumerate(listed, start=1):
+        if not isinstance(claim, dict) or "source" not in claim:
+            raise Refused(f"Claim {n} is {{sentence, source, quote}}.")
+        _text(claim, "sentence"), _text(claim, "quote")
+    return [{"sentence": c["sentence"], "source": c["source"], "quote": c["quote"]} for c in listed]
+
+
+def _write_reading(run, agent, given) -> Answer:
+    thread_id = _number(given, "thread")
+    fields = {name: _text(given, name) for name in ("what_changed", "chain_link", "objection", "not_known", "alert_why")}
+    confidence = given.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        raise Refused("confidence is the probability, from 0 to 1, that the main effect the reading names is real.")
+    if not isinstance(given.get("alert"), bool):
+        raise Refused("alert is true or false.")
+    companies, claims = _companies(given), _claims(given)
+    refusals = run.quote_refusals.get(thread_id, 0)
+    if refusals >= run.settings.quote_refusals:
+        raise Refused(f"Thread {thread_id} gets no reading today: {refusals} readings were refused for their quotes."
+                      " Say so in the brief.")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        _seen_thread(conn, run, thread_id)
+        shown_by = _number(given, "shown_by")
+        _seen_item(conn, run, shown_by)
+        for n, claim in enumerate(claims, start=1):
+            try:
+                text = _source_text(conn, run, claim["source"])
+            except Refused as refused:
+                run.quote_refusals[thread_id] = refusals + 1
+                raise Refused(f"Claim {n}: {refused}") from None
+            if uniform(claim["quote"]) not in uniform(text):
+                run.quote_refusals[thread_id] = refusals + 1
+                raise Refused(f"Claim {n}: its quote is not in its source, word for word. Quote the source as it"
+                              " is written, or drop the claim.")
+        held = _holdings(conn, run)
+        for company in companies:
+            company["holding"] = company["ticker"].upper() in held
+        try:
+            reading_id = conn.execute(
+                "INSERT INTO reading (thread_id, run_id, agent, what_changed, shown_by, chain_link, companies, claims,"
+                " objection, confidence, not_known, alert, alert_why, written_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (thread_id, run.id, agent, fields["what_changed"], shown_by, fields["chain_link"], _json(companies),
+                 _json(claims), fields["objection"], confidence, fields["not_known"], given["alert"],
+                 fields["alert_why"], datetime.now(timezone.utc)),
+            ).fetchone()["id"]
+        except psycopg.errors.UniqueViolation:
+            raise Refused(f"Thread {thread_id} has its reading for this run already.") from None
+    return Answer(_json({"reading": reading_id, "companies": companies}))
+
+
+def _lines(given, name, key) -> list[dict]:
+    listed = given.get(name)
+    if not isinstance(listed, list):
+        raise Refused(f"{name} is missing. It is a list, empty when there is none.")
+    out = []
+    for entry in listed:
+        if not isinstance(entry, dict):
+            raise Refused(f"Each of {name} is {{{key}, line}}.")
+        out.append({key: _number(entry, key), "line": _text(entry, "line")})
+    return out
+
+
+def _write_brief(run, agent, given) -> Answer:
+    if agent != "lead":
+        raise Refused("Only the lead writes the brief.")
+    alerts, moved, closed = _lines(given, "alerts", "reading"), _lines(given, "moved", "thread"), _lines(given, "closed", "thread")
+    listed = given.get("instructions")
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        raise Refused("instructions is missing. It is a list of {item, what}, empty when no item carried any.")
+    instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
+    could_not = _text(given, "could_not")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        mine = {r["id"] for r in conn.execute("SELECT id FROM reading WHERE run_id = %s", (run.id,))}
+        for alert in alerts:
+            if alert["reading"] not in mine:
+                raise Refused(f"There is no reading {alert['reading']} of this run.")
+        for entry in moved + closed:
+            _seen_thread(conn, run, entry["thread"])
+        for entry in instructions:
+            _seen_item(conn, run, entry["item"])
+        try:
+            conn.execute(
+                "INSERT INTO brief (run_id, alerts, moved, closed, instructions, could_not, written_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (run.id, _json(alerts), _json(moved), _json(closed), _json(instructions), could_not,
+                 datetime.now(timezone.utc)),
+            )
+        except psycopg.errors.UniqueViolation:
+            raise Refused("This run has its brief already.") from None
+    return Answer(_json({"brief": run.id, "alerts": len(alerts), "moved": len(moved), "closed": len(closed)}))
 
 
 TOOLS = {
     "query": _query,
+    "read_item": _read_item,
+    "thread": _thread,
+    "write_reading": _write_reading,
+    "write_brief": _write_brief,
 }
 
 

@@ -5,7 +5,7 @@ goes at a time, under a lock, so the agent's role never sees another run's views
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 import psycopg
@@ -42,6 +42,8 @@ class Run:
     agents: dict
     agent_dsn: str
     _lock: psycopg.Connection
+    # Quote refusals so far, by thread. A thread with as many as the setting gets no reading today.
+    quote_refusals: dict = field(default_factory=dict)
 
     def close(self) -> None:
         """Drop the run's views, stop the agent's role logging in, and let the next run start."""
