@@ -1,14 +1,18 @@
 """The X connector, against made-up answers in the shape of the X API v2."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlencode
 
+import psycopg
 import pytest
+from psycopg.rows import dict_row
 
+from labrador.cases import period_pairs
 from labrador.connectors import x
-from labrador.run import CantPoll, run
+from labrador.evaluate import report
+from labrador.run import CantPoll, run, x_money
 from labrador.settings import Settings
 from tests.made_up import NOON, UTC, Clock, Net, add_case, add_channel, count, keys, one, polls
 
@@ -653,17 +657,17 @@ def test_what_a_poll_for_a_case_paid_counts_against_the_budget_for_first_polls_a
 CASE_START, CASE_END = datetime(2026, 10, 5, tzinfo=UTC), datetime(2026, 10, 12, 14, 30, tzinfo=UTC)
 
 
-def search_address(size=100, token=None, end="2026-10-12T14:30:01Z"):
+def search_address(size=100, token=None, end="2026-10-12T14:30:01Z", handle="LabOne"):
     """One page of X's full-archive search for LabOne's posts in the case's window. X's end is
     exclusive, so it is a second after the window's end."""
     address = (
-        f"{API}/tweets/search/all?query=from:LabOne%20-is:retweet%20-is:reply"
+        f"{API}/tweets/search/all?query=from:{handle}%20-is:retweet%20-is:reply"
         f"&start_time=2026-10-05T00:00:00Z&end_time={end}&max_results={size}&tweet.fields={POST_FIELDS}"
     )
     return address + (f"&next_token={token}" if token else "")
 
 
-def search(net, pages, size=100):
+def search(net, pages, size=100, **where):
     """X's answers to the search, a page at a time, newest first. Each page but the last points to the next."""
     for n, posts in enumerate(pages):
         meta = {"result_count": len(posts)}
@@ -671,7 +675,8 @@ def search(net, pages, size=100):
             meta |= {"newest_id": posts[0]["id"], "oldest_id": posts[-1]["id"]}
         if n + 1 < len(pages):
             meta["next_token"] = f"search{n + 2}token"
-        put(net, search_address(size, f"search{n + 1}token" if n else None), {"data": posts, "meta": meta} if posts else {"meta": meta})
+        answer = {"data": posts, "meta": meta} if posts else {"meta": meta}
+        put(net, search_address(size, f"search{n + 1}token" if n else None, **where), answer)
 
 
 def quoting(post_id, created_at, text, **more):
@@ -805,6 +810,124 @@ def test_in_cases_mode_a_pair_on_x_that_the_money_cut_short_goes_on_from_where_i
     clock.forward(hours=1)
     run(dsn, raised, transport=net.transport, clock=clock, started_by="timer")
     assert len(net.requests) == 2
+
+
+# Step 3's periods. Each is whole days, UTC, so X's end is the first moment of the day after the last.
+PERIOD = (date(2026, 10, 5), date(2026, 10, 12))
+PERIOD_END = "2026-10-13T00:00:00Z"
+# A run of the cases reads them, from a budget of their own: none is left for first polls.
+PERIODS_ON = X_ON.model_copy(
+    update={"run_polls": "cases", "periods": [PERIOD], "x_periods_budget_usd": 1, "x_first_poll_budget_usd": 0}
+)
+
+
+def period_states(dsn, settings=PERIODS_ON):
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        return [(pair.period, pair.channel["address"], pair.state, pair.why) for pair in period_pairs(conn, settings)]
+
+
+def test_a_run_of_the_cases_reads_each_x_account_over_each_period_once_and_a_listed_company_not_at_all(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    remembered = {"user_id": LAB["id"], "last_post_id": "1862000000000000400"}
+    db.execute("UPDATE channel SET last_polled_at = %s, last_ok_at = %s, memory = %s WHERE id = %s",
+               (NOON, NOON, json.dumps(remembered), channel))
+    # A listed company's account is followed for step 3's cases, and its pairs are theirs.
+    shop = add_channel(db, "x", "ShopOne", org="Shop One")
+    db.execute("UPDATE org SET kind = 'company' WHERE name = 'Shop One'")
+    found_on_x(db, shop)
+    last = quoting("2110900000000000100", "2026-10-12T23:59:59.000Z", "Late on the last day.")
+    first = quoting("2110000000000000100", "2026-10-05T00:00:00.000Z", "A start of the week.")
+    search(net := Net(), [[last], [first]], end=PERIOD_END)
+    clock = Clock(NOON)
+
+    run(dsn, PERIODS_ON, transport=net.transport, clock=clock, started_by="timer")
+
+    assert net.requests == [search_address(end=PERIOD_END), search_address(token="search2token", end=PERIOD_END)]
+    assert keys(db) == ["x:post:2110000000000000100", "x:post:2110900000000000100"]
+    # Its row says it read the whole period for the periods, and no case.
+    row = one(db, 'SELECT channel_id, case_id, for_period, case_from, case_until, cost FROM "fetch"')
+    assert row == {
+        "channel_id": channel, "case_id": None, "for_period": True, "case_from": datetime(2026, 10, 5, tzinfo=UTC),
+        "case_until": datetime(2026, 10, 13, tzinfo=UTC) - timedelta(microseconds=1), "cost": Decimal("0.010"),
+    }
+    # What it stored was found on a first poll, and the channel is as its regular polls left it.
+    assert {s["first_poll"] for s in db.execute("SELECT first_poll FROM sighting")} == {True}
+    assert one(db, "SELECT last_polled_at, memory FROM channel WHERE id = %s", channel) == {
+        "last_polled_at": NOON, "memory": remembered,
+    }
+    assert period_states(dsn) == [(PERIOD, "LabOne", "done", None)]
+
+    # The pair is done, and the next run asks X nothing.
+    clock.forward(hours=1)
+    run(dsn, PERIODS_ON, transport=net.transport, clock=clock, started_by="timer")
+    assert (len(net.requests), count(db, "fetch")) == (2, 1)
+    # A regular run reads no period, also one that grew.
+    run(dsn, PERIODS_ON.model_copy(update={"run_polls": "regular", "periods": [(date(2026, 10, 1), PERIOD[1])]}),
+        transport=net.transport, clock=clock, started_by="timer")
+    assert (len(net.requests), count(db, "fetch")) == (2, 1)
+
+
+def test_the_periods_pay_from_their_own_budget_read_the_busiest_account_last_and_go_on_where_the_money_stopped(db, dsn):
+    # BusyOne holds a post already and LabOne none, so LabOne is read first, though BusyOne came first.
+    busy = add_channel(db, "x", "BusyOne", org="Busy One")
+    found_on_x(db, busy)
+    held = db.execute("INSERT INTO item (key, address, first_seen_at, record) VALUES"
+                      " ('x:post:1', 'https://x.com/BusyOne/status/1', %s, '{}') RETURNING id", (NOON,)).fetchone()["id"]
+    db.execute("INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (%s, %s, %s, false)", (held, busy, NOON))
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    # $0.11 pays for LabOne's two posts, a page that may hold 22, and then for one page of BusyOne's
+    # 20 newest. The budget for first polls is left whole.
+    budget = PERIODS_ON.model_copy(update={"x_periods_budget_usd": 0.11, "x_first_poll_budget_usd": 0.5})
+    net = Net()
+    search(net, [[quoting("2110900000000000100", "2026-10-12T09:00:00.000Z", "Lab One's post."),
+                  quoting("2110000000000000100", "2026-10-05T09:00:00.000Z", "Lab One's first.")]],
+           size=22, end=PERIOD_END)
+    busy_posts = [post(f"21105500000000002{n:02}", f"2026-10-11T{n:02}:00:00.000Z", f"Busy post {n}.", "1600000000000000001")
+                  for n in range(20, 0, -1)]
+    older = post("2110200000000000200", "2026-10-08T08:00:00.000Z", "Busy and older.", "1600000000000000001")
+    search(net, [busy_posts, [older]], size=20, end=PERIOD_END, handle="BusyOne")
+    clock = Clock(NOON)
+
+    run(dsn, budget, transport=net.transport, clock=clock, started_by="timer")
+
+    assert net.requests == [search_address(size=22, end=PERIOD_END),
+                            search_address(size=20, end=PERIOD_END, handle="BusyOne")]
+    assert count(db, "item") == 1 + 2 + 20
+    # BusyOne's row says it read back from the period's end to the oldest post it reached.
+    row = one(db, 'SELECT case_from, cost, error FROM "fetch" WHERE channel_id = %s', busy)
+    assert row == {"case_from": datetime(2026, 10, 11, 1, tzinfo=UTC), "cost": Decimal("0.10"),
+                   "error": "The money for the periods ran out after 20 posts. What was read is kept."}
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        purses = x_money(conn, budget, clock.now())
+    assert (purses[True].left, purses["periods"].left) == (Decimal("0.5"), Decimal("0"))
+    assert period_states(dsn, budget) == [
+        (PERIOD, "LabOne", "done", None),
+        (PERIOD, "BusyOne", "waiting", "X's money ran out, and its polls have read back to 2026-10-11 01:00 UTC"),
+    ]
+    text = report(dsn, budget, clock=clock, transport=net.transport).splitlines()
+    at = text.index("X over the periods, each account read once over each: 1 of 2 pairs done. $0.11 of $0.11 spent.")
+    assert text[at + 1:at + 3] == [
+        "  2026-10-05 to 2026-10-12: 1 of 2.",
+        "    x BusyOne: waiting, X's money ran out, and its polls have read back to 2026-10-11 01:00 UTC.",
+    ]
+    # The periods open no problem when their money runs out: the pair says why it waits.
+    assert count(db, "problem") == 0
+
+    # With no money left, the next run asks nothing and writes no poll.
+    clock.forward(hours=1)
+    run(dsn, budget, transport=net.transport, clock=clock, started_by="timer")
+    assert (len(net.requests), count(db, "fetch")) == (2, 2)
+
+    # With the budget raised, the next run reads the rest, from the period's start to the oldest post it read.
+    rest = search_address(end="2026-10-11T01:00:01Z", handle="BusyOne")
+    put(net, rest, {"data": [busy_posts[-1], older], "meta": {"result_count": 2}})
+    raised = budget.model_copy(update={"x_periods_budget_usd": 1})
+    clock.forward(hours=1)
+    run(dsn, raised, transport=net.transport, clock=clock, started_by="timer")
+    assert net.requests[2:] == [rest]
+    assert count(db, "item") == 1 + 2 + 21
+    assert {state for _, _, state, _ in period_states(dsn, raised)} == {"done"}
 
 
 def test_a_time_goes_to_x_in_utc_whatever_zone_it_was_read_in():

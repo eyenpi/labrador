@@ -19,3 +19,8 @@ jev_daily_cap = 15000
 # Step 3. The first runs, on 28 September and its three repeats, may spend $10 in all: Ali's call of
 # 1 December 2026. So each of the four may spend a quarter of it.
 day_budget_usd = 2.5
+
+# Step 3's two periods. A run of the cases reads each X account over each of them once, within the $20
+# Ali gave for it on 1 December 2026, apart from the budget for first polls.
+periods = [[2026-08-27, 2026-10-02], [2026-10-19, 2026-11-23]]
+x_periods_budget_usd = 20

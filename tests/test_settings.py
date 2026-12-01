@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -171,7 +172,17 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "jev_daily_cap": 15000,
         # Ali's $10 for the four first runs of step 3, on 28 September and its three repeats.
         "day_budget_usd": 2.5,
+        # Step 3's two periods, and the $20 Ali gave on 1 December 2026 to read X's accounts over them.
+        "periods": [(date(2026, 8, 27), date(2026, 10, 2)), (date(2026, 10, 19), date(2026, 11, 23))],
+        "x_periods_budget_usd": 20,
     }
+
+
+def test_a_period_that_ends_before_it_starts_is_refused(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text("periods = [[2026-10-02, 2026-08-27]]\n")
+    with pytest.raises(ValueError, match="ends before it starts"):
+        load(f)
 
 
 def test_one_line_in_a_file_changes_one_setting(tmp_path):

@@ -79,9 +79,11 @@ class OutOfMoney(Exception):
 class Purse:
     """The money a paid connector may still spend in this run. One poll at a time spends from it."""
 
-    def __init__(self, limit: Decimal, spent: Decimal):
+    def __init__(self, limit: Decimal, spent: Decimal, name: str = "The money"):
         self.limit = limit
         self.left = limit - spent
+        # What the money is, as a poll's note names it.
+        self.name = name
         # Whether a poll stopped because the money left could not pay for its next request.
         self.ran_out = False
         self._lock = threading.Lock()

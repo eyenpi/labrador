@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from labrador import problems
-from labrador.cases import TIMED, WAITING, Window, not_stored_yet, pairs, why_not_read, window_of
+from labrador.cases import TIMED, WAITING, Window, not_stored_yet, pairs, period_pairs, why_not_read, window_of
 from labrador.clock import Clock, utc_day, waited
 from labrador.connectors import CONNECTORS
 from labrador.connectors.x import handle_and_id, id_time
@@ -32,6 +32,9 @@ X_MONEY = 1_260_612
 # X is the one source that costs money. A first poll pays from the budget for first polls,
 # and every other poll from the cap of the day. Each opens its own problem when it runs out.
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
+# The purse of the reads over step 3's periods, which pay from a budget of their own. When it runs
+# out it opens no problem: each pair that waits says why.
+PERIODS = "periods"
 
 
 def _lookups(conn, addresses, on, most) -> dict[int, list[str]]:
@@ -118,7 +121,9 @@ def run(
 
     When the setting run_polls is cases, a run polls no channel the regular way. It makes a poll
     for a case for each pair of a case and a channel that waits and is due, through the same code,
-    until the pair is done: see cases.pairs. With every, each pair that waits, due or not.
+    until the pair is done: see cases.pairs. With every, each pair that waits, due or not. It reads
+    each pair of a period and an X account the same way, from the budget of the periods: see
+    cases.period_pairs. Those polls run one after another, in the order of their pairs.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -158,8 +163,9 @@ def run(
             asks = [(number, {}) for number in only]
         elif settings.run_polls == "cases":
             asks = [
-                (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until})
-                for pair in pairs(conn, settings)
+                (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until,
+                                      "for_period": pair.period is not None})
+                for pair in pairs(conn, settings) + period_pairs(conn, settings)
                 if pair.state == WAITING and (every or _pair_due(pair, clock.now(), settings))
             ]
         now = clock.now()
@@ -203,13 +209,16 @@ def run(
             x_purses = x_money(conn, settings, now)
         # The connectors whose key was refused in this run, and a lock so one poll says so.
         refused, saying_so = set(), threading.Lock()
+        def poll(channel, how):
+            _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, **how)
+
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
-            polls = [
-                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, **how)
-                for channel, how in jobs
-            ]
-            for poll in polls:
-                poll.result()
+            polls = [pool.submit(poll, channel, how) for channel, how in jobs if not how.get("for_period")]
+            # The polls for the periods share one purse, so they run in their pairs' order: the busiest account last.
+            in_order = [job for job in jobs if job[1].get("for_period")]
+            polls.append(pool.submit(lambda: [poll(channel, how) for channel, how in in_order]))
+            for each in polls:
+                each.result()
         conn.execute("SET TIME ZONE 'UTC'")
         # A poll for a case and a lookup by hand open and close no problem. A run of the cases does,
         # as the regular runs do: it is the timer's own work.
@@ -230,20 +239,21 @@ def run(
 
 
 def x_money(conn, settings, now) -> dict[bool, Purse]:
-    """What X may still spend now, by whether a poll is a first poll.
+    """What X may still spend now, by whether a poll is a first poll, and for the periods.
 
     A poll was a first poll when its channel had no regular poll that worked before it. A poll
     for a case is a first poll too, whenever it runs. Every other poll, and the deletion
     service's look-ups of held posts, pay from the cap of the day. The day is the UTC day,
-    which is also the day X counts in.
+    which is also the day X counts in. The polls for the periods pay from their own budget alone.
     """
     day = utc_day(now)
     spent = conn.execute(
-        "SELECT coalesce(sum(f.cost) FILTER (WHERE f.case_from IS NOT NULL"
-        "                                     OR f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
+        "SELECT coalesce(sum(f.cost) FILTER (WHERE NOT f.for_period AND (f.case_from IS NOT NULL"
+        "                                     OR f.started_at <= coalesce(w.first_ok, 'infinity'))), 0) AS first,"
         "       coalesce(sum(f.cost) FILTER (WHERE f.case_from IS NULL AND f.started_at > w.first_ok"
         "                                     AND f.started_at >= %s), 0)"
-        "       + (SELECT coalesce(sum(cost), 0) FROM x_lookup WHERE at >= %s) AS day"
+        "       + (SELECT coalesce(sum(cost), 0) FROM x_lookup WHERE at >= %s) AS day,"
+        "       coalesce(sum(f.cost) FILTER (WHERE f.for_period), 0) AS periods"
         ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id'
         ' LEFT JOIN (SELECT channel_id, min(started_at) AS first_ok FROM "fetch" WHERE status = %s'
         "            AND case_from IS NULL GROUP BY channel_id) w USING (channel_id)"
@@ -251,8 +261,9 @@ def x_money(conn, settings, now) -> dict[bool, Purse]:
         (day, day, "ok"),
     ).fetchone()
     return {
-        True: Purse(usd(settings.x_first_poll_budget_usd), spent["first"]),
-        False: Purse(usd(settings.x_daily_cap_usd), spent["day"]),
+        True: Purse(usd(settings.x_first_poll_budget_usd), spent["first"], "The money for first polls"),
+        False: Purse(usd(settings.x_daily_cap_usd), spent["day"], "The day's cap"),
+        PERIODS: Purse(usd(settings.x_periods_budget_usd), spent["periods"], "The money for the periods"),
     }
 
 
@@ -323,13 +334,15 @@ def _only_the_window(conn, result: Result, window: Window) -> None:
 
 
 def _poll(
-    dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window=None, ids=None, case=None, until=None
+    dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window=None, ids=None, case=None, until=None,
+    for_period=False,
 ) -> None:
     """One poll of one channel: all its requests first, then one short transaction.
 
     With window, it is a poll for the case numbered case: a first poll that starts where the
-    case's window starts, reads to until, and takes only what lies inside the window. With ids,
-    it is a lookup of those posts on X.
+    case's window starts, reads to until, and takes only what lies inside the window. With
+    for_period it is such a poll for a period, paid from the periods' purse. With ids, it is a
+    lookup of those posts on X.
     """
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
@@ -341,7 +354,7 @@ def _poll(
     case_from = window.start if for_a_case else min(map(id_time, ids)) if looking_up else None
     first = for_a_case or looking_up or channel["last_ok_at"] is None
     # A paid poll spends from its purse alone, from its first request to its write.
-    purse = x_purses[first] if channel["connector"] == "x" else None
+    purse = x_purses[PERIODS if for_period else first] if channel["connector"] == "x" else None
     # How far back a first poll reaches. X has a reach of its own.
     reach = settings.x_first_poll_days if channel["connector"] == "x" else settings.first_poll_days
     # A request may go only to the channel's own host and the connector's short list.
@@ -411,6 +424,7 @@ def _poll(
                         case_from=case_from,
                         case=case,
                         until=until,
+                        for_period=for_period,
                     )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
@@ -435,13 +449,17 @@ def _poll(
         # A poll for a case that X's money cut short read back only to the oldest post it reached.
         read_from = result.reached or case_from
         try:
-            new = _write(conn, channel, result, started, clock.now(), first, settings, read_from, looking_up, case, until)
+            new = _write(
+                conn, channel, result, started, clock.now(), first, settings, read_from, looking_up, case, until, for_period
+            )
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
             # So what the channel remembers stays as it was, and the next poll reads the same
             # things again. Only the cost is kept: a paid source was paid all the same.
             result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from, looking_up, case, until)
+            new = _write(
+                conn, channel, result, started, clock.now(), first, settings, case_from, looking_up, case, until, for_period
+            )
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -453,14 +471,15 @@ def _poll(
 
 
 def _write_refused(
-    conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None, case=None, until=None
+    conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None, case=None, until=None,
+    for_period=False,
 ):
     """A refused key is the connector's problem. The channel's own count is left alone."""
     with conn.transaction():
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost, case_from, case_id, case_until)'
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (channel["id"], started, ended, "refused", error, cost, case_from, case, until),
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost, case_from, case_id, case_until,'
+            " for_period) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (channel["id"], started, ended, "refused", error, cost, case_from, case, until, for_period),
         )
         if not opens_problem:
             return
@@ -490,7 +509,7 @@ def _clean(value):
 
 def _write(
     conn, channel, result: Result, started, ended, first, settings, case_from=None, looked_up=False, case=None,
-    until=None,
+    until=None, for_period=False,
 ) -> int:
     """The items, the sightings and the poll's own row, in one short transaction.
 
@@ -538,8 +557,8 @@ def _write(
         )
         conn.execute(
             'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, cost, kept_page,'
-            " case_from, looked_up, case_id, case_until, left_later)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " case_from, looked_up, case_id, case_until, left_later, for_period)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 channel["id"],
                 started,
@@ -554,6 +573,7 @@ def _write(
                 case,
                 until,
                 result.left,
+                for_period,
             ),
         )
         if case_from:

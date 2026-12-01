@@ -115,7 +115,7 @@ def _search(poll: Poll, handle: str) -> Result:
     posts, failure, note, reached = [], None, None, None
     try:
         if not _read(poll, bill, page, posts, pause=poll.settings.x_search_pause_seconds):
-            note = f"The money for first polls ran out after {len(posts)} posts. What was read is kept."
+            note = f"{poll.purse.name} ran out after {len(posts)} posts. What was read is kept."
             # The search reads newest first, so it read back to its oldest post. The rest is still to read.
             reached = min((datetime.fromisoformat(one["created_at"]) for one in posts), default=poll.until)
     except Exception as error:

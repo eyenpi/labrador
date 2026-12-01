@@ -4,8 +4,8 @@ A case is a test with a known answer. A step that runs on a case is given the it
 channels published inside its window, and this says when an item counts as published.
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time, timedelta, timezone
 from itertools import takewhile
 
 from labrador.article import DAY_ZONES, as_read, as_written, stated
@@ -152,9 +152,11 @@ def why_not_read(channel, on) -> str | None:
 
 @dataclass
 class Pair:
-    """A case and one channel of its events, and how far the polls for the case have read the channel."""
+    """A case and one channel of its events, or a period and an X account: how far the polls for it
+    have read the channel over its window."""
 
-    case: int
+    # The case's number. None for a period's pair.
+    case: int | None
     channel: dict
     window: Window
     # DONE, WAITING or CANT.
@@ -169,6 +171,12 @@ class Pair:
     failures: int = 0
     left_in_a_row: int = 0
     last_at: datetime | None = None
+    # A period's first and last day. None for a case's pair.
+    period: tuple[date, date] | None = None
+
+
+# What a pair reads of its polls.
+POLLS = 'SELECT started_at, status, error, case_from, case_until, left_later FROM "fetch"'
 
 
 def pairs(conn, settings) -> list[Pair]:
@@ -201,40 +209,69 @@ def pairs(conn, settings) -> list[Pair]:
                 found.append(Pair(case["id"], channel, window, CANT, why))
                 continue
             polls = conn.execute(
-                'SELECT started_at, status, error, case_from, case_until, left_later FROM "fetch"'
-                " WHERE case_id = %s AND channel_id = %s ORDER BY started_at",
-                (case["id"], channel["id"]),
+                POLLS + " WHERE case_id = %s AND channel_id = %s ORDER BY started_at", (case["id"], channel["id"])
             ).fetchall()
-            # How far back from the window's end the polls that worked whole have read it, with no gap.
-            reached = window.end
-            whole = (p for p in polls if p["status"] == "ok" and not p["left_later"])
-            for poll in sorted(whole, key=lambda p: p["case_until"], reverse=True):
-                if poll["case_until"] < reached:
-                    break
-                reached = min(reached, poll["case_from"])
-            if reached <= window.start:
-                found.append(Pair(case["id"], channel, window, DONE))
-                continue
-            # A poll whose new things all failed is failed too, and it left them as well.
-            left = list(takewhile(lambda p: p["left_later"], reversed(polls)))
-            if (tries := _tries(left, settings)) >= settings.article_tries:
-                why = f"its last {tries} polls each left things to a later try, the last: {left[0]['error']}"
-                found.append(Pair(case["id"], channel, window, DONE, why))
-                continue
-            failed = list(takewhile(lambda p: p["status"] != "ok" and not p["left_later"], reversed(polls)))
-            if left:
-                why = f"its last poll left things to a later try: {left[0]['error']}"
-            elif failed:
-                why = f"its last poll failed: {failed[0]['error']}"
-            elif reached < window.end:
-                why = f"X's money ran out, and its polls have read back to {reached:%Y-%m-%d %H:%M UTC}"
-            elif polls:
-                why = "its window reaches further than its polls read"
-            else:
-                why = "not polled yet"
-            last = polls[-1]["started_at"] if polls else None
-            found.append(Pair(case["id"], channel, window, WAITING, why, reached, len(failed), len(left), last))
+            found.append(_judged(Pair(case["id"], channel, window, WAITING), polls, settings))
     return found
+
+
+def period_pairs(conn, settings) -> list[Pair]:
+    """Each pair of a period in the setting periods and an X account we follow, the busiest account last.
+
+    A pair is judged as a case's pair is, from the polls for the periods that read any of its
+    period: see pairs. So a period that grows is read only where it grew. A listed company's
+    account is left out, since step 3 follows it for its cases. The accounts that hold the fewest
+    posts come first, so when the money runs short the busiest account is the one that waits.
+    """
+    channels = conn.execute(
+        "SELECT c.id, c.connector, c.via, c.address, c.paused, c.memory FROM channel c"
+        " LEFT JOIN org o ON o.id = c.org_id WHERE c.connector = 'x' AND o.kind IS DISTINCT FROM 'company'"
+        " ORDER BY (SELECT count(*) FROM sighting s WHERE s.channel_id = c.id), c.id"
+    ).fetchall()
+    found = []
+    for channel in channels:
+        why = why_not_read(channel, settings.connectors_on)
+        polls = conn.execute(POLLS + " WHERE for_period AND channel_id = %s ORDER BY started_at", (channel["id"],)).fetchall()
+        for first, last in settings.periods:
+            start = datetime.combine(first, time(), timezone.utc)
+            window = Window(start, end_of_day(datetime.combine(last, time(), timezone.utc), True), zones=tuple(settings.day_zones))
+            if why:
+                found.append(Pair(None, channel, window, CANT, why, period=(first, last)))
+                continue
+            mine = [p for p in polls if p["case_from"] <= window.end and p["case_until"] >= window.start]
+            found.append(_judged(Pair(None, channel, window, WAITING, period=(first, last)), mine, settings))
+    return found
+
+
+def _judged(pair: Pair, polls, settings) -> Pair:
+    """The pair as its polls left it, oldest poll first: see pairs."""
+    window = pair.window
+    # How far back from the window's end the polls that worked whole have read it, with no gap.
+    reached = window.end
+    whole = (p for p in polls if p["status"] == "ok" and not p["left_later"])
+    for poll in sorted(whole, key=lambda p: p["case_until"], reverse=True):
+        if poll["case_until"] < reached:
+            break
+        reached = min(reached, poll["case_from"])
+    if reached <= window.start:
+        return replace(pair, state=DONE)
+    # A poll whose new things all failed is failed too, and it left them as well.
+    left = list(takewhile(lambda p: p["left_later"], reversed(polls)))
+    if (tries := _tries(left, settings)) >= settings.article_tries:
+        return replace(pair, state=DONE, why=f"its last {tries} polls each left things to a later try, the last: {left[0]['error']}")
+    failed = list(takewhile(lambda p: p["status"] != "ok" and not p["left_later"], reversed(polls)))
+    if left:
+        why = f"its last poll left things to a later try: {left[0]['error']}"
+    elif failed:
+        why = f"its last poll failed: {failed[0]['error']}"
+    elif reached < window.end:
+        why = f"X's money ran out, and its polls have read back to {reached:%Y-%m-%d %H:%M UTC}"
+    elif polls:
+        why = "its window reaches further than its polls read"
+    else:
+        why = "not polled yet"
+    last = polls[-1]["started_at"] if polls else None
+    return replace(pair, state=WAITING, why=why, until=reached, failures=len(failed), left_in_a_row=len(left), last_at=last)
 
 
 def _tries(left, settings) -> int:

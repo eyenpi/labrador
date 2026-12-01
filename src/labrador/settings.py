@@ -5,6 +5,7 @@ Keys and passwords are not settings and are never in these files.
 """
 
 import tomllib
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -46,6 +47,10 @@ class Settings(_Strict):
     # need, a poll for a case for each pair of a case and a channel of its events, until the pair is
     # done, and no channel the regular way.
     run_polls: Literal["regular", "cases"] = "regular"
+    # The past periods step 3 simulates, each its first and its last day, whole days in UTC. A run of
+    # the cases also reads each X account over each period once, by full-archive search, from the budget
+    # x_periods_budget_usd: see cases.period_pairs.
+    periods: list[tuple[date, date]] = []
     # X costs money, so it is on only where a settings file turns it on, with its budgets.
     connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30
@@ -87,6 +92,8 @@ class Settings(_Strict):
     service_restart_seconds: int = Field(30, ge=1)
     x_first_poll_budget_usd: float = 50
     x_daily_cap_usd: float = 2
+    # What the reads of X over the periods may spend in all, apart from the budget for first polls.
+    x_periods_budget_usd: float = Field(0, ge=0)
     # X's prices for reading, from its pricing page, docs.x.com/x-api/getting-started/pricing,
     # read on 2026-11-29. A read is charged for each post and each user in the answer, and a
     # thing asked for again in the same UTC day is not charged again.
@@ -275,6 +282,14 @@ class Settings(_Strict):
         for zone in zones:
             ZoneInfo(zone)
         return zones
+
+    @field_validator("periods")
+    @classmethod
+    def a_period_ends_on_or_after_its_first_day(cls, periods):
+        for first, last in periods:
+            if last < first:
+                raise ValueError(f"the period {first} to {last} ends before it starts")
+        return periods
 
     @model_validator(mode="after")
     def a_run_is_not_late_before_the_next_one_starts(self):

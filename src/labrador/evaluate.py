@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from labrador.article import as_read
-from labrador.cases import DONE, TIMED, Pair, Window, given_by, item_time, pairs, window_of
+from labrador.cases import DONE, TIMED, Pair, Window, given_by, item_time, pairs, period_pairs, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.connectors.x import POST_KEY
@@ -56,6 +56,7 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
             _parsed(conn, settings),
             _runs(conn, settings, now),
             _x_spend(conn),
+            *([periods] if (periods := _periods(conn, settings)) else []),
             *case_blocks,
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
@@ -809,6 +810,27 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
             CaseView(case, window, event_lines, in_window, mine, on_source, ready, can_run, f"{opens} to {closes}", must, block)
         )
     return views, facts
+
+
+def _periods(conn, settings) -> list[str]:
+    """How far the reads of X over step 3's periods have got, and the pairs not done or given up. Nothing
+    when there is no period."""
+    if not settings.periods:
+        return []
+    found = period_pairs(conn, settings)
+    spent = conn.execute('SELECT coalesce(sum(cost), 0) AS usd FROM "fetch" WHERE for_period').fetchone()["usd"]
+    lines = [
+        f"X over the periods, each account read once over each: {sum(p.state == DONE for p in found)} of"
+        f" {len(found)} pairs done. ${spent:.2f} of ${settings.x_periods_budget_usd:.2f} spent."
+    ]
+    for period in settings.periods:
+        mine = [pair for pair in found if pair.period == period]
+        lines.append(f"  {period[0]} to {period[1]}: {sum(p.state == DONE for p in mine)} of {len(mine)}.")
+        lines += [
+            f"    {pair.channel['connector']} {pair.channel['address']}: {pair.state}, {pair.why}."
+            for pair in mine if pair.why
+        ]
+    return lines
 
 
 def _x_spend(conn) -> list[str]:
