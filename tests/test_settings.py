@@ -58,6 +58,20 @@ FILTER_DEFAULTS = {
     "label_second": 40,
 }
 
+# The labels' own settings, which the page does not list: Anthropic's models and prices read on 1 December 2026.
+LABEL_DEFAULTS = {
+    "label_model": "claude-opus-5-5",
+    "label_second_model": "claude-sonnet-5-5",
+    "label_prices_usd": {"claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10]},
+    "label_batch_share": 0.5,
+    "label_cache_read_share": 0.1,
+}
+
+
+def test_the_labels_use_the_models_the_page_names_at_their_prices():
+    got = Settings().model_dump()
+    assert {name: got[name] for name in LABEL_DEFAULTS} == LABEL_DEFAULTS
+
 
 def test_the_filter_defaults_are_the_numbers_on_its_page():
     got = Settings().model_dump()
