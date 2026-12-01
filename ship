@@ -7,6 +7,12 @@
 # unless prod then says it runs that commit, and it prints prod's status.
 set -euo pipefail
 cd "$(dirname "$0")"
+# How many of GitHub's latest runs are read, how many times and how many seconds apart it is
+# asked for the new run, and how often the run is watched, in seconds.
+runs_read=${LABRADOR_SHIP_RUNS:-20}
+tries=${LABRADOR_SHIP_TRIES:-30}
+every=${LABRADOR_SHIP_EVERY:-2}
+watch_every=${LABRADOR_SHIP_WATCH:-10}
 
 commit=${1:-}
 if [ -z "$commit" ]; then
@@ -20,7 +26,7 @@ fi
 
 # The runs that ship this commit already, so the new one can be told apart. Each is named after it.
 runs() {
-    gh run list --workflow ship.yml --limit 20 --json databaseId,displayTitle \
+    gh run list --workflow ship.yml --limit "$runs_read" --json databaseId,displayTitle \
         --jq ".[] | select(.displayTitle == \"ship $commit\") | .databaseId"
 }
 before=$(runs)
@@ -29,13 +35,13 @@ echo "Shipping $commit to prod."
 gh workflow run ship.yml --ref main -f "commit=$commit"
 # Wait until GitHub lists the new run.
 run=""
-for _ in $(seq 30); do
+for _ in $(seq "$tries"); do
     run=$(runs | grep -vxF -e "${before:-none}" | head -1 || true)
     [ -n "$run" ] && break
-    sleep 2
+    sleep "$every"
 done
 [ -n "$run" ] || { echo "ship: GitHub did not start the run" >&2; exit 1; }
-gh run watch "$run" --exit-status --interval 10 >/dev/null || {
+gh run watch "$run" --exit-status --interval "$watch_every" >/dev/null || {
     echo "ship: the run failed. Its log: gh run view $run --log-failed" >&2
     exit 1
 }

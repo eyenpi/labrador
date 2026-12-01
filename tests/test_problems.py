@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from labrador.register import pause, resume
 from labrador.run import run
 from labrador.settings import Settings
-from tests.made_up import FEED, NOON, ONE_TRY, UTC, Clock, Net, add_case, add_channel, add_web_channel, count, lab, one, post
+from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, UTC, Clock, Net, add_case, add_channel, add_web_channel, count, lab, one, post
 
 
 def hourly_runs(dsn, net, clock, hours, settings=ONE_TRY):
@@ -472,13 +472,12 @@ def test_a_site_read_every_hour_is_not_quiet_over_a_weekend(db, dsn):
         post(net, f"/news/often-{n}", f"Often {n}", NOON - timedelta(days=2, hours=12 + 4 * n)) for n in range(60)
     ]
     lab(net, *entries)
-    hourly = Settings(retry_waits_seconds=[], read_every_days={"web": 1 / 24})
 
-    run(dsn, hourly, transport=net.transport, clock=Clock(NOON))
+    run(dsn, HOURLY, transport=net.transport, clock=Clock(NOON))
     assert quiet_problems(db) == []
 
     # Three days and a half with nothing is more than three days.
     clock = Clock(NOON)
     clock.forward(days=1)
-    run(dsn, hourly, transport=net.transport, clock=clock)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
     assert len(quiet_problems(db)) == 1

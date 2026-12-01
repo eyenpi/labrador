@@ -196,6 +196,8 @@ def atom_entry(link, title, published=None, updated=None):
 
 # No tries inside a run, so each poll asks for an address once.
 ONE_TRY = Settings(retry_waits_seconds=[])
+# The same, with web articles read every hour, as on prod.
+HOURLY = Settings(retry_waits_seconds=[], read_every_days={"web": 1 / 24})
 
 
 def keys(db):

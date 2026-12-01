@@ -126,7 +126,8 @@ def main(argv=None) -> int:
         print("\n".join(register.channels(dsn)))
     elif args.command == "migrate":
         # The settings are read first. A file this version refuses stops it before the tables
-        # change, so a ship of a bad setting leaves the old version running on its own tables.
+        # change, so the old version still runs on its own tables. The deploy reads them before
+        # this too; this holds for every other migrate, such as the copy's into dev.
         try:
             _settings()
         except (KeyError, OSError, ValueError) as error:

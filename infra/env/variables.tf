@@ -30,7 +30,7 @@ variable "db_type" {
 }
 
 variable "db_version" {
-  description = "The major version of PostgreSQL. check uses the same one."
+  description = "The major version of PostgreSQL. check, deploy/dump-on-server.sh and deploy/restore-on-server.sh use the same one."
   type        = string
   default     = "17"
 }

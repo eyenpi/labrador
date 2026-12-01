@@ -5,6 +5,8 @@
 #   restore-on-server.sh <prod's bucket>
 set -euo pipefail
 bucket=$1
+# The tools of the database's major version, var.db_version in infra/env.
+postgres=postgres:17-alpine
 . /etc/labrador/server
 if [ "$ENV" != dev ]; then
     echo "This replaces a database's data. It runs on dev only." >&2
@@ -20,16 +22,15 @@ url=$(aws ssm get-parameter --region "$REGION" --name "/labrador/$ENV/DATABASE_U
 dump=$(mktemp -p /var/tmp labrador-copy.XXXXXX)
 trap 'rm -f "$dump"' EXIT
 aws s3 cp --region "$REGION" --only-show-errors "s3://$bucket/copy/prod.dump" "$dump"
-docker run --rm --log-driver none --volume "$dump:/copy.dump:ro" postgres:17-alpine \
+docker run --rm --log-driver none --volume "$dump:/copy.dump:ro" "$postgres" \
     pg_restore --file /dev/null /copy.dump
 
 # Nothing may use the database while its data is replaced: no run, no status page, no deletion
 # service. They start again however this ends, and the timer starts a run on dev's version at once.
 again() {
     systemctl start labrador-status.service labrador-deletions.service || true
-    every=$(labrador setting run_every_hours || echo 1)
-    touch --date "@$(($(date +%s) - $(awk -v hours="$every" 'BEGIN { printf "%d", hours * 2 * 3600 }')))" \
-        /var/lib/systemd/timers/stamp-labrador-fetch.timer
+    # The timer runs at least once a day, so a stamp two days old has missed a time.
+    touch --date "2 days ago" /var/lib/systemd/timers/stamp-labrador-fetch.timer
     systemctl start labrador-fetch.timer
     rm -f "$dump"
 }
@@ -39,7 +40,7 @@ systemctl stop labrador-fetch.timer labrador-fetch.service labrador-status.servi
 
 # The tables are dropped whole and made again from the copy, so a table that only dev's newer
 # version has is made again, empty, by its migration below.
-PGURL=$url docker run --rm --log-driver none --env PGURL --volume "$dump:/copy.dump:ro" postgres:17-alpine sh -c \
+PGURL=$url docker run --rm --log-driver none --env PGURL --volume "$dump:/copy.dump:ro" "$postgres" sh -c \
     'psql "$PGURL" -X -q -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE" -c "CREATE SCHEMA public" \
      && pg_restore --no-owner --no-acl --exit-on-error --dbname "$PGURL" /copy.dump'
 labrador migrate

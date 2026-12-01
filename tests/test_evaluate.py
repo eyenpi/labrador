@@ -8,7 +8,7 @@ from labrador.evaluate import report
 from labrador.run import run
 from labrador.seed import cases, known
 from labrador.settings import ReadEvery, Settings
-from tests.made_up import FEED, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
+from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
 
 
 def section(text, title):
@@ -804,19 +804,18 @@ def test_an_article_stored_a_day_after_it_failed_is_not_counted_as_a_second_find
     net, clock = Net(), Clock(NOON)
     fine = post(net, "/news/fine", "A fine post", "Sat, 28 Nov 2026 09:00:00 GMT")
     lab(net, fine)
-    hourly = Settings(retry_waits_seconds=[], read_every_days=ReadEvery(web=1 / 24))
-    run(dsn, hourly, transport=net.transport, clock=clock)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
     office = post(net, "/news/office", "Lab One opens an office", "Sun, 29 Nov 2026 12:30:00 GMT")
     net.put("https://lab.example/news/office", status=500)
     lab(net, office, fine)
     for _ in range(24):
         clock.forward(hours=1)
-        run(dsn, hourly, transport=net.transport, clock=clock)
+        run(dsn, HOURLY, transport=net.transport, clock=clock)
     post(net, "/news/office", "Lab One opens an office", "Sun, 29 Nov 2026 12:30:00 GMT")
     clock.forward(hours=1)
-    run(dsn, hourly, transport=net.transport, clock=clock)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
     assert count(db, "item") == 2
 
-    lines = section(report(dsn, hourly, clock=clock, transport=net.transport), "Items added by a second poll")
+    lines = section(report(dsn, HOURLY, clock=clock, transport=net.transport), "Items added by a second poll")
     assert lines[0] == "Items added by a second poll of the same window: 0"
     assert any("news/office" in line and "Its note: 1 article waits for its next try" in line for line in lines)

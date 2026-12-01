@@ -1,7 +1,6 @@
 """One run of fetch."""
 
 import logging
-import math
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +14,7 @@ from psycopg.types.json import Jsonb
 
 from labrador import problems
 from labrador.cases import TIMED, Window, not_stored_yet, window_of
-from labrador.clock import Clock, utc_day
+from labrador.clock import Clock, utc_day, waited
 from labrador.connectors import CONNECTORS
 from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
 from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result, usd
@@ -256,13 +255,7 @@ def due(channel, now, settings) -> bool:
         wait = min(wait, longest)
     else:
         wait = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
-
-    # Waits are counted in runs of the timer, not in seconds. The timer never starts two
-    # runs at the same second of the hour, and a channel must not slip a run for that.
-    def timer_run(time):
-        return time.timestamp() // run_every.total_seconds()
-
-    return timer_run(now) - timer_run(last) >= math.ceil(wait / run_every)
+    return waited(last, now, wait, settings.run_every_hours)
 
 
 def _only_the_window(conn, result: Result, window: Window) -> None:
@@ -435,7 +428,13 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
     in case_from, stops there: its row says what it was, and the channel is left as it
     was, with its failures in a row and its own problems.
     """
-    failures = channel["failures"] + 1 if result.failed else channel["failures"] if result.untried else 0
+    # A poll that tried nothing leaves the count as it was.
+    if result.failed:
+        failures = channel["failures"] + 1
+    elif result.untried:
+        failures = channel["failures"]
+    else:
+        failures = 0
     with conn.transaction():
         new = 0
         # In the order of their keys, so two polls that store the same new things at
@@ -495,12 +494,10 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
                 channel["id"],
             ),
         )
-        if result.untried:
-            pass
-        elif not result.failed:
+        if not result.failed and not result.untried:
             problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
             problems.cleared(conn, problems.KEY_REFUSED, ended, connector=channel["connector"])
-        elif failures >= settings.failures_before_problem:
+        elif result.failed and failures >= settings.failures_before_problem:
             # The first of the failures in a row. This poll's own row is written already.
             first_failure = conn.execute(
                 'SELECT min(started_at) AS at FROM (SELECT started_at FROM "fetch"'

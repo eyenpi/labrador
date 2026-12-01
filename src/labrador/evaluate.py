@@ -193,14 +193,15 @@ def _known(conn, settings, now) -> list[str]:
             on = ", ".join(f"{sites[host] or 'none'} on {host}" for host in hosts)
             line = f"{name} Channels that are on: {on}."
             on_x = [key for key in keys if key.startswith(POST_KEY)]
-            if day and len(on_x) < len(keys):
-                where = "Older than" if day < window else "Inside"
-                line += f" {where} the first-poll window, which reaches back to {window} from the first poll made here."
-            if day and on_x and not x_window:
-                line += " X has not been polled here."
-            elif day and on_x:
-                where = "Older than" if day < x_window else "Inside"
-                line += f" {where} X's first poll, which reaches back to {x_window} from the first poll of X made here."
+            if day:
+                if len(on_x) < len(keys):
+                    where = "Older than" if day < window else "Inside"
+                    line += f" {where} the first-poll window, which reaches back to {window} from the first poll made here."
+                if on_x and not x_window:
+                    line += " X has not been polled here."
+                elif on_x:
+                    where = "Older than" if day < x_window else "Inside"
+                    line += f" {where} X's first poll, which reaches back to {x_window} from the first poll of X made here."
             missed.append(line)
     lines = [
         f"Known events found: {right + len(other_date) + len(no_date)} of {len(events)},"
