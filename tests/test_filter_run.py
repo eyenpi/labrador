@@ -70,6 +70,7 @@ def test_a_run_gives_every_item_one_result_with_its_reason(dsn, db):
     assert row["settings"] == {
         "off_topic_below": 0.3, "says_nothing_below": 0.3, "keep_from": 1.5, "named_from": 0.5,
         "repeat_overlap": 0.85, "link_repeat_from": 0.5, "repeat_run_words": 5, "repeat_days": 14, "words_to_jev": 1500,
+        "prereleases_routine": True,
     }
 
 
@@ -200,3 +201,18 @@ def test_a_second_run_exits_at_once_while_one_holds_the_lock(dsn, db):
         jev = Jev()
         assert go(dsn, jev) is False
     assert jev.asked == [] and count(db, "filter_result") == 0
+
+
+def test_a_github_pre_release_is_routine_and_a_release_is_decided_by_its_sum(dsn, db):
+    github = add_channel(db, "github", "lab-one", None)
+    nightly = add_item(db, github, "gh:release:lab-one/tool@v2.0.0-nightly.1", "Nightly")
+    add_item(db, github, "gh:release:lab-one/tool@v2.0.0", "Release")
+    db.execute("""UPDATE item SET record = '{"tag_name": "v2.0.0-nightly.1", "prerelease": true}' WHERE id = %s""", (nightly,))
+    jev = Jev()
+    jev.put("Nightly", KEPT)
+    jev.put("Release", KEPT)
+    assert go(dsn, jev)
+    assert results(db) == {"Nightly": [("routine", "routine: a pre-release")], "Release": [("kept", "kept: done, first hand, measured")]}
+    # A changed bar decides again from the stored answers, and the pre-release stays routine.
+    run(dsn, QUICK.model_copy(update={"keep_from": 1.0}), key="k", transport=jev.transport, clock=Clock())
+    assert results(db)["Nightly"][-1] == ("routine", "routine: a pre-release") and len(jev.asked) == 2

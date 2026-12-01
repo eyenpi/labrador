@@ -139,6 +139,9 @@ class Settings(_Strict):
     keep_from: float = Field(1.5, ge=0, le=6)
     # A sign is named in the reason from this answer up.
     named_from: float = Field(0.5, ge=0, le=1)
+    # A GitHub release that GitHub marks as a pre-release, such as a nightly, an alpha or a release
+    # candidate, is routine. Set from the tuning set on 1 December 2026: the labeller wanted none of them.
+    prereleases_routine: bool = True
     # The share of an item's five-word runs found in an earlier item that makes it a repeat. More than this.
     repeat_overlap: float = Field(0.85, gt=0, le=1)
     # A link to an item we hold makes a repeat only when pointer_only is at least this: the item mainly points.

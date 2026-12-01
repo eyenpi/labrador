@@ -463,3 +463,15 @@ def test_recall_is_held_against_the_bar_as_it_is_and_not_as_it_rounds(dsn, db):
     # 4 x 1/3 wanted kept and 6 x 1/2 lost: 30.77% to two places, 30.8% as printed.
     recall = next(line for line in labels.numbers(dsn, Settings(label_recall_bar=0.3077)) if line.startswith("Recall: "))
     assert recall.startswith("Recall: 30.8% (") and ", misses the bar of 30.77%." in recall
+
+
+def test_the_table_of_bars_holds_a_pre_release_routine_at_every_bar(dsn, db):
+    github = add_channel(db, "github", "lab-one", None)
+    nightly = add_item(db, github, "gh:release:lab-one/tool@v2.0.0-nightly.1", "Nightly")
+    db.execute("""UPDATE item SET record = '{"prerelease": true}' WHERE id = %s""", (nightly,))
+    jev = Jev()
+    jev.put("Nightly", KEPT)
+    run(dsn, QUICK, key="k", transport=jev.transport, clock=Clock())
+    put(db, nightly, True, {n: False for n in NAMES}, "tuning")
+    table = labels.bars(dsn, Settings(), "tuning")
+    assert f"keep_from 1.00: 0 of 1 kept (0%), 1 of 1 wanted lost: item {nightly} (2.89)" in table

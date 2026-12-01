@@ -32,8 +32,10 @@ LOCK = 2_060_611
 # The settings that decide a result. A change to any of them is a new version of the settings.
 DECIDING = (
     "off_topic_below", "says_nothing_below", "keep_from", "named_from", "repeat_overlap", "link_repeat_from",
-    "repeat_run_words", "repeat_days", "words_to_jev",
+    "repeat_run_words", "repeat_days", "words_to_jev", "prereleases_routine",
 )
+# Whether an item is a GitHub release that GitHub marks as a pre-release, from its record.
+PRERELEASE = "(key LIKE 'gh:release:%%' AND coalesce((record->>'prerelease')::boolean, false))"
 NOTHING_TO_READ = "routine: nothing to read"
 COULD_NOT = "kept: could not be filtered"
 
@@ -52,9 +54,10 @@ def _named(names) -> str:
     return ", ".join(name.replace("_", " ") for name in names)
 
 
-def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None = None) -> Decision:
+def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None = None, prerelease=False) -> Decision:
     """The page's decision, in its order. repeat is the first item code found and how: by
     "overlap", a copy, or by "link", which makes a repeat only of an item that mainly points.
+    prerelease says the item is a GitHub pre-release, which is routine after the repeats.
 
     The answers come with two decimals at most, and are added as exact decimals: in floats
     0.7 + 0.6 + 0.7 is less than 2.
@@ -73,6 +76,8 @@ def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None
         if answers["pointer_only"] >= Decimal(str(settings.link_repeat_from)):
             return Decision("repeat", f"repeat of item {first}: points to it", None, first)
     total = sum((answers[name] for name in EFFECTS), Decimal(0))
+    if prerelease and settings.prereleases_routine:
+        return Decision("routine", "routine: a pre-release", total)
     result = "kept" if total >= Decimal(str(settings.keep_from)) else "routine"
     signs = [name for name in EFFECTS if answers[name] >= Decimal(str(settings.named_from))]
     return Decision(result, f"{result}: {_named(signs) or 'no sign'}", total)
@@ -210,8 +215,8 @@ class Run:
 
         wanted = [n for n, i in items.items() if n in todo or near(i)]
         for row in self.conn.execute(
-            "SELECT id, address, title, text, CASE WHEN key LIKE 'x:post:%%' THEN record ELSE '{}' END AS record"
-            " FROM item WHERE id = ANY(%s)",
+            "SELECT id, address, title, text, CASE WHEN key LIKE 'x:post:%%' THEN record ELSE '{}' END AS record,"
+            f" {PRERELEASE} AS prerelease FROM item WHERE id = ANY(%s)",
             (wanted,),
         ):
             items[row["id"]].update(row)
@@ -241,7 +246,8 @@ class Run:
                 if state is None:
                     self._write(item, Decision("routine", NOTHING_TO_READ, None))
                 elif item["id"] in stored:
-                    self._write(item, decide(stored[item["id"]], settings, firsts.get(item["id"])), stored[item["id"]])
+                    self._write(item, decide(stored[item["id"]], settings, firsts.get(item["id"]), item["prerelease"]),
+                                stored[item["id"]])
                 elif sent_today + len(batch) >= settings.jev_daily_cap:
                     # It waits for the next day. The items that need no request go on.
                     capped = True
@@ -276,7 +282,7 @@ class Run:
                     else:
                         passed += 1
                         self.tokens += answer.tokens or 0
-                        decision = decide(answer.answers, settings, firsts.get(item["id"]))
+                        decision = decide(answer.answers, settings, firsts.get(item["id"]), item["prerelease"])
                         self._write(item, decision, answer.answers, answer.tokens)
             # Items answered in the same batch as a refusal count as answered while it failed.
             before = answered
@@ -431,7 +437,7 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
     asked = run(dsn, settings, key=key, transport=transport, clock=clock, questions=questions, only=list(inside))
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         for row in conn.execute(
-            "SELECT id, address, title, text, record FROM item WHERE id = ANY(%s)", (list(inside),)
+            f"SELECT id, address, title, text, record, {PRERELEASE} AS prerelease FROM item WHERE id = ANY(%s)", (list(inside),)
         ):
             inside[row["id"]].update(row)
         answers = stored_answers(conn, inside, version, settings)
@@ -449,7 +455,7 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
     decided, lines = {}, []
     for item in sorted(inside.values(), key=lambda i: (i["when"], i["id"])):
         if item["id"] in answers:
-            decision = decide(answers[item["id"]], settings, firsts.get(item["id"]))
+            decision = decide(answers[item["id"]], settings, firsts.get(item["id"]), item["prerelease"])
         elif regular.get(item["id"]) in (NOTHING_TO_READ, COULD_NOT):
             reason = regular[item["id"]]
             decision = Decision(reason.split(":")[0], reason, None)

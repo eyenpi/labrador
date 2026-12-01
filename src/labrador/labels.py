@@ -16,7 +16,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from labrador.filter import Decision, Versions, decide, seen_by_jev
+from labrador.filter import PRERELEASE, Decision, Versions, decide, seen_by_jev
 from labrador.keys import forms, item_key
 from labrador.questions import NAMES, load
 
@@ -432,6 +432,7 @@ def bars(dsn, settings, set_name="tuning", questions=None) -> list[str]:
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         rows = conn.execute(
             "SELECT DISTINCT ON (r.item_id) r.item_id, r.answers, r.result, r.first_item_id, r.reason,"
+            f" (SELECT {PRERELEASE} FROM item WHERE id = r.item_id) AS prerelease,"
             " (l.investment_wants OR l.ai_team_wants) AS wanted FROM label l JOIN filter_result r ON r.item_id = l.item_id"
             " WHERE l.source = 'claude opus' AND l.item_set = %s AND l.labelled_at IS NOT NULL AND l.prompt = %s"
             " AND r.questions = %s AND r.model = %s AND (r.settings->>'words_to_jev')::int = %s"
@@ -453,7 +454,7 @@ def bars(dsn, settings, set_name="tuning", questions=None) -> list[str]:
                 else:
                     answers = {k: Decimal(str(v)) for k, v in r["answers"].items()}
                     repeat = (r["first_item_id"], "overlap" if r["reason"].endswith("its text") else "link") if r["first_item_id"] else None
-                    decision = decide(answers, trial, repeat)
+                    decision = decide(answers, trial, repeat, r["prerelease"])
                 kept += decision.result == "kept"
                 if r["wanted"] and decision.result in ("routine", "not information"):
                     lost.append((decision.total, r["item_id"]))
