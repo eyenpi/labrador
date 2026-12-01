@@ -165,7 +165,8 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "run_polls": "cases",
         "first_poll_days": 7,
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
-        "x_first_poll_budget_usd": 3,
+        # Ali raised it from $3 on 1 December 2026, for the X polls of the cases' company channels.
+        "x_first_poll_budget_usd": 5,
         "x_daily_cap_usd": 1,
         "jev_daily_cap": 15000,
         # Ali's $10 for the four first runs of step 3, on 28 September and its three repeats.

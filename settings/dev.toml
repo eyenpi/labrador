@@ -6,10 +6,10 @@ first_poll_days = 7
 # the regular way.
 run_polls = "cases"
 
-# X is on, within the budgets Ali gave on 30 November 2026: $3 for all first polls, and $1
-# for each UTC day after them.
+# X is on, within the budgets Ali gave: $5 for all first polls (raised from $3 on 1 December 2026,
+# for the cases' company channels), and $1 for each UTC day after them.
 connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
-x_first_poll_budget_usd = 3
+x_first_poll_budget_usd = 5
 x_daily_cap_usd = 1
 
 # The filter sends at most this many items to Jev in a day. Raised from 2,000 for the copy of
