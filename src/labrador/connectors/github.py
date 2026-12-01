@@ -79,6 +79,7 @@ def poll(poll: Poll) -> Result:
         notes.insert(0, f"{len(failures)} of {len(repos)} repositories could not be read, the first: {first}")
     result.error = ". ".join(notes) or None
     result.memory = {"first_poll": sorted(unfinished)} if unfinished else {}
+    result.left = bool(failures) or left is not None
     return result
 
 

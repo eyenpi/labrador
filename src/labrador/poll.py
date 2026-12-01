@@ -43,6 +43,10 @@ class Result:
     # The poll tried nothing that shows whether the channel works, since all it had waits for a
     # later try. The channel's count of failures, and its problems, stay as they were.
     untried: bool = False
+    # The poll left things it found to a later poll: things that failed and wait for another
+    # try, or that a 429 cut off. The channel remembers them, and a poll for a case, which
+    # remembers nothing, has not read its window whole.
+    left: bool = False
     error: str | None = None
     # A page that loaded and gave the parser nothing, kept for inspection.
     kept_page: bytes | None = None

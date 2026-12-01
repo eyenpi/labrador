@@ -637,7 +637,7 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
         "  Items in the window: 6.",
         "  Events on a source we follow, held: 2 of 3.",
         # No poll for the case has read its channels yet.
-        "  Pairs of the case and a channel, read over its whole window: 0 of 3.",
+        "  Pairs of the case and a channel, polled over its whole window: 0 of 3.",
         "    web https://lab.example/sitemap.xml: waiting, not polled yet.",
         "    web https://lab.example/feed.xml: waiting, not polled yet.",
         "    x LabOne: can't, it is paused.",
@@ -652,7 +652,7 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
         "      No channel.",
         "  Items in the window: 0.",
         "  Events on a source we follow, held: 0 of 0.",
-        "  Pairs of the case and a channel, read over its whole window: 0 of 0.",
+        "  Pairs of the case and a channel, polled over its whole window: 0 of 0.",
         "  Can run: no. It has no channel.",
     ]
 
@@ -705,7 +705,7 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "      Not held. Its channel, x LabOne, reads x, which is switched off in the settings.",
         "  Items in the window: 3.",
         "  Events on a source we follow, held: 0 of 7.",
-        "  Pairs of the case and a channel, read over its whole window: 0 of 3.",
+        "  Pairs of the case and a channel, polled over its whole window: 0 of 3.",
         "    web https://lab.example/feed.xml: waiting, not polled yet.",
         "    web https://lab.example/sitemap.xml: waiting, not polled yet.",
         "    x LabOne: can't, it reads x, which is switched off in the settings.",
@@ -737,7 +737,7 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
         "      Not held.",
         "  Items in the window: 0.",
         "  Events on a source we follow, held: 0 of 1.",
-        "  Pairs of the case and a channel, read over its whole window: 0 of 1.",
+        "  Pairs of the case and a channel, polled over its whole window: 0 of 1.",
         "    web https://lab.example/feed.xml: waiting, not polled yet.",
         "  Can run: no. 1 of its 1 event on channels that are on is not ready.",
     ]
@@ -761,7 +761,7 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
     assert block[-5:] == [
         "  Items in the window: 1.",
         "  Events on a source we follow, held: 1 of 1.",
-        "  Pairs of the case and a channel, read over its whole window: 1 of 1.",
+        "  Pairs of the case and a channel, polled over its whole window: 1 of 1.",
         "    web https://lab.example/feed.xml: done.",
         "  Can run: yes.",
     ]
@@ -794,7 +794,7 @@ def test_the_time_a_case_gives_by_hand_counts_however_by_hand_is_written(db, dsn
         "      Held, with 13 characters of text. Its time is 2026-11-14 16:20 UTC, given by the case. Inside the window.",
         "  Items in the window: 1.",
         "  Events on a source we follow, held: 1 of 1.",
-        "  Pairs of the case and a channel, read over its whole window: 0 of 1.",
+        "  Pairs of the case and a channel, polled over its whole window: 0 of 1.",
         "    web https://lab.example/feed.xml: waiting, not polled yet.",
         "  Can run: yes.",
     ]
@@ -887,7 +887,7 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
 
     assert top == [
         # The run was a regular one, so no pair is read yet. The channels are in the order of their numbers.
-        "Pairs of a case and a channel of its events, read over the case's whole window: 0 of 3",
+        "Pairs of a case and a channel of its events, polled over the case's whole window: 0 of 3",
         "  Not done:",
         "    Case 1, web https://lab.example/feed.xml: waiting, not polled yet.",
         "    Case 1, web https://lab.example/sitemap.xml: waiting, not polled yet.",

@@ -330,7 +330,7 @@ def _canonical(known, cases) -> list[str]:
     reachable = len(known["found"]) + len(known["missed"])
     right = len(known["found"]) - len(known["why_not"])
     lines = [
-        f"Pairs of a case and a channel of its events, read over the case's whole window:"
+        f"Pairs of a case and a channel of its events, polled over the case's whole window:"
         f" {cases['pairs'] - len(cases['pairs_not'])} of {cases['pairs']}",
         *(["  Not done:", *(f"    {line}" for line in cases["pairs_not"])] if cases["pairs_not"] else []),
         f"Events of the cases on a source we follow, held with their text and a time inside their window:"
@@ -801,7 +801,7 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
             *lines,
             f"  Items in the window: {len(in_window)}.",
             f"  Events on a source we follow, held: {ready} of {on_source}.",
-            f"  Pairs of the case and a channel, read over its whole window: {done} of {len(mine)}.",
+            f"  Pairs of the case and a channel, polled over its whole window: {done} of {len(mine)}.",
             *(f"    {said}" for said in states),
             f"  Can run: {can_run}",
         ]

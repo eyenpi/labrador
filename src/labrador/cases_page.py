@@ -74,7 +74,7 @@ def listing(dsn, settings) -> str:
         [
             "<h1>Cases</h1>",
             "<p>Events held counts the events on a source we follow that are held with their text and a time inside"
-            " the window. A pair is a case and a channel of its events, done when its window has been read whole.</p>",
+            " the window. A pair is a case and a channel of its events, done when a poll for the case has worked over its whole window.</p>",
             f"<table><tr>{head}</tr>{''.join(rows)}</table>",
         ],
     )
@@ -132,7 +132,7 @@ def one(dsn, settings, number: int) -> str | None:
             body.append(f"<blockquote>{_text(items[held]['text'][:EVENT_CHARS])}</blockquote>")
         body.append("</article>")
     done = sum(pair.state == DONE for pair in view.pairs)
-    body.append(f"<h2>Its pairs: {done} of {len(view.pairs)} read over the whole window</h2>")
+    body.append(f"<h2>Its pairs: {done} of {len(view.pairs)} polled over the whole window</h2>")
     body.append(
         "<ul>"
         + "".join(

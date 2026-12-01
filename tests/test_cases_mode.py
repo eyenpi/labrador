@@ -17,6 +17,7 @@ from tests.made_up import (
     add_case,
     add_channel,
     add_web_channel,
+    article,
     count,
     keys,
     lab,
@@ -107,6 +108,31 @@ def test_a_pair_whose_poll_failed_is_tried_again_by_the_usual_waits(db, dsn):
     assert states(dsn) == {(3, feed): ("done", None)}
     # A pair's failures open no problem of the channel's, and leave the channel as it was.
     assert (count(db, "problem"), one(db, "SELECT failures FROM channel")["failures"]) == (0, 0)
+
+
+def test_a_pair_whose_poll_left_an_article_to_a_later_try_is_not_done_until_it_is_read(db, dsn):
+    # A poll for a case keeps no memory, so what it leaves for a later try is read only by the pair's next poll.
+    feed = add_web_channel(db, FEED)
+    add_case(db, 3, *SUMMER, (feed, "https://lab.example/news/broken"))
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/summer", "A post from the summer", "Sat, 01 Aug 2026 09:00:00 GMT"),
+        post(net, "/news/broken", "A page that fails", "Sun, 02 Aug 2026 09:00:00 GMT"))
+    net.put("https://lab.example/news/broken", status=503)
+
+    run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+
+    # What it could read is kept. The pair waits, and says why.
+    assert keys(db) == ["https://lab.example/news/summer"]
+    state, why = states(dsn)[(3, feed)]
+    assert state == "waiting" and "1 of 2 articles failed" in why
+
+    # The next run reads it again, and the pair is done.
+    net.put("https://lab.example/news/broken", article("A page that fails"))
+    clock.forward(hours=1)
+    run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+    assert keys(db) == ["https://lab.example/news/broken", "https://lab.example/news/summer"]
+    assert states(dsn) == {(3, feed): ("done", None)}
+    assert net.asked("https://lab.example/news/broken") == 2
 
 
 def test_a_pair_that_cant_be_done_says_why_and_is_not_polled(db, dsn):

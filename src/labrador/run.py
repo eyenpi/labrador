@@ -386,6 +386,9 @@ def _poll(
             result = connector.poll(poll)
             if for_a_case:
                 _only_the_window(conn, result, window)
+                # What it left for a later try waits in no memory, so its pair is not done: it
+                # counts as failed, keeps what it stored, and the pair's next poll reads the rest.
+                result.failed = result.failed or result.left
         except OutOfMoney as out:
             # Nothing was asked. The channel is not marked, and waits until there is money.
             log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], out)

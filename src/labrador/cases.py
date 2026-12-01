@@ -124,7 +124,7 @@ def window_of(case, events, zones=DAY_ZONES) -> Window:
     return Window(case["starts_at"], case["ends_at"] or case["fact_at"], named, tuple(zones))
 
 
-# What a pair of a case and a channel of its events is: read over the case's whole window, still
+# What a pair of a case and a channel of its events is: polled over the case's whole window, still
 # to read, or out of reach of a poll for a case.
 DONE, WAITING, CANT = "done", "waiting", "can't"
 

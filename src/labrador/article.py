@@ -320,4 +320,5 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         notes.insert(0, f"{len(failures)} of {len(failures) + worked} {what} failed, the first: {failures[0]}")
     result.error = ". ".join(notes) or None
     result.memory = {name: kept for name, kept in (("failed", failed), ("old", sorted(old))) if kept}
+    result.left = bool(failed)
     return result

@@ -457,3 +457,34 @@ def test_a_readme_that_cant_be_had_does_not_hide_the_repositorys_releases(db, ds
     poll = one(db, 'SELECT status, new_items, error FROM "fetch"')
     assert (poll["status"], poll["new_items"]) == ("ok", 3)
     assert "1 of 2 repositories" in poll["error"] and "lab-one/flaky" in poll["error"]
+
+
+def test_a_poll_for_a_case_that_left_a_repository_to_a_later_try_does_not_finish_its_pair(db, dsn):
+    from labrador.cases import pairs
+    from tests.made_up import add_case
+    import psycopg
+    from psycopg.rows import dict_row
+
+    channel = add_channel(db, "github", "org/lab-one")
+    add_case(db, 3, datetime(2026, 11, 20, tzinfo=UTC), datetime(2026, 11, 28, 14, 30, tzinfo=UTC), (channel, None))
+    net, clock = Net(), Clock(NOON)
+    repos(net, "orgs/lab-one", [repo("lab-one/good", "2026-11-28T10:00:00Z"), repo("lab-one/flaky", "2026-11-27T10:00:00Z")])
+    put(net, f"{API}/repos/lab-one/good/readme", readme("lab-one/good", "# good\n"))
+    put(net, f"{API}/repos/lab-one/flaky/readme", {"message": "Server Error"}, status=500)
+    releases(net, "lab-one/good")
+    releases(net, "lab-one/flaky")
+    cases_only = WEEK.model_copy(update={"run_polls": "cases"})
+
+    def state():
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            return [pair.state for pair in pairs(conn, cases_only)]
+
+    run(dsn, cases_only, transport=net.transport, clock=clock, started_by="timer")
+    assert sorted(items(db)) == ["gh:repo:lab-one/good"]
+    assert state() == ["waiting"]
+
+    put(net, f"{API}/repos/lab-one/flaky/readme", readme("lab-one/flaky", "# flaky\n"))
+    clock.forward(hours=1)
+    run(dsn, cases_only, transport=net.transport, clock=clock, started_by="timer")
+    assert sorted(items(db)) == ["gh:repo:lab-one/flaky", "gh:repo:lab-one/good"]
+    assert state() == ["done"]
