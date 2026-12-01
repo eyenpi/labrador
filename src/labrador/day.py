@@ -80,7 +80,7 @@ def first_message(run) -> str:
              f"The day's items, {len(items)}, from {_when(since)} to T. The filter's result is a hint only:"]
     for i in items:
         hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
-        title = " ".join((i["title"] or "(no title)").split())[:200]
+        title = " ".join((i["title"] or "(no title)").split())[: run.settings.first_message_title_chars]
         lines.append(f"[{i['id']}] {_when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
     lines += ["", f"Open threads, {len(threads)}:"]
     for t in threads:
@@ -458,7 +458,9 @@ def due(dsn: str, now: datetime, settings: Settings) -> bool:
         return False
     with psycopg.connect(dsn) as conn:
         return conn.execute(
-            "SELECT 1 FROM day_run WHERE simulation_id IS NULL AND status = 'finished' AND at >= %s", (hour,),
+            # A run stopped at its budget is not run again: each try would spend the budget again.
+            "SELECT 1 FROM day_run WHERE simulation_id IS NULL AND status IN ('finished', 'stopped at budget')"
+            " AND at >= %s", (hour,),
         ).fetchone() is None
 
 

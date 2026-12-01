@@ -251,6 +251,8 @@ class Settings(_Strict):
     query_seconds: float = Field(10, gt=0)
     # Characters of one value a query shows. A longer one is cut, and read_item reads the whole.
     query_value_chars: int = Field(1000, ge=1)
+    # Characters of an item's title in the first message of a day's run.
+    first_message_title_chars: int = Field(200, ge=1)
     # Characters in one page of an item or a filing.
     page_chars: int = Field(20_000, ge=1)
     # Items one screen call takes.

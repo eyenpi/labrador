@@ -98,3 +98,10 @@ def test_the_timer_opens_the_problem_even_when_the_run_can_not_start(db, dsn, mo
     assert main(["day", "--timer", "--at", "2026-12-02T14:00"]) == 1
 
     assert [p["what"] for p in db.execute("SELECT what FROM problem WHERE cleared_at IS NULL")] == [LATE]
+
+
+def test_a_run_stopped_at_its_budget_is_not_run_again_that_day(db, dsn):
+    # Each run again would spend its budget again, up to every hour of the day.
+    live(db, NOON + HOUR, "stopped at budget")
+
+    assert not day.due(dsn, NOON + 2 * HOUR, ON)

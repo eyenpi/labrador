@@ -61,3 +61,14 @@ def test_a_live_run_lists_what_was_first_seen_since_the_last_finished_live_run_a
 
     assert f"[{fresh}]" in listed
     assert f"[{before}]" not in listed and f"[{old_news}]" not in listed
+
+
+def test_a_long_title_is_cut_at_the_setting_in_the_first_message(db, dsn):
+    from labrador.settings import Settings
+    from tests.made_up_day import HOUR, T, item, sim_run
+
+    item(db, "https://lab.example/long", title="Word " * 30, published=T - HOUR)
+    with sim_run(dsn, settings=Settings(first_message_title_chars=20)) as run:
+        message = day.first_message(run)
+
+    assert "Word Word Word Word " in message and "Word Word Word Word Word" not in message

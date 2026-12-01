@@ -169,7 +169,7 @@ def _value(value, longest: int):
 def query(agent_dsn: str, run_id: int, text: str, settings) -> tuple[str, bool]:
     """Run the agent's SQL as one SELECT in a read-only transaction. Returns the answer and whether it is an error."""
     try:
-        with psycopg.connect(agent_dsn, connect_timeout=10) as conn:
+        with psycopg.connect(agent_dsn, connect_timeout=max(1, round(settings.query_seconds))) as conn:
             conn.execute("SET TRANSACTION READ ONLY")
             conn.execute(sql.SQL("SET LOCAL search_path = {}, public").format(sql.Identifier(schema_of(run_id))))
             conn.execute(sql.SQL("SET LOCAL statement_timeout = {}").format(
