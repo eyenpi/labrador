@@ -8,11 +8,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import anthropic
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from labrador import sight, tools
@@ -29,8 +30,69 @@ RUN_SETTINGS = (
 )
 
 
+def _when(time: datetime) -> str:
+    return f"{time:%Y-%m-%d %H:%M} UTC"
+
+
+def _since(conn, run) -> datetime:
+    """Where the day's items start: the time of the scope's run before this one. A live run counts only a
+    finished one. With none, a day before T."""
+    if run.simulation_id is not None:
+        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id = %s AND at < %s",
+                             (run.simulation_id, run.at)).fetchone()["at"]
+    else:
+        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id IS NULL AND at < %s"
+                             " AND status = 'finished'", (run.at,)).fetchone()["at"]
+    return found or run.at - timedelta(days=1)
+
+
 def first_message(run) -> str:
-    return f"The run's time is {run.at:%Y-%m-%d %H:%M} UTC."
+    """The first message of the session, written from the database as of the run's time."""
+    view = lambda name: sql.Identifier(sight.schema_of(run.id), name)  # noqa: E731
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        since = _since(conn, run)
+        if run.simulation_id is not None:
+            # A simulated day takes what was published since the day before, as if it had been seen then.
+            new = sql.SQL("v.time > %(since)s")
+        else:
+            # A live run takes what was first seen since, except what a channel's first poll found: that is
+            # old news we only just read. It can still be searched.
+            new = sql.SQL("i.first_seen_at > %(since)s AND EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id"
+                          " AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
+        items = conn.execute(sql.SQL(
+            "SELECT v.id, v.time, v.owner, v.connector, v.title, f.result, f.reason FROM {item} v"
+            " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
+        ).format(item=view("item"), filter=view("filter_result"), new=new), {"since": since}).fetchall()
+        threads = conn.execute(sql.SQL(
+            "SELECT t.id, t.title, t.summary, t.opened_at, t.last_news,"
+            " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"
+            " FROM {thread} t WHERE t.state = 'open' ORDER BY t.last_news DESC NULLS LAST, t.id"
+        ).format(members=view("thread_item"), thread=view("thread"))).fetchall()
+        held = conn.execute(sql.SQL(
+            "SELECT fund, document, data_as_of, public_at, name, ticker, exchange, weight_pct FROM {h}"
+            " WHERE (fund, public_at) IN (SELECT fund, max(public_at) FROM {h} GROUP BY fund)"
+            " ORDER BY fund, document, weight_pct DESC, name"
+        ).format(h=view("holding"))).fetchall()
+    lines = [f"The run's time T is {_when(run.at)}. Every tool answers as of T.", "",
+             f"The day's items, {len(items)}, from {_when(since)} to T. The filter's result is a hint only:"]
+    for i in items:
+        hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
+        title = " ".join((i["title"] or "(no title)").split())[:200]
+        lines.append(f"[{i['id']}] {_when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
+    lines += ["", f"Open threads, {len(threads)}:"]
+    for t in threads:
+        last = f"{t['last_news']:%Y-%m-%d}" if t["last_news"] else "none"
+        lines.append(f"[{t['id']}] {t['title']} | {t['summary']} | opened {t['opened_at']:%Y-%m-%d},"
+                     f" last news {last}, {t['items']} item{'s' if t['items'] != 1 else ''}")
+    lines += ["", "The holdings: each fund's positions in its newest document public by T."]
+    documents: dict[tuple, list[str]] = {}
+    for h in held:
+        where = f"{h['ticker']}, {h['exchange']}" if h["ticker"] else "no ticker"
+        documents.setdefault((h["fund"], h["document"], h["data_as_of"], h["public_at"]), []).append(
+            f"{h['name']} ({where}) {h['weight_pct']:g}%")
+    for (fund, document, as_of, public), positions in documents.items():
+        lines.append(f"{fund}, {document} of {as_of}, public {public:%Y-%m-%d}: {'; '.join(positions)}")
+    return "\n".join(lines)
 
 
 class Busy(Exception):

@@ -1,0 +1,63 @@
+"""The first message of a run's session: the day's items with the filter's result as a hint, the open
+threads, and each fund's positions in its newest document public by T."""
+
+import json
+from datetime import timedelta
+
+from labrador import day
+from labrador.settings import Settings
+from labrador.tools import answer
+from tests.made_up_day import HOUR, T, item, simulation
+
+DAY = timedelta(days=1)
+AGENTS = {"lead": {"id": "agent_lead", "version": 1}}
+
+
+def holding(db, document, public, name, ticker):
+    db.execute(
+        "INSERT INTO holding (fund, document, kind, data_as_of, public_at, public_from, name, ticker, exchange,"
+        " weight_pct, address) VALUES ('Fund One', %s, 'full', '2026-06-30', %s, 'made up', %s, %s, 'US', 4.1, 'https://f.example')",
+        (document, public, name, ticker),
+    )
+
+
+def test_a_simulated_day_lists_what_came_since_the_day_before_its_threads_and_its_holdings(db, dsn):
+    yesterday = item(db, "https://lab.example/yesterday", title="Yesterday's post", published=T - DAY - HOUR)
+    today = item(db, "https://lab.example/today", title="Today's post", published=T - HOUR)
+    item(db, "https://lab.example/tomorrow", title="Tomorrow's post", published=T + HOUR)
+    db.execute(
+        "INSERT INTO filter_result (item_id, questions, model, settings, result, reason, run_at, decided_at)"
+        " VALUES (%s, 2, 'jev', '{}', 'kept', 'kept: first hand', now(), now())", (today,))
+    holding(db, "Old report", T - 60 * DAY, "Old Holding Inc", "OLD")
+    holding(db, "New report", T - 10 * DAY, "Chip Maker Inc", "CHIP")
+    holding(db, "Later report", T + DAY, "Later Holding Inc", "LATER")
+    scope = simulation(dsn)
+    with day.begin(dsn, T - DAY, scope, Settings(), AGENTS) as before:
+        answer(before, "lead", "thread", {"action": "open", "title": "A launch", "summary": "A lab launched a model.",
+                                          "items": [{"item": yesterday, "why": "w"}], "reason": "r"})
+
+    with day.begin(dsn, T, scope, Settings(), AGENTS) as run:
+        message = day.first_message(run)
+
+    assert "2026-09-28 13:00 UTC" in message
+    assert f"[{today}] 2026-09-28 12:00 UTC | Lab One, web | Today's post | filter: kept (kept: first hand)" in message
+    assert f"[{yesterday}]" not in message.split("Open threads")[0]
+    assert "Tomorrow's post" not in message
+    assert "A launch | A lab launched a model. | opened 2026-09-27, last news 2026-09-27, 1 item" in message
+    assert "Chip Maker Inc (CHIP, US) 4.1%" in message
+    assert "Old Holding Inc" not in message and "Later Holding Inc" not in message
+
+
+def test_a_live_run_lists_what_was_first_seen_since_the_last_finished_live_run_and_not_old_news(db, dsn):
+    done = day.begin(dsn, T - DAY, None, Settings(), AGENTS)
+    done.close()
+    db.execute("UPDATE day_run SET status = 'finished'")
+    before = item(db, "https://lab.example/before", title="Seen before", seen=T - DAY - HOUR, first_poll=False)
+    fresh = item(db, "https://lab.example/fresh", title="Fresh", seen=T - HOUR, first_poll=False)
+    old_news = item(db, "https://lab.example/old", title="Old news", seen=T - HOUR, first_poll=True)
+
+    with day.begin(dsn, T, None, Settings(), AGENTS) as run:
+        listed = day.first_message(run).split("Open threads")[0]
+
+    assert f"[{fresh}]" in listed
+    assert f"[{before}]" not in listed and f"[{old_news}]" not in listed
