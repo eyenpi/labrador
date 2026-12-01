@@ -1,0 +1,6 @@
+# The container a run's session needs. No tool runs in it: the agents have custom tools only, which our
+# program answers, so its network reaches no host.
+name: labrador-run
+config:
+  type: cloud
+  networking: {type: limited}

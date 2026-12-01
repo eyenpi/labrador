@@ -115,6 +115,9 @@ class Run:
     _lock: psycopg.Connection
     # Quote refusals so far, by thread. A thread with as many as the setting gets no reading today.
     quote_refusals: dict = field(default_factory=dict)
+    # The SEC's client of this run, made when a tool first needs it, and the way to Jev.
+    sec: object = None
+    jev_transport: object = None
 
     def close(self) -> None:
         """Drop the run's views, stop the agent's role logging in, and let the next run start."""

@@ -5,14 +5,22 @@ A tool's answer is text for the agent. A refusal says what to change, and the ag
 
 import json
 import math
+import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from labrador import sight
+from concurrent.futures import ThreadPoolExecutor
+
+from typesafe_sdk import Noul, NoulCriteria
+
+from labrador import jev, sight
+from labrador.filter import seen_by_jev
+from labrador.questions import Questions
+from labrador.sec import Sec, SecFailed, document_text, filing_at
 
 
 @dataclass(frozen=True)
@@ -383,7 +391,124 @@ def _write_brief(run, agent, given) -> Answer:
     return Answer(_json({"brief": run.id, "alerts": len(alerts), "moved": len(moved), "closed": len(closed)}))
 
 
+def _sec(run) -> Sec:
+    if run.sec is None:
+        contact = os.environ.get("SEC_CONTACT")
+        if not contact:
+            raise Refused("The SEC can't be asked from here: the contact it asks for is missing.")
+        run.sec = Sec(run.settings, contact)
+    return run.sec
+
+
+def _date(given, name, default: date) -> date:
+    value = given.get(name)
+    if value is None:
+        return default
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise Refused(f"{name} is a date, YYYY-MM-DD.") from None
+
+
+def _search_filings(run, agent, given) -> Answer:
+    words = _text(given, "words")
+    forms = given.get("forms") or []
+    if not isinstance(forms, list) or not all(isinstance(f, str) for f in forms):
+        raise Refused("forms is a list of forms, such as 8-K.")
+    company = given.get("company")
+    day = run.at.date()
+    start, end = _date(given, "from", date(2001, 1, 1)), min(_date(given, "to", day), day)
+    sec = _sec(run)
+    try:
+        found = sec.search(words, company if isinstance(company, str) else None, forms, start, end)
+        hits, later = [], 0
+        for hit in found[: run.settings.sec_hits]:
+            accepted, _ = sec.accepted(hit["filing"])
+            if accepted > run.at:
+                later += 1
+                continue
+            hits.append({"company": hit["company"], "form": hit["form"], "document": hit["document"],
+                         "items": hit["items"], "accepted": accepted, "address": hit["filing"].address})
+    except SecFailed as failed:
+        raise Refused(f"{failed} Say in the reading what could not be checked.") from None
+    note = {"more": f"The search found {len(found)}; these are the first {run.settings.sec_hits}."} if len(found) > run.settings.sec_hits else {}
+    return Answer(_json({"hits": hits, "accepted_after_t": later} | note))
+
+
+def _read_filing(run, agent, given) -> Answer:
+    address, page = _text(given, "address"), _number(given, "page", 1)
+    filing = filing_at(address)
+    if filing is None:
+        raise Refused("The address is not a document on the SEC's archive, https://www.sec.gov/Archives/edgar/data/....")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        stored = conn.execute("SELECT id, text, public_at FROM source WHERE address = %s", (filing.address,)).fetchone()
+    if stored is None:
+        sec = _sec(run)
+        try:
+            accepted, form = sec.accepted(filing)
+            if accepted > run.at:
+                raise Refused(f"The SEC accepted this filing at {accepted:%Y-%m-%d %H:%M} UTC, after T.")
+            text = document_text(sec.get(filing.address).content)
+        except SecFailed as failed:
+            raise Refused(f"{failed} Say in the reading what could not be checked.") from None
+        with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+            conn.execute(
+                "INSERT INTO source (kind, address, title, text, public_at, stored_at, record)"
+                " VALUES ('filing', %s, %s, %s, %s, %s, %s) ON CONFLICT (address) DO NOTHING",
+                (filing.address, f"{form} {filing.file}", text, accepted, datetime.now(timezone.utc),
+                 _json({"cik": filing.cik, "adsh": filing.adsh, "file": filing.file, "form": form})),
+            )
+            stored = conn.execute("SELECT id, text, public_at FROM source WHERE address = %s", (filing.address,)).fetchone()
+    if stored["public_at"] > run.at:
+        raise Refused(f"The SEC accepted this filing at {stored['public_at']:%Y-%m-%d %H:%M} UTC, after T.")
+    size = run.settings.page_chars
+    pages = max(1, math.ceil(len(stored["text"]) / size))
+    if not 1 <= page <= pages:
+        raise Refused(f"The document has {pages} pages.")
+    return Answer(_json({"source": stored["id"], "address": filing.address, "accepted": stored["public_at"],
+                         "page": page, "pages": pages, "text": stored["text"][(page - 1) * size: page * size]}))
+
+
+def _screen(run, agent, given) -> Answer:
+    question, yes, no = _text(given, "question"), _text(given, "yes"), _text(given, "no")
+    listed = given.get("items")
+    if not isinstance(listed, list) or not listed or not all(isinstance(i, int) and not isinstance(i, bool) for i in listed):
+        raise Refused("items is a list of item numbers.")
+    if len(listed) > run.settings.screen_items:
+        raise Refused(f"screen takes at most {run.settings.screen_items} item{'s' if run.settings.screen_items != 1 else ''} a call.")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        items = {i: _seen_item(conn, run, i) for i in dict.fromkeys(listed)}
+    asked = Questions(0, {"screen": Noul(
+        instructions={"question": question, "inspect": "`item`"},
+        criteria=NoulCriteria(true={"what": yes}, false={"what": no}),
+    )})
+    try:
+        model = jev.Jev(run.settings, os.environ.get("TYPESAFE_API_KEY"), asked, transport=run.jev_transport)
+    except jev.KeyRefused as refused:
+        raise Refused(f"Jev can't be asked: {str(refused).rstrip(".")}. Read the items instead.") from None
+
+    def one(item_id):
+        state = seen_by_jev(items[item_id], run.settings)
+        if state is None:
+            return item_id, None, "nothing to read"
+        try:
+            return item_id, float(model.ask(state).answers["screen"]), None
+        except (jev.Busy, jev.Down, jev.Failed, jev.KeyRefused) as failed:
+            return item_id, None, f"{type(failed).__name__}: {failed}"
+
+    with ThreadPoolExecutor(max_workers=run.settings.jev_at_once) as pool:
+        found = list(pool.map(one, items))
+    answers = [{"item": i, "yes": p} for i, p, _ in found if p is not None]
+    missed = [{"item": i, "why": why} for i, p, why in found if p is None]
+    if not answers:
+        raise Refused(f"Jev answered no item: {missed[0]['why']}. Read the items instead.")
+    return Answer(_json({"answers": answers} | ({"not_answered": missed} if missed else {})))
+
+
 TOOLS = {
+    "screen": _screen,
+    "search_filings": _search_filings,
+    "read_filing": _read_filing,
     "query": _query,
     "read_item": _read_item,
     "thread": _thread,
