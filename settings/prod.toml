@@ -13,6 +13,6 @@ x_daily_cap_usd = 1
 
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time
-# is then exact to the hour.
+# is then exact to the hour. An article that fails is tried again a day later, so it is late.
 web = 0.041666666666666664
 page = 0.041666666666666664
