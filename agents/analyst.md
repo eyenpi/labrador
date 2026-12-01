@@ -4,7 +4,7 @@ description: >-
   Reads one thread of news in depth and writes its reading. Give it the thread's number, the numbers of
   its items, and the one question the reading must answer. It reads the items, searches our items and
   the SEC's filings, writes the reading with write_reading, and reports the reading's number and its gist.
-model: {id: claude-opus-5-5, effort: high}
+model: {id: claude-sonnet-5-5, effort: high}
 tools:
   - type: custom
     name: query

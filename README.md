@@ -16,6 +16,14 @@ Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, 
 
 The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. Prod's settings file turns it off until Ali turns it on.
 
+## Step 3: threads and insights
+
+Once a day an agent reads what came in, keeps threads of news about one thing each, and writes readings and a brief for the investment team. The agents run on Anthropic's Managed Agents: a lead, and an analyst the lead hands a thread to. Their prompts and tools are files in `agents/`, synced to Anthropic with `ant apply`, which writes their ids to `claude-lock.json`.
+
+A run has a time T and a scope: live, or one simulation of a past period. Our program answers the agents' tools on our server, and every tool answers as of T. The agent's own SQL runs as the role `labrador_agent`, which can read only the views made for the run. Each fact in a reading has a quote, and code checks that the quote is in a source the run could see at T.
+
+Built so far: the tables, the holdings, the tools, our side of a session, and simulations. Not yet: the daily timer, `serve` for the brief, the evaluation of the cases.
+
 ## Commands
 
 `./check` runs the tests against a throwaway PostgreSQL in Docker. It needs Docker and [uv](https://docs.astral.sh/uv/). It exits with 0 when every test passed, and with an error code when a test failed or no test ran.
@@ -39,6 +47,9 @@ The program is one command.
 | `labrador filter --case <number>` | The filter on a case: only the items its channels published inside its window. It uses Jev's stored answers, and asks Jev first about an item that has none. It decides again in code, and looks for repeats among the case's items only. It prints each item's result and reason, and whether every event of the case was kept, and writes nothing for the case |
 | `labrador label <what>` | The labels that measure the filter, started by hand. `truth` loads the known events, the events of the cases and the noise picked by hand. `test`, `tuning`, `check`, `repeats` and `second` send a set to Anthropic's Batch API, with `ANTHROPIC_API_KEY`. A set is drawn once, and a later run reads a batch that was still running instead of paying again. `--again` sends what got no answer, and `check --new` draws a new check set after the questions or bars changed. `report` prints the labeller's own test and the table of bars, and `numbers` the numbers of the check set |
 | `labrador fetch --post <address> ...` | Looks posts on X up by their addresses, each through the X channel of its account, paid from the budget for first polls. What it stores is marked as found on a first poll, and its poll's row says it was a lookup. The channels are left as they were |
+| `labrador holdings <folder>` | Fills `holding` from `holdings.csv`, in place of what it held: the fund's positions, each with the time its document became public |
+| `labrador day [--at <time>]` | One live run of step 3: a session of the lead agent, followed until it ends. T is now, or the time given. It needs `ANTHROPIC_API_KEY`, and `SEC_CONTACT` for the filings |
+| `labrador simulate <start> <end>`, `simulate --resume <simulation>` | Runs step 3 for each day of a past period, in order, at the hour of the setting `day_run_hour`. A day that fails is removed with what it wrote, and `--resume` goes on from it |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It begins with the canonical test of `docs/steps/cases.md`: the events of the cases held, their items' times, the known items found and their dates, each with the misses named, and what fetch can't reach. The canonical test begins with the pairs of a case and a channel that are done, and why each other one is not. Then one block for each case: what we hold of its events, what its window holds, its events held of those on a source we follow, its pairs done, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -105,6 +116,11 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `src/labrador/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
 | `src/labrador/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
 | `src/labrador/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
+| `src/labrador/day.py` | Step 3's run: its time and scope, the first message, the session at Anthropic, and simulations |
+| `src/labrador/sight.py` | What a run sees: each item's time, the run's views, and the agent's read-only SQL |
+| `src/labrador/tools.py` | The tools the agents call, and the check of each quote |
+| `src/labrador/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
+| `agents/`, `environments/` | The agents' prompts and tools, and the container of their sessions, synced with `ant apply` |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |
 | `deploy/` | The scripts that run on a server, and the one that sends them there |

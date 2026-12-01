@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "resources": {
+    "./agents/analyst.md": {
+      "kind": "agent",
+      "id": "agent_01UNmQtFdQ3k8mEN73bSaVTZ",
+      "version": "1",
+      "hash": "b4ac8433cf457f1ac16ab3a66dc2b5a7",
+      "remote_hash": "8bfa5cc28874c4a407f4b7ee971de189",
+      "stamp": "1"
+    },
+    "./agents/lead.md": {
+      "kind": "agent",
+      "id": "agent_01RTKYiMTQsMg2BepsKqEmJi",
+      "version": "1",
+      "hash": "09fcbb7e0073f357b0bd3fc80579a314",
+      "remote_hash": "9b14548b4b39f076d93d0f8cdaf3ec6b",
+      "stamp": "1"
+    },
+    "./environments/run.yaml": {
+      "kind": "environment",
+      "id": "env_019xVv4YEXaTCEcNqJgR7s8U",
+      "hash": "173c5fbad6fef77e196bf147d3e67788",
+      "remote_hash": "bd14df818725823366c32dda737d1e32",
+      "stamp": "2026-12-01T21:01:04.387490Z"
+    }
+  }
+}

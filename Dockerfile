@@ -10,6 +10,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY src ./src
 COPY settings ./settings
+COPY claude-lock.json ./
 RUN uv sync --frozen --no-dev
 
 # The commit the image was built from. status prints it.

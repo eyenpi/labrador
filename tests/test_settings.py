@@ -168,6 +168,8 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "x_first_poll_budget_usd": 3,
         "x_daily_cap_usd": 1,
         "jev_daily_cap": 15000,
+        # Ali's $10 for the four first runs of step 3, on 28 September and its three repeats.
+        "day_budget_usd": 2.5,
     }
 
 

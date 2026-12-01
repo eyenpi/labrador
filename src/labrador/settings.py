@@ -267,8 +267,6 @@ class Settings(_Strict):
     # A web search, and an hour of a session's running time.
     web_search_usd: float = Field(0.01, ge=0)
     session_hour_usd: float = Field(0.08, ge=0)
-    # The Anthropic workspace of the key, for the link to a session's trace in the Console.
-    anthropic_workspace: str = "default"
 
 
     @field_validator("day_zones")
