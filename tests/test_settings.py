@@ -36,7 +36,7 @@ FILTER_DEFAULTS = {
     "jev_model": "jev-1.14.0",
     "off_topic_below": 0.3,
     "says_nothing_below": 0.3,
-    "keep_from": 2,
+    "keep_from": 1.5,
     "named_from": 0.5,
     "repeat_overlap": 0.85,
     "link_repeat_from": 0.5,

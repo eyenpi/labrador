@@ -232,8 +232,8 @@ def test_a_check_set_measures_the_bars_it_was_drawn_under_and_a_new_one_is_drawn
     assert labels.label(dsn, before, "check", batches=batches, clock=Clock(), new=True) == [
         "check: the set was drawn under these versions of the questions and bars, so no new one is drawn."]
 
-    after = Settings(keep_from=1.5, label_check_kept=2, label_check_dropped=2)
-    run(dsn, QUICK.model_copy(update={"keep_from": 1.5}), key="k", transport=jev.transport, clock=Clock())
+    after = Settings(keep_from=1.75, label_check_kept=2, label_check_dropped=2)
+    run(dsn, QUICK.model_copy(update={"keep_from": 1.75}), key="k", transport=jev.transport, clock=Clock())
     stale = "the set was drawn under other versions of the questions or bars. Draw a new one with: label check --new"
     assert labels.label(dsn, after, "check", batches=batches, clock=Clock()) == [f"check: {stale}"]
     assert labels.numbers(dsn, after) == [f"The check set: {stale}"]
@@ -245,7 +245,7 @@ def test_a_check_set_measures_the_bars_it_was_drawn_under_and_a_new_one_is_drawn
     assert labels.numbers(dsn, after)[0] == "Check set: 2 of 4 kept items and 2 of 6 dropped or routine items labelled. 10 items in all."
     # An item fetched after the set was drawn is not in the piles it was drawn from.
     lab(db, 1, "github")
-    run(dsn, QUICK.model_copy(update={"keep_from": 1.5}), key="k", transport=jev.transport, clock=Clock(NOON + timedelta(hours=2)))
+    run(dsn, QUICK.model_copy(update={"keep_from": 1.75}), key="k", transport=jev.transport, clock=Clock(NOON + timedelta(hours=2)))
     assert labels.numbers(dsn, after)[0].endswith(" 10 items in all.")
 
 

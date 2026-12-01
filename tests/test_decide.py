@@ -54,7 +54,8 @@ CASES = [
 
 @pytest.mark.parametrize("what, these, first, result, reason, total", CASES, ids=[c[0] for c in CASES])
 def test_the_decision_follows_the_page(what, these, first, result, reason, total):
-    got = decide(answers(**these), Settings(), repeat=first)
+    # The page's examples are at its starting bars, 0.3 and 2. The tuning set moved keep_from since.
+    got = decide(answers(**these), Settings(keep_from=2), repeat=first)
     assert (got.result, got.reason, got.total) == (result, reason, None if total is None else Decimal(total))
     assert got.first_item == (first[0] if result == "repeat" else None)
 

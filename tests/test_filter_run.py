@@ -68,7 +68,7 @@ def test_a_run_gives_every_item_one_result_with_its_reason(dsn, db):
     assert (row["questions"], row["model"], row["tokens"], row["total"]) == (2, "jev-1.14.0", 4321, Decimal("2.89"))
     assert row["answers"]["first_hand"] == 0.98 and len(row["answers"]) == 11
     assert row["settings"] == {
-        "off_topic_below": 0.3, "says_nothing_below": 0.3, "keep_from": 2, "named_from": 0.5,
+        "off_topic_below": 0.3, "says_nothing_below": 0.3, "keep_from": 1.5, "named_from": 0.5,
         "repeat_overlap": 0.85, "link_repeat_from": 0.5, "repeat_run_words": 5, "repeat_days": 14, "words_to_jev": 1500,
     }
 

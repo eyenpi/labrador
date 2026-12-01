@@ -127,8 +127,11 @@ class Settings(_Strict):
     off_topic_below: float = Field(0.3, ge=0, le=1)
     # An item says nothing when states_fact and pointer_only are both below this.
     says_nothing_below: float = Field(0.3, ge=0, le=1)
-    # An item is kept when the sum of the six effect signs is at least this.
-    keep_from: float = Field(2, ge=0, le=6)
+    # An item is kept when the sum of the six effect signs is at least this. Set from the tuning set on
+    # 1 December 2026, down from 2: the lowest sum among the events of the cases is 1.90, and a sum moved
+    # by up to 0.18 when Jev was asked again, so 1.5 keeps them with room. On the tuning set 1.5 to 1.8
+    # lose the same wanted items, one for each team.
+    keep_from: float = Field(1.5, ge=0, le=6)
     # A sign is named in the reason from this answer up.
     named_from: float = Field(0.5, ge=0, le=1)
     # The share of an item's five-word runs found in an earlier item that makes it a repeat. More than this.
