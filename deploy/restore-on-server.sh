@@ -39,9 +39,11 @@ trap again EXIT
 systemctl stop labrador-fetch.timer labrador-fetch.service labrador-status.service labrador-deletions.service
 
 # The tables are dropped whole and made again from the copy, so a table that only dev's newer
-# version has is made again, empty, by its migration below.
+# version has is made again, empty, by its migration below. All of it is one transaction, which
+# commits only when the whole copy was read: a failure leaves dev's data as it was.
 PGURL=$url docker run --rm --log-driver none --env PGURL --volume "$dump:/copy.dump:ro" "$postgres" sh -c \
-    'psql "$PGURL" -X -q -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE" -c "CREATE SCHEMA public" \
-     && pg_restore --no-owner --no-acl --exit-on-error --dbname "$PGURL" /copy.dump'
+    '{ echo "SET client_min_messages = warning; BEGIN; DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+       pg_restore --no-owner --no-acl --file - /copy.dump && echo "COMMIT;"; } \
+     | psql "$PGURL" -X -q --output /dev/null -v ON_ERROR_STOP=1'
 labrador migrate
 labrador status

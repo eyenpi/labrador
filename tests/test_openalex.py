@@ -274,10 +274,13 @@ def test_an_abstract_that_openalex_lacks_is_read_from_arxiv_with_a_pause_between
         work(4, arxiv="2611.00004"),
         # No abstract anywhere, and no arXiv id to ask by.
         work(5, doi="10.5281/zenodo.5", abstract=None),
+        # arXiv knows the paper and gives an empty summary.
+        work(6, arxiv="2611.00006", abstract=None),
     )
     on_arxiv(net, "2611.00001", "We read a long book and\n  then we wrote a short one.\n")
     on_arxiv(net, "2611.00002", "A second abstract.")
     on_arxiv(net, "2611.00003")
+    on_arxiv(net, "2611.00006", " ")
 
     run(dsn, Settings(arxiv_pause_seconds=5), transport=api.transport, clock=clock)
 
@@ -288,16 +291,18 @@ def test_an_abstract_that_openalex_lacks_is_read_from_arxiv_with_a_pause_between
         # arXiv has no paper 2611.00003 yet, so that one waits for another try.
         "arxiv:2611.00004": ABSTRACT,
         "doi:10.5281/zenodo.5": None,
+        "arxiv:2611.00006": "",
     }
     # An item with no text says why.
     assert items["doi:10.5281/zenodo.5"]["error"] == "OpenAlex has no abstract of it, and it has no arXiv id to ask arXiv by."
+    assert items["arxiv:2611.00006"]["error"] == "Neither OpenAlex nor arXiv gives an abstract of it."
     assert items["arxiv:2611.00001"]["error"] is None
     # arXiv's own record of the paper is kept beside OpenAlex's.
     assert items["arxiv:2611.00001"]["record"]["arxiv"]["id"] == "http://arxiv.org/abs/2611.00001v1"
     assert set(items["arxiv:2611.00004"]["record"]) == {"openalex"}
-    assert sorted(net.requests) == [ARXIV + "2611.00001", ARXIV + "2611.00002", ARXIV + "2611.00003"]
+    assert sorted(net.requests) == [ARXIV + "2611.00001", ARXIV + "2611.00002", ARXIV + "2611.00003", ARXIV + "2611.00006"]
     # The pause arXiv's terms ask for comes between its requests, and not before the first.
-    assert clock.sleeps == [5, 5]
+    assert clock.sleeps == [5, 5, 5]
 
 
 def test_a_second_poll_of_the_same_window_adds_nothing_and_asks_arxiv_nothing_again(db, dsn):
