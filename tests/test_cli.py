@@ -88,6 +88,11 @@ def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server
 
     out = capsys.readouterr().out
     assert [line for line in out.splitlines() if line and not line.startswith(" ")] == [
+        # The canonical test first. With no channel, every known item is out of fetch's reach.
+        "Events of the cases on a source we follow, held with their text and a time inside their window: 0 of 0",
+        "Known items that a source we follow lists, found: 0 of 0",
+        "Found known items with the right date: 0 of 0",
+        "What fetch can't reach, by name. It is no failure:",
         "Known events found: 0 of 3, 0 with the right published date",
         "Feeds over the last 48 hours: 0 entries published, 0 stored",
         "Items added by a second poll of the same window: 0",

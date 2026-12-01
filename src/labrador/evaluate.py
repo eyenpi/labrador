@@ -43,8 +43,11 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.read_only = True
         conn.execute("SET TIME ZONE 'UTC'")
+        known_lines, known_facts = _known(conn, settings, now)
+        case_blocks, case_facts = _cases(conn, settings)
         sections = [
-            _known(conn, settings, now),
+            _canonical(known_facts, case_facts),
+            known_lines,
             _feeds(conn, settings, now, Fetcher(settings, clock, transport)),
             _second_polls(conn, settings),
             _gaps(conn, settings),
@@ -52,7 +55,7 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
             _parsed(conn, settings),
             _runs(conn, settings, now),
             _x_spend(conn),
-            *_cases(conn, settings),
+            *case_blocks,
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
 
@@ -113,8 +116,13 @@ def _stored(conn, keys: list[str]):
     return None
 
 
-def _known(conn, settings, now) -> list[str]:
-    """Known events found, and for each miss what the data shows."""
+def _known(conn, settings, now) -> tuple[list[str], dict]:
+    """Known events found, and for each miss what the data shows.
+
+    Also what the canonical test reads: the events found and missed among those a source we
+    follow lists, why a found one's date is not the list's, and what fetch can't reach.
+    """
+    facts = {"found": [], "missed": [], "cant": [], "why_not": [], "looked_up": []}
     # The first-poll window reaches back from the first poll this environment made.
     first = conn.execute('SELECT min(started_at) AS at FROM "fetch"').fetchone()["at"] or now
     window = (first - timedelta(days=settings.first_poll_days)).date()
@@ -140,19 +148,25 @@ def _known(conn, settings, now) -> list[str]:
         name = f'{event["list"]} {event["event"]}, {day or "no date"}, "{event["title"]}".'
         item = _stored(conn, keys)
         if item:
+            facts["found"].append(name)
+            if _looked_up(conn, item["id"]):
+                facts["looked_up"].append(f'{event["list"]} {event["event"]}')
             published, date_only = item["published_at"], item["published_date_only"]
             # A web item stored before the rule on midnights in day_zones counts as its day all the same.
             if published and item["key"].startswith("http"):
                 published, date_only = as_a_day(published, date_only, settings.day_zones)
             if not day:
                 no_date.append(f"{name} The list gives no date.")
+                facts["why_not"].append(no_date[-1])
             elif not published:
                 no_date.append(f"{name} Stored with no published time.")
+                facts["why_not"].append(f"{no_date[-1]} {_why_no_time(item)}")
             elif _on(published, date_only, day):
                 right += 1
             else:
                 stated = published.date() if date_only else _when(published)
                 other_date.append(f"{name} Stored as published {stated}.")
+                facts["why_not"].append(f"{name} Stored as published {stated}, {_stated_by(conn, item, date_only)}.")
             continue
         # A watched page's items are keyed by the page and the time we saw each change.
         # Its first poll stores the page as it stood, which is no find of any event.
@@ -181,6 +195,8 @@ def _known(conn, settings, now) -> list[str]:
                     f"{name} A change to a watched page, first seen {later[0].date()}."
                     " A watched page gives no published time."
                 )
+                facts["found"].append(name)
+                facts["why_not"].append(no_date[-1])
                 continue
             elif later:
                 why = (
@@ -190,8 +206,10 @@ def _known(conn, settings, now) -> list[str]:
             else:
                 why = "No change to it was stored on or after the event's date."
             missed.append(f"{name} Its address is a watched page, first polled {polled}. {why}")
+            facts["cant" if why == "A watched page has no past before its first poll." else "missed"].append(missed[-1])
         elif not addresses:
             missed.append(f"{name} The list gives no address.")
+            facts["cant"].append(missed[-1])
         else:
             hosts = dict.fromkeys(_site(address) for address in addresses)
             on = ", ".join(f"{sites[host] or 'none'} on {host}" for host in hosts)
@@ -207,6 +225,10 @@ def _known(conn, settings, now) -> list[str]:
                     where = "Older than" if day < x_window else "Inside"
                     line += f" {where} X's first poll, which reaches back to {x_window} from the first poll of X made here."
             missed.append(line)
+            if any(sites[host] for host in hosts):
+                facts["missed"].append(line)
+            else:
+                facts["cant"].append(f"{name} On no source we follow: {', '.join(hosts)}.")
     lines = [
         f"Known events found: {right + len(other_date) + len(no_date)} of {len(events)},"
         f" {right} with the right published date",
@@ -220,6 +242,55 @@ def _known(conn, settings, now) -> list[str]:
     ):
         if group:
             lines += [f"  {title}:", *(f"    {line}" for line in group)]
+    return lines, facts
+
+
+def _looked_up(conn, item_id) -> bool:
+    """Whether a lookup of posts by their ids stored the item."""
+    return conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM sighting s JOIN "fetch" f ON f.channel_id = s.channel_id AND f.ended_at = s.seen_at'
+        " WHERE s.item_id = %s AND f.looked_up) AS by_lookup",
+        (item_id,),
+    ).fetchone()["by_lookup"]
+
+
+def _stated_by(conn, item, date_only) -> str:
+    """Where an item's published time comes from, in words."""
+    what = "date" if date_only else "time"
+    key = item["key"]
+    for start, source in ((POST_KEY, "X"), ("gh:", "GitHub"), ("hf:", "Hugging Face")):
+        if key.startswith(start):
+            return f"the {what} {source} gives"
+    if not key.startswith("http"):
+        return f"the {what} OpenAlex gives"
+    record = conn.execute("SELECT record FROM item WHERE id = %s", (item["id"],)).fetchone()["record"]
+    return f"the {what} its feed gives" if (record.get("feed") or {}).get("published") else f"the {what} its page states"
+
+
+def _why_no_time(item) -> str:
+    """Why a stored item has no published time, from what its source gave."""
+    if item["listing_date"]:
+        return f"Its source states none, and its listing gives only the day of its last change, {item['listing_date']}."
+    return "Its source states none."
+
+
+def _canonical(known, cases) -> list[str]:
+    """The canonical test of cases.md, one line each, with the misses named, and what fetch can't reach."""
+    on_a_source = cases["ready"] + len(cases["not"])
+    reachable = len(known["found"]) + len(known["missed"])
+    right = len(known["found"]) - len(known["why_not"])
+    lines = [
+        f"Events of the cases on a source we follow, held with their text and a time inside their window:"
+        f" {cases['ready']} of {on_a_source}",
+        *(["  Not held:", *(f"    {line}" for line in cases["not"])] if cases["not"] else []),
+        f"Known items that a source we follow lists, found: {len(known['found'])} of {reachable}",
+        *(["  Missed:", *(f"    {line}" for line in known["missed"])] if known["missed"] else []),
+        *([f"  Found by a lookup of their ids on X: {', '.join(known['looked_up'])}."] if known["looked_up"] else []),
+        f"Found known items with the right date: {right} of {len(known['found'])}",
+        *(["  Why not:", *(f"    {line}" for line in known["why_not"])] if known["why_not"] else []),
+    ]
+    if cases["cant"] or known["cant"]:
+        lines += ["What fetch can't reach, by name. It is no failure:", *(f"    {line}" for line in cases["cant"] + known["cant"])]
     return lines
 
 
@@ -511,13 +582,13 @@ def _runs(conn, settings, now) -> list[str]:
     ]
 
 
-def _cases(conn, settings) -> list[list[str]]:
+def _cases(conn, settings) -> tuple[list[list[str]], dict]:
     """One block for each case: what we hold of its events, what its window holds, and whether it can run.
 
     A case can run when it has an event on a channel that is on, and each such event is
     held through that channel, as an item with its text and a time inside the window.
     """
-    blocks = []
+    blocks, facts = [], {"ready": 0, "not": [], "cant": []}
     for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
         events = conn.execute(
             "SELECT e.*, c.connector, c.address AS channel, c.paused FROM case_event e"
@@ -532,6 +603,8 @@ def _cases(conn, settings) -> list[list[str]]:
         for event in events:
             when = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else _when(event["public_at"])
             lines.append(f"    {when}. {event['what']}")
+            named = f'Case {case["id"]}, {when}, "{event["what"]}".'
+            was_ready = ready
             held = _stored(conn, [item_key(event["address"])]) if event["address"] else None
             # The time the case gives is the one to use when fetch could not date the item.
             by_hand = given_by(event)
@@ -539,6 +612,7 @@ def _cases(conn, settings) -> list[list[str]]:
                 given[held["id"]] = by_hand
             if not event["channel_id"]:
                 lines.append("      No channel.")
+                facts["cant"].append(f"{named} On no source we follow.")
                 continue
             name = f"{event['connector']} {event['channel']}"
             if event["paused"]:
@@ -550,12 +624,14 @@ def _cases(conn, settings) -> list[list[str]]:
                 ours += 1
             if not held:
                 lines.append("      Not held." + (f" {off}" if off else ""))
+                facts["not"].append(f"{named} {lines[-1].strip()}")
                 continue
             # The system reads only what the case's channels published, so the channel must have found it.
             if not off and not conn.execute(
                 "SELECT 1 FROM sighting WHERE item_id = %s AND channel_id = %s", (held["id"], event["channel_id"])
             ).fetchone():
                 lines.append(f"      Held through another channel, not through its own, {name}.")
+                facts["not"].append(f"{named} {lines[-1].strip()}")
                 continue
             if not held["text_chars"]:
                 text = "with no text"
@@ -572,6 +648,10 @@ def _cases(conn, settings) -> list[list[str]]:
             lines.append(f"      Held, {text}. {time}" + (f" {off}" if off else ""))
             has_text = held["text_chars"] and not held["in_place_of_text"]
             ready += bool(not off and has_text and timed and inside(timed[0]))
+            if ready > was_ready:
+                facts["ready"] += 1
+            else:
+                facts["not"].append(f"{named} {lines[-1].strip()}")
         in_window = sum(
             1
             for item in conn.execute(
@@ -603,7 +683,7 @@ def _cases(conn, settings) -> list[list[str]]:
                 f"  Can run: {can_run}",
             ]
         )
-    return blocks
+    return blocks, facts
 
 
 def _x_spend(conn) -> list[str]:

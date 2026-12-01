@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from labrador.evaluate import report
 from labrador.run import run
-from labrador.seed import cases, known
+from labrador.seed import cases, known, seed
 from labrador.settings import ReadEvery, Settings
 from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
 
@@ -819,3 +819,51 @@ def test_an_article_stored_a_day_after_it_failed_is_not_counted_as_a_second_find
     lines = section(report(dsn, HOURLY, clock=clock, transport=net.transport), "Items added by a second poll")
     assert lines[0] == "Items added by a second poll of the same window: 0"
     assert any("news/office" in line and "Its note: 1 article waits for its next try" in line for line in lines)
+
+
+CANONICAL_KNOWN = """list,event,title,date,primary_address,other_addresses
+investment,1,Lab One opens an office,2026-11-13,https://lab.example/news/office,
+investment,2,Lab One hires,2026-11-02,https://lab.example/news/hires,
+investment,3,Lab One's old prize,2026-07-01,https://lab.example/news/prize,
+investment,4,A made-up report,2026-11-20,https://news.example/report,
+engineering,E1,Lab One ships a tool,,,
+"""
+
+
+def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_what_fetch_cant_reach_apart(
+    db, dsn, seed_folder
+):
+    # The register of the seed: Lab One's feed and sitemap, its account on X, and more.
+    seed(dsn, seed_folder)
+    cases(dsn, seed_folder)
+    (seed_folder / "known_items.csv").write_text(CANONICAL_KNOWN)
+    known(dsn, seed_folder)
+    net = Net()
+    lab(
+        net,
+        post(net, "/news/office", "Lab One opens an office", "Fri, 13 Nov 2026 09:00:00 GMT"),
+        post(net, "/news/hires", "Lab One hires", "Thu, 05 Nov 2026 08:30:00 GMT"),
+    )
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    top = report(dsn, Settings(), clock=Clock(NOON), transport=net.transport).split("\n\n")[0].splitlines()
+
+    assert top == [
+        "Events of the cases on a source we follow, held with their text and a time inside their window: 1 of 3",
+        "  Not held:",
+        '    Case 1, 2026-11-14 16:20 UTC, "Lab One\'s essay asks for a slower pace". Not held.',
+        # The seed's channels on X are paused.
+        '    Case 1, 2026-11-14, "Lab One agrees with itself on X". Not held. Its channel, x LabOne, is paused.',
+        "Known items that a source we follow lists, found: 2 of 3",
+        "  Missed:",
+        '    investment 3, 2026-07-01, "Lab One\'s old prize". Channels that are on: 2 on lab.example. Older than'
+        " the first-poll window, which reaches back to 2026-08-31 from the first poll made here.",
+        "Found known items with the right date: 1 of 2",
+        "  Why not:",
+        '    investment 2, 2026-11-02, "Lab One hires". Stored as published 2026-11-05 08:30 UTC, the time its'
+        " feed gives.",
+        "What fetch can't reach, by name. It is no failure:",
+        '    Case 2, 2026-11-19, "Check Co announces a model. Not on a channel we follow". On no source we follow.',
+        '    investment 4, 2026-11-20, "A made-up report". On no source we follow: news.example.',
+        '    engineering E1, no date, "Lab One ships a tool". The list gives no address.',
+    ]
