@@ -159,6 +159,28 @@ def test_a_pair_whose_polls_keep_leaving_a_thing_gives_it_up_after_the_article_t
     assert len(net.requests) == asked
 
 
+def test_runs_by_hand_do_not_use_up_a_pairs_tries_faster_than_a_channel_would(db, dsn):
+    # A channel tries a failed article at most once in article_try_every_hours, however often it is read.
+    feed = add_web_channel(db, FEED)
+    add_case(db, 3, *SUMMER, (feed, "https://lab.example/news/broken"))
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/summer", "A post from the summer", "Sat, 01 Aug 2026 09:00:00 GMT"),
+        post(net, "/news/broken", "A page that fails", "Sun, 02 Aug 2026 09:00:00 GMT"))
+    net.put("https://lab.example/news/broken", status=503)
+
+    for _ in range(CASES.article_tries + 1):
+        run(dsn, CASES, transport=net.transport, clock=clock, every=True)
+        clock.forward(minutes=5)
+
+    assert states(dsn)[(3, feed)][0] == "waiting"
+    # The page comes back, and the timer's run a day later reads it.
+    net.put("https://lab.example/news/broken", article("A page that fails"))
+    clock.forward(days=1)
+    run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+    assert "https://lab.example/news/broken" in keys(db)
+    assert states(dsn) == {(3, feed): ("done", None)}
+
+
 def test_a_pair_that_cant_be_done_says_why_and_is_not_polled(db, dsn):
     feed = add_web_channel(db, FEED)
     notes = add_channel(db, "page", "https://lab.example/docs/release-notes")

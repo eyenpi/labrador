@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from itertools import takewhile
 
 from labrador.article import DAY_ZONES, as_read, as_written, stated
+from labrador.clock import waited
 from labrador.keys import forms, item_key
 
 # What item_time reads of a stored item, for one item or for many.
@@ -216,8 +217,8 @@ def pairs(conn, settings) -> list[Pair]:
                 continue
             # A poll whose new things all failed is failed too, and it left them as well.
             left = list(takewhile(lambda p: p["left_later"], reversed(polls)))
-            if len(left) >= settings.article_tries:
-                why = f"its last {len(left)} polls each left things to a later try, the last: {left[0]['error']}"
+            if (tries := _tries(left, settings)) >= settings.article_tries:
+                why = f"its last {tries} polls each left things to a later try, the last: {left[0]['error']}"
                 found.append(Pair(case["id"], channel, window, DONE, why))
                 continue
             failed = list(takewhile(lambda p: p["status"] != "ok" and not p["left_later"], reversed(polls)))
@@ -234,3 +235,14 @@ def pairs(conn, settings) -> list[Pair]:
             last = polls[-1]["started_at"] if polls else None
             found.append(Pair(case["id"], channel, window, WAITING, why, reached, len(failed), len(left), last))
     return found
+
+
+def _tries(left, settings) -> int:
+    """How many tries polls that left things to a later try made, newest first in left. As for a
+    channel's article, a poll counts as a try only when article_try_every_hours have passed since the
+    last one that counted, so runs by hand can't use the tries up in an afternoon."""
+    tries, last = 0, None
+    for poll in reversed(left):
+        if last is None or waited(last, poll["started_at"], timedelta(hours=settings.article_try_every_hours), settings.run_every_hours):
+            tries, last = tries + 1, poll["started_at"]
+    return tries
