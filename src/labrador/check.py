@@ -30,12 +30,9 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
         # Items that wait for the filter are wrong only when Jev has answered none of them lately.
         # A backlog that shrinks, as after a change to the questions, is shown on the status page.
         limit = now - timedelta(hours=settings.late_run_hours)
-        unfiltered = labrador_filter.waiting(conn, settings, load(), seen_before=limit) if settings.filter_on else []
-        last_answer = conn.execute(
-            "SELECT max(decided_at) AS at FROM filter_result WHERE tokens IS NOT NULL"
-        ).fetchone()["at"]
-        if last_answer and last_answer >= limit:
-            unfiltered = []
+        last_answer = labrador_filter.last_answer(conn)
+        recent = last_answer is not None and last_answer >= limit
+        unfiltered = labrador_filter.waiting(conn, settings, load(), seen_before=limit) if settings.filter_on and not recent else []
         never = conn.execute(
             "SELECT connector, address FROM channel"
             " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",

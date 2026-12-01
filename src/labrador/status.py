@@ -68,8 +68,7 @@ def read(dsn: str, settings, now) -> Status:
         last_poll = conn.execute('SELECT max(started_at) AS at FROM "fetch" WHERE case_from IS NULL').fetchone()["at"]
         # The filter's last run that wrote results: each result, counted by the connector that found the item.
         filtered = conn.execute(
-            "SELECT r.run_at, (SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id"
-            "                  WHERE s.item_id = r.item_id) AS connector, r.result, count(*) AS n"
+            f"SELECT r.run_at, {labrador_filter.connector_of('r.item_id')} AS connector, r.result, count(*) AS n"
             " FROM filter_result r WHERE r.run_at = (SELECT max(run_at) FROM filter_result)"
             " GROUP BY 1, 2, 3"
         ).fetchall()
