@@ -94,7 +94,8 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
         # OpenAlex gives the day only.
         published_at=datetime.fromisoformat(work["publication_date"]).replace(tzinfo=timezone.utc),
         published_date_only=True,
-        error=error,
+        # An item with no text says why.
+        error=error or (None if text else "OpenAlex has no abstract of it, and it has no arXiv id to ask arXiv by."),
     )
 
 

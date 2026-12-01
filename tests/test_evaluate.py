@@ -186,7 +186,7 @@ def test_what_a_later_poll_added_though_the_poll_before_it_could_have_seen_it(db
     lab(
         net,
         first,
-        post(net, "/news/before", "Before the first poll", "Fri, 27 Nov 2026 12:00:00 GMT"),
+        post(net, "/news/before", "Before the first poll", "Fri, 27 Nov 2026 11:30:00 GMT"),
         post(net, "/news/after", "After the first poll", "Sun, 29 Nov 2026 17:00:00 GMT"),
     )
     net.put(research, status=500)
@@ -232,7 +232,7 @@ def test_what_a_later_poll_added_though_the_poll_before_it_could_have_seen_it(db
         "  Channels that are on: 6. With no poll that worked yet: 0. With no second poll that worked yet: 0.",
         "  Every poll after a channel's first reads its window again. There have been 8.",
         "  Counted is what such a poll added though it was published before the last poll before it that worked started.",
-        "    web https://lab.example/feed.xml: https://lab.example/news/before, published 2026-11-27 12:00 UTC,"
+        "    web https://lab.example/feed.xml: https://lab.example/news/before, published 2026-11-27 11:30 UTC,"
         " first seen 2026-11-30 12:00 UTC. The last poll before it that worked started 2026-11-29 12:00 UTC.",
         "    github org/lab-one: gh:release:lab-one/tool@v1, published 2026-11-28 12:00 UTC,"
         " first seen 2026-11-30 12:01 UTC. The last poll before it that worked started 2026-11-29 12:00 UTC.",

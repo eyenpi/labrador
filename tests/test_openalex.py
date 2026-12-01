@@ -281,7 +281,7 @@ def test_an_abstract_that_openalex_lacks_is_read_from_arxiv_with_a_pause_between
 
     run(dsn, Settings(arxiv_pause_seconds=5), transport=api.transport, clock=clock)
 
-    items = {r["key"]: r for r in db.execute("SELECT key, text, record FROM item")}
+    items = {r["key"]: r for r in db.execute("SELECT key, text, error, record FROM item")}
     assert {key: r["text"] for key, r in items.items()} == {
         "arxiv:2611.00001": "We read a long book and then we wrote a short one.",
         "arxiv:2611.00002": "A second abstract.",
@@ -289,6 +289,9 @@ def test_an_abstract_that_openalex_lacks_is_read_from_arxiv_with_a_pause_between
         "arxiv:2611.00004": ABSTRACT,
         "doi:10.5281/zenodo.5": None,
     }
+    # An item with no text says why.
+    assert items["doi:10.5281/zenodo.5"]["error"] == "OpenAlex has no abstract of it, and it has no arXiv id to ask arXiv by."
+    assert items["arxiv:2611.00001"]["error"] is None
     # arXiv's own record of the paper is kept beside OpenAlex's.
     assert items["arxiv:2611.00001"]["record"]["arxiv"]["id"] == "http://arxiv.org/abs/2611.00001v1"
     assert set(items["arxiv:2611.00004"]["record"]) == {"openalex"}
