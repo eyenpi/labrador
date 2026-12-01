@@ -379,7 +379,9 @@ def _second_polls(conn, settings) -> list[str]:
     ).fetchone()["n"]
     added = conn.execute(
         "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at,"
-        " before.started_at, before.error AS note"
+        " before.started_at, before.error AS note,"
+        # The note of the poll that stored it.
+        ' (SELECT error FROM "fetch" WHERE channel_id = s.channel_id AND ended_at = s.seen_at LIMIT 1) AS stored_note'
         " FROM item i"
         # The sighting made by the poll that added the item.
         " JOIN sighting s ON s.item_id = i.id AND s.seen_at = i.first_seen_at"
@@ -396,8 +398,11 @@ def _second_polls(conn, settings) -> list[str]:
     # A poll that worked and left a note had things that failed or wait. What the next
     # poll adds then may be what it read on a later try. The note says how many waited,
     # and not which, so these are shown with it and a person compares the two.
-    counted = [row for row in added if not row["note"]]
-    waited = [row for row in added if row["note"]]
+    # A feed can put up an entry dated before the poll that last read it. The poll that stored it
+    # says so in its note, and such an item is no poll's miss.
+    late = [row for row in added if row["address"] in (row["stored_note"] or "").partition("after the date")[2]]
+    counted = [row for row in added if not row["note"] and row not in late]
+    waited = [row for row in added if row["note"] and row not in late]
     channels = conn.execute(
         "SELECT count(*) AS is_on, count(*) FILTER (WHERE worked = 0) AS none,"
         " count(*) FILTER (WHERE worked < 2) AS no_second"
@@ -438,6 +443,13 @@ def _second_polls(conn, settings) -> list[str]:
                 f"  Not counted, {numbered(len(waited), 'item')} added after a poll that left things failing"
                 " or waiting. That poll's note says how many:",
                 *map(line, waited),
+            ]
+        if late:
+            one = len(late) == 1
+            lines += [
+                f"  Not counted, {numbered(len(late), 'item')} {'its' if one else 'their'} feed listed only after"
+                f" the date {'it carries' if one else 'they carry'}:",
+                *map(line, late),
             ]
         lines.append(
             "  Not counted either: an item whose date does not say when a poll could first see it. That is a date"

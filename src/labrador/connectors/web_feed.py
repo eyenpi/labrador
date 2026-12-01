@@ -13,12 +13,19 @@ from labrador.poll import NothingFound, Poll
 
 
 def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
-    """The feed's entries inside the window, by key. A feed needs nothing remembered."""
+    """The feed's entries inside the window, by key, and what to remember: the keys it lists now.
+
+    A feed sometimes puts up an entry dated before the last poll that read it. Such an entry is
+    named under "late", when the last listing is known and did not hold it, so that a later step
+    does not take it for one that poll missed.
+    """
     listing = poll.get(poll.channel["address"])
     entries = feedparser.parse(listing.body).entries
     if not entries:
         raise NothingFound(listing)
-    found = {}
+    before = poll.channel["memory"].get("listed")
+    last_ok = poll.channel.get("last_ok_at")
+    found, late = {}, []
     for entry in entries:
         # An entry with no address of its own has no key, so it is left out.
         if not entry.get("link"):
@@ -54,7 +61,9 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
                 date_only=date_only,
             ),
         )
-    return found, {}
+        if before is not None and last_ok and key not in before and published and published < last_ok:
+            late.append(key)
+    return found, {"listed": sorted(found), "late": late}
 
 
 def _time(entry, name) -> datetime | None:

@@ -227,19 +227,21 @@ def test_what_a_later_poll_added_though_the_poll_before_it_could_have_seen_it(db
     stored(db, news, "https://lab.example/news/x", hours(1))
 
     assert section(report(dsn, ONE_TRY, clock=clock, transport=net.transport), "Items added by a second poll") == [
-        "Items added by a second poll of the same window: 2",
+        "Items added by a second poll of the same window: 1",
         "  Duplicates. Anything above zero is a bug.",
         "  Channels that are on: 6. With no poll that worked yet: 0. With no second poll that worked yet: 0.",
         "  Every poll after a channel's first reads its window again. There have been 8.",
         "  Counted is what such a poll added though it was published before the last poll before it that worked started.",
-        "    web https://lab.example/feed.xml: https://lab.example/news/before, published 2026-11-27 11:30 UTC,"
-        " first seen 2026-11-30 12:00 UTC. The last poll before it that worked started 2026-11-29 12:00 UTC.",
         "    github org/lab-one: gh:release:lab-one/tool@v1, published 2026-11-28 12:00 UTC,"
         " first seen 2026-11-30 12:01 UTC. The last poll before it that worked started 2026-11-29 12:00 UTC.",
         "  Not counted, 1 item added after a poll that left things failing or waiting. That poll's note says how many:",
         "    web https://lab.example/blog/feed.xml: https://lab.example/blog/b, published 2026-11-30 09:00 UTC,"
         " first seen 2026-12-01 12:00 UTC. The last poll before it that worked started 2026-11-30 12:00 UTC."
         " Its note: 1 of 2 articles failed, the first: 500 from https://lab.example/blog/b, after 1 tries",
+        # The news feed did not list it at the first poll, though it is dated before it.
+        "  Not counted, 1 item its feed listed only after the date it carries:",
+        "    web https://lab.example/feed.xml: https://lab.example/news/before, published 2026-11-27 11:30 UTC,"
+        " first seen 2026-11-30 12:00 UTC. The last poll before it that worked started 2026-11-29 12:00 UTC.",
         "  Not counted either: an item whose date does not say when a poll could first see it. That is a date"
         " with no time, a repository or a model, which is dated by when it was made, and an item with no date.",
         "  Stored under two keys that differ only by www.: 1",
@@ -867,3 +869,24 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         '    investment 4, 2026-11-20, "A made-up report". On no source we follow: news.example.',
         '    engineering E1, no date, "Lab One ships a tool". The list gives no address.',
     ]
+
+
+def test_an_entry_a_feed_lists_only_after_the_date_it_carries_is_counted_apart_from_repeats(db, dsn):
+    # Seen on prod: a feed put up an entry dated hours before the poll that last read it.
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    first = post(net, "/news/first", "First", "Sun, 29 Nov 2026 08:00:00 GMT")
+    lab(net, first)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+    clock.forward(hours=1)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+    late = post(net, "/news/late", "Late", "Sun, 29 Nov 2026 11:30:00 GMT")
+    lab(net, late, first)
+    clock.forward(hours=1)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+
+    note = db.execute('SELECT error FROM "fetch" ORDER BY id DESC LIMIT 1').fetchone()["error"]
+    assert note == "1 entry the feed lists only after the date it carries: https://lab.example/news/late"
+    lines = section(report(dsn, HOURLY, clock=clock, transport=net.transport), "Items added by a second poll")
+    assert lines[0] == "Items added by a second poll of the same window: 0"
+    assert "  Not counted, 1 item its feed listed only after the date it carries:" in lines
