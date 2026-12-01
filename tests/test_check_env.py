@@ -96,8 +96,9 @@ def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_
     x = add_channel(db, "x", "LabOne")
     db.execute("UPDATE channel SET last_polled_at = %s", (NOON,))
     add_item(db, web, "done", "Done", seen=NOON - timedelta(hours=5))
-    # Posts on X are left out of the filter here, as a setting can leave out any connector.
-    settings = Settings(jev_retry_seconds=0, jev_connectors=["web"])
+    # Posts on X are left out of the filter here, as a setting can leave out any connector. The day's run is
+    # off, so its late brief is not among the reasons.
+    settings = Settings(jev_retry_seconds=0, jev_connectors=["web"], day_run_on=False)
     labrador_filter.run(dsn, settings, key="k", transport=Jev().transport, clock=Clock())
     # Seen after the filter ran, and a post on X.
     add_item(db, web, "fresh", "Fresh", seen=NOON - timedelta(minutes=30))
@@ -115,4 +116,4 @@ def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_
         "2 items seen before 2026-11-29 13:00 UTC wait for the filter, and Jev has answered no item since 2026-11-29 12:00 UTC."
     ]
     # Off on prod until Ali turns it on: then nobody waits.
-    assert wrong(dsn, Settings(filter_on=False), running=COMMIT, expected=COMMIT, now=later) == []
+    assert wrong(dsn, Settings(filter_on=False, day_run_on=False), running=COMMIT, expected=COMMIT, now=later) == []

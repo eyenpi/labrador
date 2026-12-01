@@ -5,6 +5,7 @@ from datetime import timedelta
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador import day
 from labrador import filter as labrador_filter
 from labrador.questions import load
 
@@ -39,6 +40,9 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
             " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",
             (settings.connectors_on,),
         ).fetchall() if settings.run_polls == "regular" else []
+    brief = day.late(dsn, now, settings)
+    if brief:
+        reasons.append(brief)
     if unfiltered:
         since = f"since {last_answer:%Y-%m-%d %H:%M UTC}" if last_answer else "yet"
         reasons.append(

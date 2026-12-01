@@ -44,3 +44,57 @@ def test_the_timer_starts_nothing_and_needs_no_key_when_the_run_is_not_due(dsn, 
 
     assert main(["day", "--timer", "--at", "2026-12-02T12:00"]) == 0
     assert capsys.readouterr().out.strip() == "The day's run is not due."
+
+
+def brief(db, at, simulation_id=None):
+    """A run of at that finished with its brief."""
+    run_id = db.execute("INSERT INTO day_run (at, simulation_id, agents, settings, started_at, status)"
+                        " VALUES (%s, %s, '{}', '{}', %s, 'finished') RETURNING id", (at, simulation_id, at)).fetchone()["id"]
+    db.execute("INSERT INTO brief (run_id, alerts, moved, closed, instructions, could_not, written_at)"
+               " VALUES (%s, '[]', '[]', '[]', '[]', 'Nothing.', %s)", (run_id, at))
+
+
+LATE = "The day's run of 2026-12-02 has written no brief by 14:00 UTC."
+
+
+def test_the_brief_is_late_an_hour_after_the_runs_hour_until_a_live_run_writes_one(db, dsn):
+    assert day.late(dsn, NOON + 2 * HOUR - timedelta(seconds=1), ON) is None
+    assert day.late(dsn, NOON + 2 * HOUR, ON) == LATE
+    live(db, NOON + HOUR, "unfinished")
+    brief(db, NOON + HOUR, day.new_simulation(dsn, NOON.date(), NOON.date(), {}))
+    assert day.late(dsn, NOON + 3 * HOUR, ON) == LATE
+    assert day.late(dsn, NOON + 3 * HOUR, Settings(day_run_hour=13, day_run_on=False)) is None
+    brief(db, NOON + 2 * HOUR)
+    assert day.late(dsn, NOON + 3 * HOUR, ON) is None
+    # Yesterday's brief does not count for today.
+    assert day.late(dsn, NOON + 26 * HOUR, ON) == "The day's run of 2026-12-03 has written no brief by 14:00 UTC."
+
+
+def test_a_late_brief_opens_one_problem_that_closes_when_the_brief_is_written(db, dsn):
+    day.brief_problem(dsn, NOON + 2 * HOUR, ON)
+    day.brief_problem(dsn, NOON + 3 * HOUR, ON)
+    brief(db, NOON + 3 * HOUR)
+    day.brief_problem(dsn, NOON + 4 * HOUR, ON)
+
+    got = db.execute("SELECT kind, what, since, times, cleared_at FROM problem").fetchall()
+    assert [tuple(p.values()) for p in got] == [("day_brief_late", LATE, NOON + 2 * HOUR, 2, NOON + 4 * HOUR)]
+
+
+def test_check_fails_while_the_brief_is_late(db, dsn):
+    from labrador.check import wrong
+
+    reasons = wrong(dsn, ON, running="abc1234", expected="abc1234", now=NOON + 2 * HOUR)
+
+    assert LATE in reasons
+
+
+def test_the_timer_opens_the_problem_even_when_the_run_can_not_start(db, dsn, monkeypatch):
+    from labrador.cli import main
+
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    assert main(["day", "--timer", "--at", "2026-12-02T14:00"]) == 1
+
+    assert [p["what"] for p in db.execute("SELECT what FROM problem WHERE cleared_at IS NULL")] == [LATE]

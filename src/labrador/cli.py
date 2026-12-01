@@ -33,6 +33,20 @@ def _settings():
     return settings.load(Path(os.environ["LABRADOR_SETTINGS"]))
 
 
+def _at(args) -> datetime:
+    """T of the day's run: the time given, in UTC when it names no zone, or now."""
+    if args.at is None:
+        return datetime.now(timezone.utc)
+    return args.at.replace(tzinfo=timezone.utc) if args.at.tzinfo is None else args.at
+
+
+def _due(dsn, at: datetime, settings) -> bool:
+    """What the timer does each hour before the day's run: open or close the problem of a late brief, then say
+    whether the run is due. The problem opens first, so a run that can't start leaves it open."""
+    day.brief_problem(dsn, at, settings)
+    return day.due(dsn, at, settings)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="labrador")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -274,9 +288,7 @@ def main(argv=None) -> int:
         deletions.serve(dsn, _settings())
     elif args.command == "evaluate":
         print(evaluate.report(dsn, _settings()))
-    elif args.command == "day" and args.timer and not day.due(
-            dsn, (args.at.replace(tzinfo=timezone.utc) if args.at and args.at.tzinfo is None else args.at)
-            or datetime.now(timezone.utc), _settings()):
+    elif args.command == "day" and args.timer and not _due(dsn, _at(args), _settings()):
         print("The day's run is not due.")
     elif args.command in ("day", "simulate"):
         key = os.environ.get("ANTHROPIC_API_KEY")
@@ -287,8 +299,9 @@ def main(argv=None) -> int:
         client = anthropic.Anthropic(api_key=key)
         try:
             if args.command == "day":
-                at = (args.at.replace(tzinfo=timezone.utc) if args.at and args.at.tzinfo is None else args.at) or datetime.now(timezone.utc)
-                run_id = day.run_day(dsn, at, None, loaded, client, day.agents_now(client))
+                run_id = day.run_day(dsn, _at(args), None, loaded, client, day.agents_now(client))
+                if args.timer:
+                    day.brief_problem(dsn, datetime.now(timezone.utc), loaded)
                 print(f"run {run_id}")
             elif args.resume is not None:
                 print("finished" if day.resume(dsn, args.resume, loaded, client) else "stopped")
