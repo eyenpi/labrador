@@ -335,6 +335,8 @@ def _write_reading(run, agent, given) -> Answer:
         held = _holdings(conn, run)
         for company in companies:
             company["holding"] = company["ticker"].upper() in held
+        if not run.writes:
+            return Answer(_json({"reading": None, "companies": companies}))
         try:
             reading_id = conn.execute(
                 "INSERT INTO reading (thread_id, run_id, agent, what_changed, shown_by, chain_link, companies, claims,"

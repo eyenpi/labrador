@@ -121,6 +121,8 @@ class Run:
     # The SEC's client of this run, made when a tool first needs it, and the way to Jev.
     sec: object = None
     jev_transport: object = None
+    # False when a past run is asked a question: then a reading is checked and not stored.
+    writes: bool = True
 
     def close(self) -> None:
         """Drop the run's views, stop the agent's role logging in, and let the next run start."""
@@ -156,12 +158,20 @@ def new_simulation(dsn: str, starts: date, ends: date, agents: dict, clock=Clock
         ).fetchone()[0]
 
 
+def _lock(dsn: str) -> psycopg.Connection:
+    """The lock that lets one run of the day, or one question to a past run, go at a time. It holds until the
+    connection closes."""
+    lock = psycopg.connect(dsn, autocommit=True)
+    if not lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK,)).fetchone()[0]:
+        lock.close()
+        raise Busy("Another run of the day is going.")
+    return lock
+
+
 def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings, agents: dict, clock=Clock()) -> Run:
     """Record a run as going, write each item's time, and make the run's views."""
-    lock = psycopg.connect(dsn, autocommit=True)
+    lock = _lock(dsn)
     try:
-        if not lock.execute("SELECT pg_try_advisory_lock(%s)", (LOCK,)).fetchone()[0]:
-            raise Busy("Another run of the day is going.")
         kept = settings.model_dump(include=set(RUN_SETTINGS))
         with psycopg.connect(dsn, row_factory=dict_row) as conn:
             try:
@@ -449,3 +459,29 @@ def due(dsn: str, now: datetime, settings: Settings) -> bool:
         return conn.execute(
             "SELECT 1 FROM day_run WHERE simulation_id IS NULL AND status = 'finished' AND at >= %s", (hour,),
         ).fetchone() is None
+
+
+# The tools a question to a past run refuses: all they do is write.
+ONLY_WRITE = ("thread", "write_brief")
+
+
+def ask(dsn: str, run_id: int, tool: str, given: dict, settings: Settings) -> tools.Answer:
+    """One tool call answered as a past run would have answered it, at its T and in its scope.
+
+    A reading is checked and not stored. read_filing stores the filing it reads, as in a run."""
+    if tool in ONLY_WRITE:
+        return tools.Answer(f"A past run writes nothing, and {tool} only writes.", True)
+    lock = _lock(dsn)
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            found = conn.execute("SELECT at, simulation_id, agents FROM day_run WHERE id = %s", (run_id,)).fetchone()
+            if not found:
+                raise ValueError(f"There is no run {run_id}.")
+            sight.write_item_times(conn, settings.day_zones)
+        agent_dsn = sight.open_views(dsn, run_id, found["at"], found["simulation_id"])
+    except BaseException:
+        lock.close()
+        raise
+    with Run(run_id, found["at"], found["simulation_id"], settings, dsn, found["agents"], agent_dsn, lock,
+             writes=False) as run:
+        return tools.answer(run, "lead", tool, given)

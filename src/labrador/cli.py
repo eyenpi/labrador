@@ -6,6 +6,7 @@ LABRADOR_SETTINGS. Neither is ever printed.
 
 import argparse
 import logging
+import json
 import os
 import sys
 from pathlib import Path
@@ -91,6 +92,10 @@ def main(argv=None) -> int:
     simulating.add_argument("start", nargs="?", type=date.fromisoformat, help="the first day, YYYY-MM-DD")
     simulating.add_argument("end", nargs="?", type=date.fromisoformat, help="the last day, YYYY-MM-DD")
     simulating.add_argument("--resume", type=int, help="go on with this simulation from its first day not finished")
+    asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
+    asking.add_argument("run", type=int, help="the run's number")
+    asking.add_argument("tool", help="query, read_item, screen, search_filings, read_filing or write_reading")
+    asking.add_argument("input", type=json.loads, help="the tool's input, as JSON")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -295,6 +300,14 @@ def main(argv=None) -> int:
         except (day.Busy, day.RunExists) as refused:
             print(f"{args.command}: {refused}", file=sys.stderr)
             return 1
+    elif args.command == "ask":
+        try:
+            answered = day.ask(dsn, args.run, args.tool, args.input, _settings())
+        except (day.Busy, ValueError) as refused:
+            print(f"ask: {refused}", file=sys.stderr)
+            return 1
+        print(answered.text)
+        return 1 if answered.is_error else 0
     elif args.command == "status":
         print(report(dsn, _settings(), commit=commit, now=datetime.now(timezone.utc)))
     return 0
