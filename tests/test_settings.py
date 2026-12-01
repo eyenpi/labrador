@@ -58,6 +58,25 @@ FILTER_DEFAULTS = {
     "label_second": 40,
 }
 
+# The labels' own settings, which the page does not list: Anthropic's models and prices read on 1 December 2026.
+LABEL_DEFAULTS = {
+    "label_model": "claude-opus-5-5",
+    "label_second_model": "claude-sonnet-5-5",
+    "label_prices_usd": {"claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10]},
+    "label_batch_share": 0.5,
+    "label_cache_read_share": 0.05,
+    "label_cache_write_share": 1.25,
+    "label_test_allowed_wrong": 2,
+    "label_confidence": 0.95,
+    "label_recall_bar": 0.95,
+    "label_bands": 5,
+}
+
+
+def test_the_labels_use_the_models_the_page_names_at_their_prices():
+    got = Settings().model_dump()
+    assert {name: got[name] for name in LABEL_DEFAULTS} == LABEL_DEFAULTS
+
 
 def test_the_filter_defaults_are_the_numbers_on_its_page():
     got = Settings().model_dump()
@@ -133,7 +152,7 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         "x_first_poll_budget_usd": 3,
         "x_daily_cap_usd": 1,
-        "jev_daily_cap": 2000,
+        "jev_daily_cap": 15000,
     }
 
 

@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 
 from labrador import db, deletions, evaluate, settings
 from labrador import filter as labrador_filter
+from labrador import labels
+from labrador.clock import Clock
 from labrador import register
 from labrador.check import wrong
 from labrador.run import CantPoll, run
@@ -68,6 +70,16 @@ def main(argv=None) -> int:
         " budget for first polls. What it stores is marked as found on a first poll, and the channels are left as"
         " they were",
     )
+    labelling = commands.add_parser(
+        "label",
+        help="the labels that measure the filter: truth loads the known events, the events of the cases and"
+        " the noise picked by hand; test, tuning, check, repeats and second send a set to Anthropic's Batch API;"
+        " report prints the labeller's own test and the table of bars; numbers prints the numbers of the check set",
+    )
+    labelling.add_argument("what", choices=["truth", "test", "tuning", "check", "repeats", "second", "report", "numbers"])
+    labelling.add_argument("--noise", nargs="*", default=[], help="for truth: the keys of the noise picked by hand")
+    labelling.add_argument("--again", action="store_true", help="send again the items whose batch ended without an answer for them")
+    labelling.add_argument("--new", action="store_true", help="for check: draw a new check set, after the questions or bars changed")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -174,6 +186,25 @@ def main(argv=None) -> int:
             return 1
         if not ran:
             print("Another run holds the lock. Nothing done.")
+    elif args.command == "label":
+        loaded = _settings()
+        if args.what == "truth":
+            print("\n".join(labels.truth(dsn, args.noise, clock=Clock())))
+        elif args.what == "numbers":
+            print("\n".join(plain(line) for line in labels.numbers(dsn, loaded)))
+        elif args.what == "report":
+            print("\n".join(labels.test_report(dsn, loaded) + [""] + labels.bars(dsn, loaded, "tuning")))
+        else:
+            # The key is read from the environment and handed on, never printed.
+            key = os.environ.get("ANTHROPIC_API_KEY")
+            if not key:
+                print("label: there is no ANTHROPIC_API_KEY", file=sys.stderr)
+                return 1
+            # Each line is printed as soon as it is known, so the batch's id is seen before the wait.
+            labels.label(
+                dsn, loaded, args.what, batches=labels.Batches(key), clock=Clock(), again=args.again, new=args.new,
+                say=lambda line: print(plain(line), flush=True),
+            )
     elif args.command == "filter":
         # The key is read from the environment and handed on, never printed.
         key = os.environ.get("TYPESAFE_API_KEY")

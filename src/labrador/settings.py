@@ -177,6 +177,36 @@ class Settings(_Strict):
     label_check_dropped: int = 300
     label_repeats: int = 50
     label_second: int = 40
+    # The labels: the draw, the models, and how a batch is waited for.
+    label_seed: int = 20261201
+    label_model: str = "claude-opus-5-5"
+    label_second_model: str = "claude-sonnet-5-5"
+    label_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    label_max_tokens: int = Field(8000, ge=1)
+    label_wait_minutes: float = Field(50, ge=0)
+    label_poll_seconds: float = Field(30, gt=0)
+    # Anthropic's prices, dollars per million tokens in and out, read on 1 December 2026. A token read
+    # from the cache costs this share of an input token, and the Batch API this share of the whole.
+    label_prices_usd: dict[str, list[float]] = {"claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10]}
+    label_cache_read_share: float = 0.05
+    label_cache_write_share: float = 1.25
+    label_batch_share: float = 0.5
+    # The bars the tuning table tries.
+    label_keep_bars: list[float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]
+    label_off_topic_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
+    label_says_nothing_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
+    # The labeller's own test fails when more than this many items are wrong.
+    label_test_allowed_wrong: int = Field(2, ge=0)
+    # The numbers of the check: the confidence of each interval, the recall each team must reach, the
+    # bands Jev's probabilities are counted in, how much of a title a line shows, and what step 3 is
+    # assumed to read and write for one item, with its model, since step 3 is not designed yet.
+    label_confidence: float = Field(0.95, gt=0, lt=1)
+    label_recall_bar: float = Field(0.95, ge=0, le=1)
+    label_bands: int = Field(5, ge=1)
+    label_title_chars: int = Field(80, ge=1)
+    step3_model: str = "claude-opus-5-5"
+    step3_tokens_in: int = 4000
+    step3_tokens_out: int = 1000
 
 
     @field_validator("day_zones")

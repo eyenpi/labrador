@@ -10,6 +10,7 @@ dependencies = [
     "pydantic",
     "psycopg[binary]",
     "typesafe-sdk[zstd]==0.7.6",
+    "anthropic==2.14.0",
 ]
 
 [project.scripts]

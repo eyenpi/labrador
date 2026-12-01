@@ -8,5 +8,6 @@ connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
 x_first_poll_budget_usd = 3
 x_daily_cap_usd = 1
 
-# The filter sends at most this many items to Jev in a day.
-jev_daily_cap = 2000
+# The filter sends at most this many items to Jev in a day. Raised from 2,000 for the copy of
+# prod's data in part 5 of the filter's build, about 10,000 items, within the $2.50 Ali gave for Jev.
+jev_daily_cap = 15000
