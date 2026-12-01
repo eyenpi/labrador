@@ -414,6 +414,8 @@ def day_time(on: date, settings: Settings) -> datetime:
 
 def simulate(dsn: str, starts: date, ends: date, settings: Settings, client, agents: dict, clock=Clock()) -> int:
     """Make a simulation of a past period and run its days. Returns the simulation's number."""
+    # Refused before the simulation is made while another run is going, so a refusal leaves no empty one.
+    _lock(dsn).close()
     scope = new_simulation(dsn, starts, ends, agents, clock)
     logger.info("Simulation %s, %s to %s", scope, starts, ends)
     resume(dsn, scope, settings, client, clock)

@@ -66,3 +66,15 @@ def test_the_commands_say_so_when_there_is_no_key_for_anthropic(dsn, monkeypatch
     assert main(["day"]) == 1
 
     assert capsys.readouterr().err.splitlines() == ["simulate: there is no ANTHROPIC_API_KEY", "day: there is no ANTHROPIC_API_KEY"]
+
+
+def test_a_simulation_refused_while_a_run_is_going_leaves_no_simulation_behind(db, dsn):
+    import pytest
+
+    from tests.made_up_day import sim_run
+
+    with sim_run(dsn):
+        with pytest.raises(day.Busy):
+            day.simulate(dsn, date(2026, 9, 28), date(2026, 9, 28), Settings(), client([]), AGENTS, clock=NoWait())
+
+    assert db.execute("SELECT count(*) AS n FROM simulation").fetchone()["n"] == 1
