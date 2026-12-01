@@ -140,3 +140,16 @@ def test_a_second_run_of_the_same_time_in_the_same_scope_is_refused(db, dsn):
         day.begin(dsn, T, scope, Settings(), AGENTS)
     # Another scope may run the same day.
     day.begin(dsn, T, None, Settings(), AGENTS).close()
+
+
+def test_a_long_session_that_drops_now_and_then_is_followed_to_its_end(db, dsn):
+    # The waits of the setting allow one drop in a row. Drops apart, with events between, are each a new first.
+    made_up = client([
+        call(1, "query", {"sql": "SELECT 1"}), Dropped,
+        call(2, "query", {"sql": "SELECT 2"}), Dropped,
+        call(3, "write_brief", BRIEF), idle(1, "end_turn"),
+    ])
+
+    run_id = go(dsn, made_up, settings=Settings(retry_waits_seconds=[1]))
+
+    assert db.execute("SELECT status FROM day_run WHERE id = %s", (run_id,)).fetchone()["status"] == "finished"

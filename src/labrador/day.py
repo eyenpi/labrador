@@ -212,12 +212,16 @@ class Driver:
                         self._say(message)
                         sent = True
                     else:
+                        before = len(self.seen)
                         ended = self._catch_up()
+                        # Drops that come apart, with news between them, are not a broken connection.
+                        drops = 0 if len(self.seen) > before else drops
                         if ended:
                             outcome = self._ended(ended)
                             if outcome:
                                 return outcome
                     for event in stream:
+                        drops = 0
                         ended = self._handle(event)
                         if ended:
                             outcome = self._ended(ended)
