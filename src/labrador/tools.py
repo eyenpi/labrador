@@ -20,7 +20,7 @@ from typesafe_sdk import Noul, NoulCriteria
 from labrador import jev, sight
 from labrador.filter import seen_by_jev
 from labrador.questions import Questions
-from labrador.sec import Sec, SecFailed, document_text, filing_at
+from labrador.sec import NEW_YORK, Sec, SecFailed, document_text, filing_at
 
 
 @dataclass(frozen=True)
@@ -419,21 +419,38 @@ def _search_filings(run, agent, given) -> Answer:
         raise Refused("forms is a list of forms, such as 8-K.")
     company = given.get("company")
     day = run.at.date()
+    # The SEC accepts a filing by the end of its filing day in New York. So one filed before T's day there was
+    # public at T, and only a filing of T's day needs its exact time.
+    t_day = run.at.astimezone(NEW_YORK).date()
     start, end = _date(given, "from", date(2001, 1, 1)), min(_date(given, "to", day), day)
     sec = _sec(run)
     try:
         found = sec.search(words, company if isinstance(company, str) else None, forms, start, end)
-        hits, later = [], 0
-        for hit in found[: run.settings.sec_hits]:
-            accepted, _ = sec.accepted(hit["filing"])
+    except SecFailed as failed:
+        raise Refused(f"{failed} Say in the reading what could not be checked.") from None
+    hits, later, unknown = [], 0, 0
+    for hit in found[: run.settings.sec_hits]:
+        try:
+            filed = date.fromisoformat(hit["file_date"])
+        except (TypeError, ValueError):
+            filed = None
+        if filed and filed < t_day:
+            accepted = filed.isoformat()
+        else:
+            try:
+                accepted, _ = sec.accepted(hit["filing"])
+            except SecFailed:
+                # Without its time, a hit of T's day can't be shown to be public at T. It goes, not the search.
+                unknown += 1
+                continue
             if accepted > run.at:
                 later += 1
                 continue
-            hits.append({"company": hit["company"], "form": hit["form"], "document": hit["document"],
-                         "items": hit["items"], "accepted": accepted, "address": hit["filing"].address})
-    except SecFailed as failed:
-        raise Refused(f"{failed} Say in the reading what could not be checked.") from None
+        hits.append({"company": hit["company"], "form": hit["form"], "document": hit["document"],
+                     "items": hit["items"], "accepted": accepted, "address": hit["filing"].address})
     note = {"more": f"The search found {len(found)}; these are the first {run.settings.sec_hits}."} if len(found) > run.settings.sec_hits else {}
+    if unknown:
+        note["time_unknown"] = unknown
     return Answer(_json({"hits": hits, "accepted_after_t": later} | note))
 
 

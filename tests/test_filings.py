@@ -134,3 +134,27 @@ def test_requests_to_the_sec_keep_to_the_rate_of_the_setting(db, dsn):
 
     # Three requests: the search and two filings' times. Each after the first waits half a second.
     assert clock.sleeps == [0.5, 0.5]
+
+
+def test_a_filing_filed_before_ts_day_needs_no_time_and_one_whose_time_cant_be_read_is_dropped(db, dsn):
+    # A filing is accepted by the end of its filing day in New York, so one filed before T's day was public at T.
+    # On T's day only the exact time tells. When the SEC has no index headers for it, that hit goes, not the search.
+    old, unknown = "0000999001-10-000109", "0000999001-26-000103"
+    net = sec_net()
+    net.put("https://efts.sec.gov/LATEST/search-index?q=%22chief+executive%22&dateRange=custom&startdt=2001-01-01"
+            "&enddt=2026-09-28&forms=8-K&entityName=Data+Store", json.dumps({"hits": {"hits": [
+                hit(unknown, "unknown.htm", "2026-09-28", "8-K", 1),
+                hit(BEFORE, "data-20260928.htm", "2026-09-28", "8-K", 1),
+                hit(old, "old.htm", "2010-03-05", "10-K", 1)]}}), type="application/json")
+    with sim_run(dsn) as run:
+        found = answer(with_sec(run, net), "analyst", "search_filings",
+                       {"words": '"chief executive"', "company": "Data Store", "forms": ["8-K"]})
+
+    assert not found.is_error, found.text
+    got = json.loads(found.text)
+    assert [(h["address"], h["accepted"]) for h in got["hits"]] == [
+        (archive(BEFORE, "data-20260928.htm"), "2026-09-28T12:30:44+00:00"),
+        (archive(old, "old.htm"), "2010-03-05"),
+    ]
+    assert got["time_unknown"] == 1
+    assert net.asked(archive(old, f"{old}-index-headers.html")) == 0
