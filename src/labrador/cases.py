@@ -7,7 +7,7 @@ channels published inside its window, and this says when an item counts as publi
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from labrador.article import DAY_ZONES, as_a_day, as_written, stated
+from labrador.article import DAY_ZONES, as_read, as_written, stated
 from labrador.keys import forms, item_key
 
 # What item_time reads of a stored item, for one item or for many.
@@ -17,6 +17,8 @@ TIMED = (
     " i.error IS NOT NULL AS in_place_of_text,"
     # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
     " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
+    # The feed's own words for the published time, when it came from a feed.
+    " i.record->'feed'->>'published' AS feed_published,"
     # Whether the poll that stored it was not a first poll.
     " EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)"
     " AS seen_live FROM item i"
@@ -31,6 +33,7 @@ def not_stored_yet(found) -> dict:
         "published_at": found.published_at,
         "published_date_only": found.published_date_only,
         "listing_date": (record.get("sitemap") or {}).get("lastmod") or (record.get("feed") or {}).get("updated"),
+        "feed_published": (record.get("feed") or {}).get("published"),
         "first_seen_at": None,
         "seen_live": False,
     }
@@ -55,10 +58,8 @@ def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
     if given:
         return end_of_day(*given), "given by the case"
     if item["published_at"]:
-        published = (item["published_at"], item["published_date_only"])
-        # A web item stored before the rule on midnights in day_zones counts as its day all the same.
-        if item["key"].startswith("http"):
-            published = as_a_day(*published, zones)
+        # An item stored before today's rules on dates is read by them, from its feed's own words.
+        published = as_read(item["published_at"], item["published_date_only"], item.get("feed_published"), zones)
         return end_of_day(*published), "its published time"
     listed = as_written(item["listing_date"] or "")
     if listed:

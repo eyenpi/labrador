@@ -221,6 +221,8 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/la-summer", published="Wed, 23 Sep 2026 07:00:00 GMT"),
         post(net, "/news/la-winter", published="Mon, 16 Nov 2026 08:00:00 GMT"),
         post(net, "/news/la-one-in-the-morning", published="Wed, 23 Sep 2026 08:00:00 GMT"),
+        # Written in another zone, the hour is the source's own, whatever it is in Los Angeles.
+        post(net, "/news/la-midnight-written-in-berlin", published="Wed, 23 Sep 2026 09:00:00 +0200"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -245,6 +247,7 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "la-summer": (datetime(2026, 9, 23, tzinfo=UTC), True),
         "la-winter": (datetime(2026, 11, 16, tzinfo=UTC), True),
         "la-one-in-the-morning": (datetime(2026, 9, 23, 8, 0, tzinfo=UTC), False),
+        "la-midnight-written-in-berlin": (datetime(2026, 9, 23, 7, 0, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }

@@ -895,3 +895,49 @@ def test_an_entry_a_feed_lists_only_after_the_date_it_carries_is_counted_apart_f
     lines = section(report(dsn, HOURLY, clock=clock, transport=net.transport), "Items added by a second poll")
     assert lines[0] == "Items added by a second poll of the same window: 0"
     assert "  Not counted, 1 item its feed listed only after the date it carries:" in lines
+
+
+def test_an_entry_dated_by_its_day_alone_is_never_called_late(db, dsn):
+    # Its day counts from its first moment, before any poll that day, so the date says nothing late.
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    first = post(net, "/news/first", "First", "Sun, 29 Nov 2026 08:00:00 GMT")
+    lab(net, first)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+    clock.forward(hours=1)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+    lab(net, post(net, "/news/a-day", "A day", "Sun, 29 Nov 2026"), first)
+    clock.forward(hours=1)
+    run(dsn, HOURLY, transport=net.transport, clock=clock)
+
+    assert db.execute('SELECT error FROM "fetch" ORDER BY id DESC LIMIT 1').fetchone()["error"] is None
+
+
+def test_a_poll_whose_note_only_names_late_entries_hides_no_repeat_after_it(db, dsn):
+    news = add_web_channel(db, FEED)
+    late_note = "1 entry the feed lists only after the date it carries: https://lab.example/news/late"
+    for at, note in ((hours(26), None), (hours(2), late_note), (NOON, None)):
+        db.execute('INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error) VALUES (%s, %s, %s, %s, %s)',
+                   (news, at, at, "ok", note))
+    stored(db, news, "https://lab.example/news/late", hours(3), seen=hours(2))
+    # Published before the poll whose note named only a late entry: that poll should have found it.
+    stored(db, news, "https://lab.example/news/missed", hours(3), seen=NOON)
+
+    lines = section(report(dsn, ONE_TRY, clock=Clock(NOON), transport=Net().transport), "Items added by a second poll")
+    assert lines[0] == "Items added by a second poll of the same window: 1"
+    assert any("news/missed" in line for line in lines[4:6])
+
+
+def test_an_item_stored_before_the_rules_on_days_counts_as_a_day_when_its_feed_wrote_one(db, dsn):
+    # Stored before the noon rule: its feed wrote a day as noon, and the row keeps the hour.
+    news = add_web_channel(db, FEED)
+    for at in (hours(26), hours(2), NOON):
+        polled(db, news, at)
+    stored(db, news, "https://lab.example/news/noon", hours(3), seen=NOON,
+           record={"feed": {"published": "Sun, 29 Nov 2026 09:00:00 GMT"}})
+    stored(db, news, "https://lab.example/news/a-day", hours(3), seen=NOON,
+           record={"feed": {"published": "Sun, 29 Nov 2026 12:00:00 GMT"}})
+
+    lines = section(report(dsn, ONE_TRY, clock=Clock(NOON), transport=Net().transport), "Items added by a second poll")
+    assert lines[0] == "Items added by a second poll of the same window: 1"
+    assert not any("news/a-day" in line for line in lines)

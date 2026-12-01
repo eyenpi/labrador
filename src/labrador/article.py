@@ -40,7 +40,26 @@ def stated(time: datetime, zones=DAY_ZONES) -> tuple[datetime, bool]:
     in_utc = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
     if (time.minute, time.second, time.microsecond) == (0, 0, 0) and time.hour in (0, 12):
         return datetime(time.year, time.month, time.day, tzinfo=timezone.utc), True
-    return as_a_day(in_utc, False, zones)
+    # A midnight in one of zones counts only when the source gave the time in UTC or GMT. In any
+    # other zone the hour is the source's own.
+    if not time.utcoffset():
+        return as_a_day(in_utc, False, zones)
+    return in_utc, False
+
+
+def as_read(published, date_only, feed_published, zones=DAY_ZONES) -> tuple[datetime, bool]:
+    """An item's published time read by the rules of today, for an item stored before them.
+
+    An item is never changed. When its record keeps its feed's own words for the time, the
+    rules apply to those words, as they would at fetch. Otherwise the time stays as stored.
+    """
+    written = as_written(feed_published or "") if published and not date_only else None
+    if written:
+        try:
+            return stated(written, zones)
+        except OverflowError:
+            pass
+    return published, date_only
 
 
 def as_a_day(time: datetime, date_only: bool, zones=DAY_ZONES) -> tuple[datetime, bool]:

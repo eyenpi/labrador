@@ -61,7 +61,8 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
                 date_only=date_only,
             ),
         )
-        if before is not None and last_ok and key not in before and published and published < last_ok:
+        # A date with no time says nothing about the hour it came, so it is never late.
+        if before is not None and last_ok and key not in before and published and not date_only and published < last_ok:
             late.append(key)
     return found, {"listed": sorted(found), "late": late}
 

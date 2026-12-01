@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador.article import as_a_day
+from labrador.article import as_read
 from labrador.cases import TIMED, given_by, item_time, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
@@ -151,10 +151,10 @@ def _known(conn, settings, now) -> tuple[list[str], dict]:
             facts["found"].append(name)
             if _looked_up(conn, item["id"]):
                 facts["looked_up"].append(f'{event["list"]} {event["event"]}')
-            published, date_only = item["published_at"], item["published_date_only"]
-            # A web item stored before the rule on midnights in day_zones counts as its day all the same.
-            if published and item["key"].startswith("http"):
-                published, date_only = as_a_day(published, date_only, settings.day_zones)
+            # An item stored before today's rules on dates is read by them, from its feed's own words.
+            published, date_only = as_read(
+                item["published_at"], item["published_date_only"], item["feed_published"], settings.day_zones
+            )
             if not day:
                 no_date.append(f"{name} The list gives no date.")
                 facts["why_not"].append(no_date[-1])
@@ -243,6 +243,23 @@ def _known(conn, settings, now) -> tuple[list[str], dict]:
         if group:
             lines += [f"  {title}:", *(f"    {line}" for line in group)]
     return lines, facts
+
+
+# How a poll's note names the entries its feed listed only after the date they carry.
+LATE = " the feed lists only after the date"
+
+
+def _late_in(note) -> list[str]:
+    """The addresses a poll's note names as listed only after the date they carry."""
+    for part in (note or "").split(". "):
+        if LATE in part:
+            return part.split(": ", 1)[1].split(", ")
+    return []
+
+
+def _waits(note) -> bool:
+    """Whether a poll's note says things failed or wait. A note that only names late entries does not."""
+    return any(part and LATE not in part for part in (note or "").split(". "))
 
 
 def _looked_up(conn, item_id) -> bool:
@@ -380,7 +397,7 @@ def _second_polls(conn, settings) -> list[str]:
     ).fetchone()["n"]
     added = conn.execute(
         "SELECT c.connector, c.address AS channel, i.address, i.published_at, i.first_seen_at,"
-        " before.started_at, before.error AS note,"
+        " before.started_at, before.error AS note, i.record->'feed'->>'published' AS feed_published,"
         # The note of the poll that stored it.
         ' (SELECT error FROM "fetch" WHERE channel_id = s.channel_id AND ended_at = s.seen_at LIMIT 1) AS stored_note'
         " FROM item i"
@@ -399,11 +416,14 @@ def _second_polls(conn, settings) -> list[str]:
     # A poll that worked and left a note had things that failed or wait. What the next
     # poll adds then may be what it read on a later try. The note says how many waited,
     # and not which, so these are shown with it and a person compares the two.
+    # An item stored before today's rules on dates is read by them, from its feed's own words. A
+    # date with no time does not say when a poll could first see it.
+    added = [row for row in added if not as_read(row["published_at"], False, row["feed_published"], settings.day_zones)[1]]
     # A feed can put up an entry dated before the poll that last read it. The poll that stored it
     # says so in its note, and such an item is no poll's miss.
-    late = [row for row in added if row["address"] in (row["stored_note"] or "").partition("after the date")[2]]
-    counted = [row for row in added if not row["note"] and row not in late]
-    waited = [row for row in added if row["note"] and row not in late]
+    late = [row for row in added if row["address"] in _late_in(row["stored_note"])]
+    counted = [row for row in added if not _waits(row["note"]) and row not in late]
+    waited = [row for row in added if _waits(row["note"]) and row not in late]
     channels = conn.execute(
         "SELECT count(*) AS is_on, count(*) FILTER (WHERE worked = 0) AS none,"
         " count(*) FILTER (WHERE worked < 2) AS no_second"

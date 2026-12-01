@@ -17,9 +17,10 @@ def end_of(day):
 
 
 def item(published=None, date_only=False, listing=None, first_seen=at(29, 12), seen_live=False,
-         key="https://lab.example/news/a-post"):
+         key="https://lab.example/news/a-post", feed=None):
     return {
         "key": key,
+        "feed_published": feed,
         "published_at": published,
         "published_date_only": date_only,
         "listing_date": listing,
@@ -57,14 +58,17 @@ TIMES = {
     ),
     # November is winter time in Los Angeles, eight hours behind UTC. Stored before the rule, the item
     # keeps its time, and it counts as its day when it is read.
-    "a web item stored at midnight in Los Angeles counts as that day": (
-        item(published=at(20, 8)), None, (end_of(20), "its published time"),
+    "a web item stored at midnight in Los Angeles counts as that day, as its feed wrote it": (
+        item(published=at(20, 8), feed="Fri, 20 Nov 2026 08:00:00 GMT"), None, (end_of(20), "its published time"),
+    ),
+    "so does one stored at noon as its feed wrote it": (
+        item(published=at(20, 12), feed="Fri, 20 Nov 2026 12:00:00 GMT"), None, (end_of(20), "its published time"),
     ),
     "an hour past midnight in Los Angeles is a time": (
-        item(published=at(20, 9)), None, (at(20, 9), "its published time"),
+        item(published=at(20, 9), feed="Fri, 20 Nov 2026 09:00:00 GMT"), None, (at(20, 9), "its published time"),
     ),
-    "a post on X at that moment keeps its time, which X knows to the second": (
-        item(published=at(20, 8), key="x:post:2117000000000000000"), None, (at(20, 8), "its published time"),
+    "with no feed's own words kept, the time stays as it was stored": (
+        item(published=at(20, 8)), None, (at(20, 8), "its published time"),
     ),
     "a listing's noon is a date with no time too": (
         item(listing="2026-11-25T12:00:00+00:00"), None, (end_of(25), "the date its listing gave"),
