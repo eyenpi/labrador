@@ -192,7 +192,14 @@ def pairs(conn, settings) -> list[Pair]:
 
     It is read from the polls' own rows, so a case loaded again, or a window that grew, is
     judged by what was read of the window it has now.
+
+    A pair on X whose window lies inside a period that the polls for the periods read whole is
+    done without a read: those polls hold every post of the account in it.
     """
+    read_whole = {}
+    for period in period_pairs(conn, settings) if settings.periods else []:
+        if period.state == DONE and period.why is None:
+            read_whole.setdefault(period.channel["id"], []).append(period)
     found = []
     for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
         events = conn.execute("SELECT * FROM case_event WHERE case_id = %s ORDER BY id", (case["id"],)).fetchall()
@@ -207,6 +214,12 @@ def pairs(conn, settings) -> list[Pair]:
                 why = "the case's window has no start, so it begins at the oldest item we hold"
             if why:
                 found.append(Pair(case["id"], channel, window, CANT, why))
+                continue
+            inside = [p for p in read_whole.get(channel["id"], []) if p.window.start <= window.start and window.end <= p.window.end]
+            if inside:
+                first, last = inside[0].period
+                why = f"its window lies inside the period {first} to {last}, which the polls for the periods read whole"
+                found.append(Pair(case["id"], channel, window, DONE, why))
                 continue
             polls = conn.execute(
                 POLLS + " WHERE case_id = %s AND channel_id = %s ORDER BY started_at", (case["id"], channel["id"])

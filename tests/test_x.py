@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from labrador.cases import period_pairs
+from labrador.cases import pairs, period_pairs
 from labrador.connectors import x
 from labrador.evaluate import report
 from labrador.run import CantPoll, run, x_money
@@ -826,6 +826,12 @@ def period_states(dsn, settings=PERIODS_ON):
         return [(pair.period, pair.channel["address"], pair.state, pair.why) for pair in period_pairs(conn, settings)]
 
 
+def states(dsn, settings):
+    """Each case pair's state and why, by its case and channel."""
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        return {(pair.case, pair.channel["id"]): (pair.state, pair.why) for pair in pairs(conn, settings)}
+
+
 def test_a_run_of_the_cases_reads_each_x_account_over_each_period_once_and_a_listed_company_not_at_all(db, dsn):
     channel = add_channel(db, "x", "LabOne")
     remembered = {"user_id": LAB["id"], "last_post_id": "1862000000000000400"}
@@ -865,6 +871,35 @@ def test_a_run_of_the_cases_reads_each_x_account_over_each_period_once_and_a_lis
     run(dsn, PERIODS_ON.model_copy(update={"run_polls": "regular", "periods": [(date(2026, 10, 1), PERIOD[1])]}),
         transport=net.transport, clock=clock, started_by="timer")
     assert (len(net.requests), count(db, "fetch")) == (2, 1)
+
+
+def test_a_case_pair_on_x_inside_a_period_its_account_was_read_over_is_done_without_a_read(db, dsn):
+    # The polls for the period hold every post of the account in it, so a case inside it has them all.
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    search(net := Net(), [[quoting("2110500000000000300", "2026-10-10T09:15:20.000Z", "Lab One is right.")]], end=PERIOD_END)
+    clock = Clock(NOON)
+    run(dsn, PERIODS_ON, transport=net.transport, clock=clock, started_by="timer")
+    assert period_states(dsn) == [(PERIOD, "LabOne", "done", None)]
+
+    # A case from 5 October to 12 October 14:30 lies inside the period, and is done with nothing asked.
+    add_case(db, 1, CASE_START, CASE_END, (channel, "https://x.com/LabOne/status/2110500000000000300"))
+    with_cases = PERIODS_ON.model_copy(update={"x_first_poll_budget_usd": 1})
+    clock.forward(hours=1)
+    run(dsn, with_cases, transport=net.transport, clock=clock, started_by="timer")
+    assert (len(net.requests), count(db, "fetch")) == (1, 1)
+    assert states(dsn, with_cases) == {
+        (1, channel): ("done", "its window lies inside the period 2026-10-05 to 2026-10-12, which the polls for the periods read whole"),
+    }
+
+    # A case that reaches past the period's end is read as before.
+    later = datetime(2026, 10, 14, tzinfo=UTC)
+    db.execute('UPDATE "case" SET ends_at = %s WHERE id = 1', (later,))
+    search(net, [[]], end="2026-10-14T00:00:01Z")
+    clock.forward(hours=1)
+    run(dsn, with_cases, transport=net.transport, clock=clock, started_by="timer")
+    assert net.requests[1:] == [search_address(end="2026-10-14T00:00:01Z")]
+    assert states(dsn, with_cases) == {(1, channel): ("done", None)}
 
 
 def test_the_periods_pay_from_their_own_budget_read_the_busiest_account_last_and_go_on_where_the_money_stopped(db, dsn):
