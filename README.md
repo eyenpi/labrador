@@ -58,7 +58,7 @@ The program is one command.
 | `labrador channels` | Lists the channels, each with its number |
 | `labrador paths <channel> <path> ...` | Sets the paths that count for a sitemap channel: a folder such as `/news/`, or the start of a name such as `/claude-*`. Its next poll is a first poll, so the old pages it takes in are marked as found on one |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
-| `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD` |
+| `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD`. Step 3's pages are there too: `/day` lists the day's runs, `/day/<run>` is a run's brief and readings, and `/threads/<n>`, `/readings/<n>`, `/items/<n>` and `/sources/<n>` open each thread, reading, item and filing. The same data is JSON under `/api/`, read only |
 | `labrador deletions` | Removes each post deleted on X that we hold, within the day, as X's terms ask. It keeps one `post.delete` subscription of X's Activity API for each X account whose id a poll has found, and keeps X's stream of those events open. Coming back after a gap, it asks X for what came since its last line. After a gap of more than a few minutes, it looks up again every held post it did not watch, paid from X's cap for the day, and removes those X no longer gives. It runs until stopped, and ends at once without `X_BEARER_TOKEN` |
 | `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
