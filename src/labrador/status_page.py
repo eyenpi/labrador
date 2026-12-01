@@ -1,13 +1,14 @@
 """The status page: the same list as the status command, served behind a password, and the cases.
 
-It answers /, /cases and /cases/<number>, with one method, and only to a request that carries the password.
+It answers /, /cases and /cases/<number>, step 3's /day, /threads, /readings, /items and /sources, and the
+same under /api/ as JSON, with one method, and only to a request that carries the password.
 """
 
 import base64
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador import cases_page
+from labrador import cases_page, insights_page
 from labrador.status import page
 
 
@@ -43,6 +44,9 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                 body := cases_page.one(dsn, settings, int(number))
             ):
                 self._answer(200, body, kind="text/html; charset=utf-8")
+            elif found := insights_page.answer(dsn, self.path):
+                kind, body = found
+                self._answer(200, body, kind=kind)
             else:
                 self._answer(404, "Nothing here.")
 
