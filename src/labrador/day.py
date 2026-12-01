@@ -147,7 +147,7 @@ def agents_now(client, lock_file: Path = LOCK_FILE) -> dict:
     roster = lead.multiagent.subagents.predefined_agents
     analyst = next(a for a in roster if getattr(a, "id", None) == analyst_id)
     return {"lead": {"id": lead.id, "version": lead.version}, "analyst": {"id": analyst.id, "version": analyst.version},
-            "environment": resources["./environments/run.yaml"]["id"], "workspace": lock["origin"]["workspace_id"]}
+            "environment": resources["./environments/run.yaml"]["id"]}
 
 
 def new_simulation(dsn: str, starts: date, ends: date, agents: dict, clock=Clock()) -> int:
@@ -397,8 +397,7 @@ def run_day(dsn: str, at: datetime, simulation_id: int | None, settings: Setting
         )
         with psycopg.connect(dsn) as conn:
             conn.execute("UPDATE day_run SET session_id = %s WHERE id = %s", (session.id, run.id))
-        logger.info("Run %s: session %s, https://platform.claude.com/workspaces/%s/sessions/%s",
-                    run.id, session.id, agents.get("workspace", "default"), session.id)
+        logger.info("Run %s: session %s", run.id, session.id)
         status, note = Driver(client, run, session.id, clock).go(message)
         _record_usage(client, run, session.id)
     finally:

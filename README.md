@@ -18,7 +18,7 @@ The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`.
 
 ## Step 3: threads and insights
 
-Once a day an agent reads what came in, keeps threads of news about one thing each, and writes readings and a brief for the investment team. The agents run on Anthropic's Managed Agents: a lead, and an analyst the lead hands a thread to. Their prompts and tools are files in `agents/`, synced to Anthropic with `ant apply`, which writes their ids to `claude-lock.json`.
+Once a day an agent reads what came in, keeps threads of news about one thing each, and writes readings and a brief for the investment team. The agents run on Anthropic's Managed Agents: a lead, and an analyst the lead hands a thread to. Their prompts and tools are files in `agents/`, synced to Anthropic with `ant apply`, which writes their ids to `claude-lock.json`. `ant apply` also writes an `origin` block with the organization's and workspace's ids. Take it out before committing the lock: those ids name the account, and `ant` finds them from the key. A test fails while the block is there.
 
 A run has a time T and a scope: live, or one simulation of a past period. Our program answers the agents' tools on our server, and every tool answers as of T. The agent's own SQL runs as the role `labrador_agent`, which can read only the views made for the run. Each fact in a reading has a quote, and code checks that the quote is in a source the run could see at T.
 
