@@ -8,6 +8,7 @@ from labrador.run import run
 from labrador.settings import Settings
 from tests.made_up import (
     FEED,
+    HOURLY,
     NOON,
     ONE_TRY,
     POST,
@@ -145,7 +146,8 @@ def test_a_429_after_the_listing_was_read_leaves_the_poll_fine_and_uses_up_no_tr
     assert keys(db) == [FINE]
     assert net.asked(third) == 0
     assert polls(db) == [("ok", 1)]
-    assert "429" in one(db, 'SELECT error FROM "fetch"')["error"]
+    note = one(db, 'SELECT error FROM "fetch"')["error"]
+    assert "429" in note and note.endswith("and 2 articles wait for the next poll")
     assert one(db, "SELECT failures FROM channel")["failures"] == 0
 
     # What was not fetched uses up no try: more polls than an article has tries, and nothing
@@ -374,9 +376,6 @@ def test_a_403_that_names_a_wait_is_a_failure_like_any_other_on_a_site(db, dsn):
     closed = one(db, "SELECT text, error FROM item WHERE key = 'https://lab.example/news/closed'")
     assert "403" in closed["error"] and closed["text"] == "Short summary."
 
-
-# Web articles read every hour, as on prod.
-HOURLY = Settings(retry_waits_seconds=[], read_every_days={"web": 1 / 24})
 
 
 def test_an_article_that_failed_is_tried_again_once_a_day_however_often_its_channel_is_read(db, dsn):
