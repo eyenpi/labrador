@@ -292,8 +292,15 @@ def due(channel, now, settings) -> bool:
 
 def _pair_due(pair, now, settings) -> bool:
     """A pair that waits for its first poll, or for the rest that X's money cut short, is due at every
-    run. A run with no money left asks X nothing. A pair whose poll failed waits as a channel that failed does."""
-    return not pair.failures or waited(pair.last_at, now, _retry_wait(pair.failures, settings), settings.run_every_hours)
+    run. A run with no money left asks X nothing. A pair whose poll failed waits as a channel that failed
+    does. One whose poll left things to a later try waits as long as a channel waits to try an article again."""
+    if pair.left_in_a_row:
+        wait = timedelta(hours=settings.article_try_every_hours)
+    elif pair.failures:
+        wait = _retry_wait(pair.failures, settings)
+    else:
+        return True
+    return waited(pair.last_at, now, wait, settings.run_every_hours)
 
 
 def _retry_wait(failures: int, settings) -> timedelta:
@@ -386,9 +393,6 @@ def _poll(
             result = connector.poll(poll)
             if for_a_case:
                 _only_the_window(conn, result, window)
-                # What it left for a later try waits in no memory, so its pair is not done: it
-                # counts as failed, keeps what it stored, and the pair's next poll reads the rest.
-                result.failed = result.failed or result.left
         except OutOfMoney as out:
             # Nothing was asked. The channel is not marked, and waits until there is money.
             log.info("channel %s %s: not asked, %s", channel["id"], channel["address"], out)
@@ -534,7 +538,8 @@ def _write(
         )
         conn.execute(
             'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, cost, kept_page,'
-            " case_from, looked_up, case_id, case_until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " case_from, looked_up, case_id, case_until, left_later)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 channel["id"],
                 started,
@@ -548,6 +553,7 @@ def _write(
                 looked_up,
                 case,
                 until,
+                result.left,
             ),
         )
         if case_from:

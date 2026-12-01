@@ -484,7 +484,7 @@ def test_a_poll_for_a_case_that_left_a_repository_to_a_later_try_does_not_finish
     assert state() == ["waiting"]
 
     put(net, f"{API}/repos/lab-one/flaky/readme", readme("lab-one/flaky", "# flaky\n"))
-    clock.forward(hours=1)
+    clock.forward(days=1)
     run(dsn, cases_only, transport=net.transport, clock=clock, started_by="timer")
     assert sorted(items(db)) == ["gh:repo:lab-one/flaky", "gh:repo:lab-one/good"]
     assert state() == ["done"]

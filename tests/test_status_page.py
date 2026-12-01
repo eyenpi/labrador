@@ -192,7 +192,7 @@ def test_a_case_page_shows_fetched_text_as_text_and_a_case_that_does_not_exist_i
     html = page("/cases/3").text
 
     assert "<script>" not in html and "&lt;script&gt;" in html
-    for path in ("/cases/9", "/cases/three", "/cases/3/more"):
+    for path in ("/cases/9", "/cases/three", "/cases/3/more", "/cases/" + "9" * 5000):
         assert page(path).status_code == 404
     assert page("/cases", password=None).status_code == 401
     assert page("/cases/3", password=None).status_code == 401

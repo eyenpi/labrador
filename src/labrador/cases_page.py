@@ -128,7 +128,8 @@ def one(dsn, settings, number: int) -> str | None:
         body.append(f"<p>{_text(when)}, from {_text(event['time_from'])}. {_text(said)}</p>")
         if event["address"]:
             body.append(f"<p>{_text(event['address'])}</p>")
-        if held and items[held]["text"]:
+        # An item the deletion service removed between the two reads has no text to show.
+        if held in items and items[held]["text"]:
             body.append(f"<blockquote>{_text(items[held]['text'][:EVENT_CHARS])}</blockquote>")
         body.append("</article>")
     done = sum(pair.state == DONE for pair in view.pairs)
@@ -145,7 +146,9 @@ def one(dsn, settings, number: int) -> str | None:
     )
     body.append(f"<h2>Items in its window: {numbered(len(view.items), 'item')}, newest first</h2>")
     for item_id, time, where in view.items:
-        item = items[item_id]
+        item = items.get(item_id)
+        if item is None:
+            continue
         filtered = results.get(item_id) or "No result from the filter yet."
         body += [
             f"<article><h3>{_text(item['title'] or item['key'])}</h3>",

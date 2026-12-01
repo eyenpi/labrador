@@ -163,8 +163,10 @@ class Pair:
     # For a pair that waits: the end its next poll reads to. The window's end, or the oldest post
     # that a poll cut short by X's money reached.
     until: datetime | None = None
-    # Its polls that failed since the last one that worked, and when its last poll started.
+    # Its polls that failed since the last one that worked, its last polls in a row that worked and
+    # left things to a later try, and when its last poll started.
     failures: int = 0
+    left_in_a_row: int = 0
     last_at: datetime | None = None
 
 
@@ -174,8 +176,10 @@ def pairs(conn, settings) -> list[Pair]:
     A pair is done when its polls for the case that worked have read the whole window. A poll
     reads from the window's end back to its start. One that X's money cut short read back to the
     oldest post it reached, and the next one reads on from there. A poll that failed read
-    nothing. A pair can't be done when a poll for a case can't read its channel, or when the
-    case's window has no start.
+    nothing. A poll that left things to a later try, such as an article whose page failed, read
+    its window but not whole: the pair tries again, and after article_tries such polls in a row it
+    gives up what is left, as a channel stores such an article without its text. A pair can't be
+    done when a poll for a case can't read its channel, or when the case's window has no start.
 
     It is read from the polls' own rows, so a case loaded again, or a window that grew, is
     judged by what was read of the window it has now.
@@ -196,21 +200,30 @@ def pairs(conn, settings) -> list[Pair]:
                 found.append(Pair(case["id"], channel, window, CANT, why))
                 continue
             polls = conn.execute(
-                'SELECT started_at, status, error, case_from, case_until FROM "fetch"'
+                'SELECT started_at, status, error, case_from, case_until, left_later FROM "fetch"'
                 " WHERE case_id = %s AND channel_id = %s ORDER BY started_at",
                 (case["id"], channel["id"]),
             ).fetchall()
-            # How far back from the window's end the polls that worked have read it, with no gap.
+            # How far back from the window's end the polls that worked whole have read it, with no gap.
             reached = window.end
-            for poll in sorted((p for p in polls if p["status"] == "ok"), key=lambda p: p["case_until"], reverse=True):
+            whole = (p for p in polls if p["status"] == "ok" and not p["left_later"])
+            for poll in sorted(whole, key=lambda p: p["case_until"], reverse=True):
                 if poll["case_until"] < reached:
                     break
                 reached = min(reached, poll["case_from"])
             if reached <= window.start:
                 found.append(Pair(case["id"], channel, window, DONE))
                 continue
-            failed = list(takewhile(lambda p: p["status"] != "ok", reversed(polls)))
-            if failed:
+            # A poll whose new things all failed is failed too, and it left them as well.
+            left = list(takewhile(lambda p: p["left_later"], reversed(polls)))
+            if len(left) >= settings.article_tries:
+                why = f"its last {len(left)} polls each left things to a later try, the last: {left[0]['error']}"
+                found.append(Pair(case["id"], channel, window, DONE, why))
+                continue
+            failed = list(takewhile(lambda p: p["status"] != "ok" and not p["left_later"], reversed(polls)))
+            if left:
+                why = f"its last poll left things to a later try: {left[0]['error']}"
+            elif failed:
                 why = f"its last poll failed: {failed[0]['error']}"
             elif reached < window.end:
                 why = f"X's money ran out, and its polls have read back to {reached:%Y-%m-%d %H:%M UTC}"
@@ -219,5 +232,5 @@ def pairs(conn, settings) -> list[Pair]:
             else:
                 why = "not polled yet"
             last = polls[-1]["started_at"] if polls else None
-            found.append(Pair(case["id"], channel, window, WAITING, why, reached, len(failed), last))
+            found.append(Pair(case["id"], channel, window, WAITING, why, reached, len(failed), len(left), last))
     return found

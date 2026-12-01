@@ -34,7 +34,12 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
             elif self.path == "/cases":
                 self._answer(200, cases_page.listing(dsn, settings), kind="text/html; charset=utf-8")
-            elif (number := self.path.removeprefix("/cases/")).isdecimal() and self.path.startswith("/cases/") and (
+            elif (
+                (number := self.path.removeprefix("/cases/")).isdecimal()
+                and self.path.startswith("/cases/")
+                # A case's number is short. A longer one is no case, and int() would refuse it.
+                and len(number) <= 9
+            ) and (
                 body := cases_page.one(dsn, settings, int(number))
             ):
                 self._answer(200, body, kind="text/html; charset=utf-8")

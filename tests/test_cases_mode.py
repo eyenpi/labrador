@@ -110,7 +110,7 @@ def test_a_pair_whose_poll_failed_is_tried_again_by_the_usual_waits(db, dsn):
     assert (count(db, "problem"), one(db, "SELECT failures FROM channel")["failures"]) == (0, 0)
 
 
-def test_a_pair_whose_poll_left_an_article_to_a_later_try_is_not_done_until_it_is_read(db, dsn):
+def test_a_pair_whose_poll_left_an_article_to_a_later_try_waits_a_day_and_its_next_poll_reads_it(db, dsn):
     # A poll for a case keeps no memory, so what it leaves for a later try is read only by the pair's next poll.
     feed = add_web_channel(db, FEED)
     add_case(db, 3, *SUMMER, (feed, "https://lab.example/news/broken"))
@@ -121,18 +121,42 @@ def test_a_pair_whose_poll_left_an_article_to_a_later_try_is_not_done_until_it_i
 
     run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
 
-    # What it could read is kept. The pair waits, and says why.
+    # What it could read is kept. The poll worked, and its row says it left something.
     assert keys(db) == ["https://lab.example/news/summer"]
+    assert one(db, 'SELECT status, left_later FROM "fetch"') == {"status": "ok", "left_later": True}
     state, why = states(dsn)[(3, feed)]
-    assert state == "waiting" and "1 of 2 articles failed" in why
+    assert state == "waiting" and why.startswith("its last poll left things to a later try: 1 of 2 articles failed")
 
-    # The next run reads it again, and the pair is done.
+    # An article that failed is tried again a day later, as a channel tries it.
     net.put("https://lab.example/news/broken", article("A page that fails"))
     clock.forward(hours=1)
+    run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+    assert count(db, "fetch") == 1
+    clock.forward(days=1)
     run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
     assert keys(db) == ["https://lab.example/news/broken", "https://lab.example/news/summer"]
     assert states(dsn) == {(3, feed): ("done", None)}
     assert net.asked("https://lab.example/news/broken") == 2
+
+
+def test_a_pair_whose_polls_keep_leaving_a_thing_gives_it_up_after_the_article_tries(db, dsn):
+    # A page that fails for good, here one dated after the window, which the poll reads all the same.
+    feed = add_web_channel(db, FEED)
+    add_case(db, 3, *SUMMER, (feed, None))
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/summer", "A post from the summer", "Sat, 01 Aug 2026 09:00:00 GMT"),
+        post(net, "/news/gone", "A page that is gone", "Fri, 27 Nov 2026 09:00:00 GMT"))
+    net.put("https://lab.example/news/gone", status=404)
+
+    for _ in range(CASES.article_tries):
+        run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+        clock.forward(days=1)
+
+    state, why = states(dsn)[(3, feed)]
+    assert state == "done" and why.startswith("its last 3 polls each left things to a later try, the last: 1 of 1 articles failed")
+    asked = len(net.requests)
+    run(dsn, CASES, transport=net.transport, clock=clock, started_by="timer")
+    assert len(net.requests) == asked
 
 
 def test_a_pair_that_cant_be_done_says_why_and_is_not_polled(db, dsn):
