@@ -1,0 +1,84 @@
+# ship sends a commit of main that dev has run to prod. The ship command on a person's machine
+# starts it. Going back is shipping the version before again.
+name: ship
+run-name: ship ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The whole commit to ship. Its image was built when it went to dev.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Only a commit that main holds goes to prod, whichever branch the run was started from.
+      - name: Ship only a commit of main
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "'$COMMIT' is not a whole commit"
+            exit 1
+          fi
+          git merge-base --is-ancestor "$COMMIT" origin/main
+          git checkout --quiet "$COMMIT"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: ./check
+
+  prod:
+    name: ship to prod
+    needs: check
+    runs-on: ubuntu-latest
+    # Only a run in this environment may use prod's role, and the environment allows main only.
+    environment: prod
+    concurrency: prod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      # The role's name holds the account id, so it is a secret, which GitHub never prints, and
+      # the account id is hidden in every line after this one.
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ secrets.PROD_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      # The image store keeps the images tagged prod-, so going back finds this one. A commit
+      # shipped before has its tag already, and a tag is never moved.
+      - name: Find the image of this commit, and tag it as shipped
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "IMAGE=$account.dkr.ecr.$AWS_REGION.amazonaws.com/labrador:$COMMIT" >> "$GITHUB_ENV"
+          if aws ecr describe-images --repository-name labrador --image-ids "imageTag=prod-$COMMIT" >/dev/null 2>&1; then
+            echo "The image of $COMMIT is tagged prod-$COMMIT already."
+            exit 0
+          fi
+          image=$(aws ecr batch-get-image --repository-name labrador --image-ids "imageTag=$COMMIT" \
+            --query 'images[0].[imageManifest, imageManifestMediaType]' --output json)
+          if [ "$image" = "null" ]; then
+            echo "The image store has no image of $COMMIT. Dev builds it when the commit is pushed to main."
+            exit 1
+          fi
+          aws ecr put-image --repository-name labrador --image-tag "prod-$COMMIT" \
+            --image-manifest "$(echo "$image" | jq -r '.[0]')" \
+            --image-manifest-media-type "$(echo "$image" | jq -r '.[1]')" >/dev/null
+          echo "Tagged prod-$COMMIT."
+      # The script reads and checks the settings, applies the database changes, restarts the
+      # timer, the status page and the deletion service, and fails unless prod then says it runs
+      # this commit.
+      - name: Make prod run this commit
+        run: deploy/remote prod deploy/on-server.sh prod "$IMAGE"

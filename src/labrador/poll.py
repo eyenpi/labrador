@@ -91,7 +91,7 @@ class Poll:
     settings: Settings
     # When the poll started.
     started: datetime
-    # How far back a first poll reaches.
+    # How far back a first poll reaches. For a poll for a case, where the case's window starts.
     since: datetime
     # Whether the channel has had no poll that worked yet.
     first: bool
@@ -103,3 +103,5 @@ class Poll:
     known: Callable[[list[str]], set[str]]
     # What a paid connector may spend. None for a connector that costs nothing.
     purse: Purse | None = None
+    # For a poll for a case, where the case's window ends. None for every other poll.
+    until: datetime | None = None

@@ -695,46 +695,45 @@ def test_a_poll_for_a_case_leaves_alone_the_channels_it_cant_read_and_says_so(db
     net.put(notes_address, article("Release notes"))
     net.put(blog_address, '<html><body><a href="/blog/a-post">A post</a></body></html>')
     net.put("https://lab.example/blog/a-post", article("A post"))
-    x_is_on = Settings(connectors_on=["web", "page", "x"])
-    run(dsn, x_is_on, transport=net.transport, clock=clock)
-    posts = add_channel(db, "x", "LabOne")
+    on = Settings(connectors_on=["web", "page"])
+    run(dsn, on, transport=net.transport, clock=clock)
     resting = add_web_channel(db, "https://lab.example/research/feed.xml")
     db.execute("UPDATE channel SET paused = true WHERE id = %s", (resting,))
     papers = add_channel(db, "openalex", "I123")
-    add_case(db, 3, *SUMMER, *((channel, None) for channel in (feed, posts, notes, blog, resting, papers)))
+    add_case(db, 3, *SUMMER, *((channel, None) for channel in (feed, notes, blog, resting, papers)))
     # The page has changed since its last poll. A poll for a case must not store that change,
     # or the regular poll would store it a second time.
     net.put(notes_address, article("Release notes, with a new line"))
 
     clock.forward(hours=1)
     with caplog.at_level(logging.INFO):
-        assert run(dsn, x_is_on, transport=net.transport, clock=clock, case=3) is True
+        assert run(dsn, on, transport=net.transport, clock=clock, case=3) is True
 
-    # The feed is read again. X costs money, a watched page and a listing page have no past,
-    # one channel is paused and one reads a connector that is switched off. None of them is asked.
+    # The feed is read again. A watched page and a listing page have no past, one channel is
+    # paused and one reads a connector that is switched off. None of them is asked.
     assert (net.asked(FEED), net.asked(notes_address), net.asked(blog_address)) == (2, 1, 1)
-    assert [a for a in net.requests if "api.x.com" in a or "openalex" in a or "/research/" in a] == []
+    assert [a for a in net.requests if "openalex" in a or "/research/" in a] == []
     polled = [p["channel_id"] for p in db.execute('SELECT channel_id FROM "fetch" ORDER BY id')]
     # The first run polled the three it had, in any order. Then the feed alone, for the case.
     assert (sorted(polled[:3]), polled[3:]) == ([feed, notes, blog], [feed])
     said = [record.getMessage() for record in caplog.records]
-    for left in (posts, notes, blog, resting, papers):
+    for left in (notes, blog, resting, papers):
         assert any(f"channel {left} " in line and "left alone" in line for line in said)
 
 
 def test_a_case_with_nothing_to_poll_is_refused_and_nothing_is_done(db, dsn):
     feed = add_web_channel(db, FEED)
-    posts = add_channel(db, "x", "LabOne")
-    # No channel at all, only a channel on X, and a window with no start: it begins at the
-    # oldest item we hold, so there is nothing to reach back for.
+    notes = add_channel(db, "page", "https://lab.example/docs/release-notes")
+    # No channel at all, only a watched page, which has no past, and a window with no start: it
+    # begins at the oldest item we hold, so there is nothing to reach back for.
     add_case(db, 4, *SUMMER, (None, "https://investor.example/news/model"))
-    add_case(db, 5, *SUMMER, (posts, None))
+    add_case(db, 5, *SUMMER, (notes, None))
     add_case(db, 6, None, SUMMER[1], (feed, None))
     net = Net()
 
     for number, why in ((4, "Case 4 has no channel"), (5, "Case 5 has no channel that"), (6, "Case 6 has no start"), (9, "There is no case 9")):
         with pytest.raises(CantPoll, match=why):
-            run(dsn, Settings(connectors_on=["web", "x"]), transport=net.transport, clock=Clock(NOON), case=number)
+            run(dsn, Settings(connectors_on=["web", "page"]), transport=net.transport, clock=Clock(NOON), case=number)
 
     assert net.requests == []
     assert (count(db, "run"), count(db, "fetch")) == (0, 0)

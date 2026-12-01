@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from labrador.cases import TIMED, given_by, item_time, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
+from labrador.connectors.x import POST_KEY
 from labrador.http import FetchError, Fetcher
 from labrador.keys import forms, item_key
 from labrador.poll import NothingFound, Poll
@@ -116,6 +117,12 @@ def _known(conn, settings, now) -> list[str]:
     # The first-poll window reaches back from the first poll this environment made.
     first = conn.execute('SELECT min(started_at) AS at FROM "fetch"').fetchone()["at"] or now
     window = (first - timedelta(days=settings.first_poll_days)).date()
+    # X's first poll reaches back as far as its own setting, from the first regular poll of X made here.
+    x_first = conn.execute(
+        'SELECT min(f.started_at) AS at FROM "fetch" f JOIN channel c ON c.id = f.channel_id'
+        " WHERE c.connector = 'x' AND f.case_from IS NULL"
+    ).fetchone()["at"]
+    x_window = x_first and (x_first - timedelta(days=settings.x_first_poll_days)).date()
     sites = Counter()
     for channel in conn.execute(
         "SELECT connector, address FROM channel WHERE NOT paused AND connector = ANY(%s)", (settings.connectors_on,)
@@ -185,9 +192,15 @@ def _known(conn, settings, now) -> list[str]:
             hosts = dict.fromkeys(_site(address) for address in addresses)
             on = ", ".join(f"{sites[host] or 'none'} on {host}" for host in hosts)
             line = f"{name} Channels that are on: {on}."
-            if day:
+            on_x = [key for key in keys if key.startswith(POST_KEY)]
+            if day and len(on_x) < len(keys):
                 where = "Older than" if day < window else "Inside"
                 line += f" {where} the first-poll window, which reaches back to {window} from the first poll made here."
+            if day and on_x and not x_window:
+                line += " X has not been polled here."
+            elif day and on_x:
+                where = "Older than" if day < x_window else "Inside"
+                line += f" {where} X's first poll, which reaches back to {x_window} from the first poll of X made here."
             missed.append(line)
     lines = [
         f"Known events found: {right + len(other_date) + len(no_date)} of {len(events)},"

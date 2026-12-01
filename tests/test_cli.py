@@ -1,5 +1,8 @@
 """The labrador command, called the way the server calls it."""
 
+import os
+
+import psycopg
 import pytest
 
 from labrador.cli import main
@@ -105,3 +108,16 @@ def test_a_setting_can_be_read_from_the_command_line(server, capsys):
 
     assert main(["setting", "no_such_setting"]) == 1
     assert "no_such_setting" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["late_run_hours = 0.5\n", "first_pol_days = 7\n", "first_poll_days = \n"])
+def test_a_setting_the_version_refuses_stops_migrate_before_any_database_change(server, blank, bad, capsys):
+    # ship applies the new version's database changes with migrate. A settings file that version
+    # would refuse at every run must stop it before the tables change, so the old version still runs.
+    with open(os.environ["LABRADOR_SETTINGS"], "w") as f:
+        f.write(bad)
+
+    assert main(["migrate"]) == 1
+    assert "migrate: the settings" in capsys.readouterr().err
+    with psycopg.connect(blank) as conn:
+        assert conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").fetchone()[0] == 0

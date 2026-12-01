@@ -247,6 +247,40 @@ resource "aws_s3_bucket_lifecycle_configuration" "private" {
     filter { prefix = "commands/" }
     expiration { days = var.command_output_days }
   }
+  # A copy of the database for the other environment is needed only while it is read.
+  dynamic "rule" {
+    for_each = var.copy_to == "" ? [] : [1]
+    content {
+      id     = "copy-of-the-data"
+      status = "Enabled"
+      filter { prefix = "copy/" }
+      expiration { days = var.copy_days }
+    }
+  }
+}
+
+# The one way data crosses between the environments: copy-prod-to-dev leaves a copy of this
+# environment's database under copy/, and the other environment's server may read it there.
+# It may read nothing else in this bucket, and this environment reads nothing of the other's.
+data "aws_iam_policy_document" "copy" {
+  count = var.copy_to == "" ? 0 : 1
+  statement {
+    sid       = "TheOtherServerReadsTheCopy"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.private.arn}/copy/*"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${local.account}:role/labrador-${var.copy_to}-server"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "copy" {
+  count  = var.copy_to == "" ? 0 : 1
+  bucket = aws_s3_bucket.private.id
+  policy = data.aws_iam_policy_document.copy[0].json
+  # The public access block refuses a policy it has not seen yet.
+  depends_on = [aws_s3_bucket_public_access_block.private]
 }
 
 resource "aws_cloudwatch_log_group" "program" {
@@ -322,6 +356,15 @@ data "aws_iam_policy_document" "server" {
     sid       = "WriteWhatACommandPrinted"
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.private.arn}/commands/*"]
+  }
+  dynamic "statement" {
+    # copy-prod-to-dev: the server leaves a copy of its database in its own bucket.
+    for_each = var.copy_to == "" ? [] : [1]
+    content {
+      sid       = "LeaveACopyOfItsData"
+      actions   = ["s3:PutObject"]
+      resources = ["${aws_s3_bucket.private.arn}/copy/*"]
+    }
   }
   statement {
     sid       = "SeeHowItsBucketIsEncrypted"

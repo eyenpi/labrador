@@ -6,7 +6,7 @@ Labrador follows the frontier AI labs and their key people. It stores what they 
 
 Fetch reads every channel on a timer and stores each published thing once, with its text, its source, when it was published and when we first saw it. It is the only part that talks to a source. Later steps read the stored items.
 
-Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face, and X, which is on for dev only), the deletion service for X, the problems and the status page, the evaluation, the dev environment on AWS and the month's AWS budget. Prod and `ship` come next.
+Built so far: the tables, the seed command, one run of fetch, the six connectors (web articles, watched pages, OpenAlex, GitHub, Hugging Face and X), the deletion service for X, the problems and the status page, the evaluation, dev and prod on AWS, `ship`, the copy of prod's data into dev, and the month's AWS budget.
 
 ## Commands
 
@@ -14,17 +14,19 @@ Built so far: the tables, the seed command, one run of fetch, the six connectors
 
 `./check dev` reads the dev environment and changes nothing in it. It fails when dev does not run the commit that was pushed to `main`, when no run started by the timer has finished within the late-run limit, or when a channel that is on has never been polled. It prints the open problems. It needs the AWS sign-in.
 
+`./check prod` does the same for prod, with the commit of the last ship that worked.
+
 The program is one command.
 
 | Command | What it does |
 |---|---|
-| `labrador migrate` | Applies the migration files that have not been applied |
+| `labrador migrate` | Applies the migration files that have not been applied. It reads the settings first, and a setting this version refuses stops it before any database change |
 | `labrador seed <folder>` | Fills `org`, `person`, `affiliation` and `channel` from four CSV files, once |
 | `labrador known <folder>` | Fills `known_item` from `known_items.csv`, in place of what it held. Only the evaluation reads it |
 | `labrador cases <folder>` | Fills `case` and `case_event` from `cases.csv` and `case_events.csv`, in place of what they held. A case is a real thing that happened, with the events that led to it |
 | `labrador fetch` | One run. It polls every channel that is due. The timer adds `--timer` |
 | `labrador fetch --now`, `fetch --channel <channel> ...` | One run that polls every channel that is on, or the channels named by their numbers, due or not |
-| `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X, watched pages and listing pages are left alone |
+| `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X is read by its full-archive search, from the case's start to its end, and paid from the budget for first polls. Watched pages and listing pages are left alone |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -39,12 +41,15 @@ The program is one command.
 
 It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store. `labrador serve` gets only the database's address and the page's password, and no other command gets that password.
 
-## Dev
+## Dev and prod
 
 A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the image of that commit and makes dev run it. The new version reads its settings before it changes the database, so a setting it refuses stops the deploy with the old version still running. The deploy always restarts the timer, which starts a run on the new version at once, and restarts the status page and the deletion service on the new version. The deploy fails unless the program on dev then says it runs that commit.
 
 | Script | What it does |
 |---|---|
+| `ship` | Sends dev's current version to prod, or `ship <commit>` that commit of `main`. GitHub runs `./check`, tags the image `prod-<commit>`, which the image store keeps, and makes prod run it as a push makes dev run it. It fails unless prod then says it runs that commit, and prints prod's status. Ask first |
+| `ship <the commit before>` | Going back. A database change never removes or renames what the version before reads, so that version still runs on the newer tables. `./check` reads each migration and refuses one that drops, renames or changes the type of what is there, makes a column NOT NULL, drops a default, adds a rule, or adds a NOT NULL column with no default. It does not run the version before |
+| `copy-prod-to-dev --yes` | Replaces everything in dev's database with a copy of prod's, then applies dev's own newer database changes. Prod is read and not changed. Ask first |
 | `infra/bootstrap` | Creates the private bucket for Terraform's state, once |
 | `infra/tf shared\|dev\|prod plan\|apply` | Terraform, with one definition in `infra/env` for both environments. `shared` also holds the month's AWS budget, which emails the address in `BUDGET_EMAIL` of the keys file when the spend passes its amount or is forecast to |
 | `infra/put-keys <env> NAME ...` | Copies source keys from the keys file on this machine into Parameter Store |
@@ -54,11 +59,13 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 
 Everything under `infra/` except `plan` changes AWS, so ask first.
 
+Prod is made from the same definition as dev, with `infra/prod.tfvars`. Its GitHub role trusts only runs in the GitHub environment `prod`, which allows `main` only, and the role's name is the environment's secret `PROD_ROLE`. Only prod's settings file turns X on there, with its own budgets. The copy is the one way data crosses: prod's server leaves a dump of its database in prod's bucket under `copy/`, dev's server may read it there, and the bucket removes it after a day.
+
 ## The status page
 
 The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
 
-- `infra/tf dev output status_page` prints its address.
+- `infra/tf dev output status_page` prints its address, and `infra/tf prod output status_page` prod's.
 - The browser asks for a name and a password. Any name works. The password is in Parameter Store, and this prints it: `aws ssm get-parameter --profile labrador --with-decryption --name /labrador/dev/STATUS_PASSWORD --query Parameter.Value --output text`
 
 ## Where things are
@@ -81,6 +88,7 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |
 | `deploy/` | The scripts that run on a server, and the one that sends them there |
 | `.github/workflows/check.yml` | `check` on every push, and the deploy to dev after a push to `main` |
+| `.github/workflows/ship.yml` | `ship`: `check`, then the deploy to prod |
 | `Dockerfile` | The image the servers run |
 
 ## Rules

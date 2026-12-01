@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ship: sends dev's current version to prod. Ask before running it.
+#   ship            ships the commit dev runs now
+#   ship <commit>   ships that commit of main. Going back is shipping the version before again.
+# GitHub runs check, tags the image prod-<commit> so the image store keeps it, and makes prod run
+# it. The new version reads and checks its settings before any database change. ship fails
+# unless prod then says it runs that commit, and it prints prod's status.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+commit=${1:-}
+if [ -z "$commit" ]; then
+    # The first line of status is "labrador <commit>".
+    commit=$(./lab dev status | head -1 | cut -d' ' -f2)
+fi
+if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "ship: '$commit' is not a whole commit, 40 characters" >&2
+    exit 2
+fi
+
+# The runs that ship this commit already, so the new one can be told apart. Each is named after it.
+runs() {
+    gh run list --workflow ship.yml --limit 20 --json databaseId,displayTitle \
+        --jq ".[] | select(.displayTitle == \"ship $commit\") | .databaseId"
+}
+before=$(runs)
+
+echo "Shipping $commit to prod."
+gh workflow run ship.yml --ref main -f "commit=$commit"
+# Wait until GitHub lists the new run.
+run=""
+for _ in $(seq 30); do
+    run=$(runs | grep -vxF -e "${before:-none}" | head -1 || true)
+    [ -n "$run" ] && break
+    sleep 2
+done
+[ -n "$run" ] || { echo "ship: GitHub did not start the run" >&2; exit 1; }
+gh run watch "$run" --exit-status --interval 10 >/dev/null || {
+    echo "ship: the run failed. Its log: gh run view $run --log-failed" >&2
+    exit 1
+}
+./lab prod status

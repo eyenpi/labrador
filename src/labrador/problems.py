@@ -56,7 +56,8 @@ def quiet_sites(conn, settings, now) -> None:
 
     A channel's usual gap is the gap that most of the gaps between the published times of
     what it found stay under (the setting quiet_usual_share). A gap shorter than the time
-    between two reads counts as that time, since we would not see it sooner. A published
+    between two reads counts as that time, since we would not see it sooner. And it is never
+    less than quiet_least_gap_days, so a site read every hour is not quiet after a weekend. A published
     time later than the time we saw the item is taken as the time we saw it.
 
     An item with no published time shows that the site is alive at the time we first saw
@@ -98,7 +99,7 @@ def quiet_sites(conn, settings, now) -> None:
     quiet = []
     for channel in channels:
         read_every = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
-        usual = max(channel["usual"] or read_every, read_every)
+        usual = max(channel["usual"] or read_every, read_every, timedelta(days=settings.quiet_least_gap_days))
         silence = settings.quiet_factor * usual
         if (
             channel["items"] >= settings.quiet_needs_items
