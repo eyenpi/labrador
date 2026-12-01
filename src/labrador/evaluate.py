@@ -269,9 +269,10 @@ def _stated_by(conn, item, date_only) -> str:
 
 def _why_no_time(item) -> str:
     """Why a stored item has no published time, from what its source gave."""
+    none = "Its page states no published time in its markup"
     if item["listing_date"]:
-        return f"Its source states none, and its listing gives only the day of its last change, {item['listing_date']}."
-    return "Its source states none."
+        return f"{none}, and its listing gives only the day of its last change, {item['listing_date']}."
+    return f"{none}."
 
 
 def _canonical(known, cases) -> list[str]:

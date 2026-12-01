@@ -828,6 +828,7 @@ investment,1,Lab One opens an office,2026-11-13,https://lab.example/news/office,
 investment,2,Lab One hires,2026-11-02,https://lab.example/news/hires,
 investment,3,Lab One's old prize,2026-07-01,https://lab.example/news/prize,
 investment,4,A made-up report,2026-11-20,https://news.example/report,
+investment,5,Lab One posts a note,2026-11-14,https://lab.example/news/note,
 engineering,E1,Lab One ships a tool,,,
 """
 
@@ -845,6 +846,8 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         net,
         post(net, "/news/office", "Lab One opens an office", "Fri, 13 Nov 2026 09:00:00 GMT"),
         post(net, "/news/hires", "Lab One hires", "Thu, 05 Nov 2026 08:30:00 GMT"),
+        # Neither the feed nor the page gives a date.
+        post(net, "/news/note", "Lab One posts a note", None),
     )
     run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
 
@@ -856,14 +859,16 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         '    Case 1, 2026-11-14 16:20 UTC, "Lab One\'s essay asks for a slower pace". Not held.',
         # The seed's channels on X are paused.
         '    Case 1, 2026-11-14, "Lab One agrees with itself on X". Not held. Its channel, x LabOne, is paused.',
-        "Known items that a source we follow lists, found: 2 of 3",
+        "Known items that a source we follow lists, found: 3 of 4",
         "  Missed:",
         '    investment 3, 2026-07-01, "Lab One\'s old prize". Channels that are on: 2 on lab.example. Older than'
         " the first-poll window, which reaches back to 2026-08-31 from the first poll made here.",
-        "Found known items with the right date: 1 of 2",
+        "Found known items with the right date: 1 of 3",
         "  Why not:",
         '    investment 2, 2026-11-02, "Lab One hires". Stored as published 2026-11-05 08:30 UTC, the time its'
         " feed gives.",
+        '    investment 5, 2026-11-14, "Lab One posts a note". Stored with no published time. Its page states no'
+        " published time in its markup.",
         "What fetch can't reach, by name. It is no failure:",
         '    Case 2, 2026-11-19, "Check Co announces a model. Not on a channel we follow". On no source we follow.',
         '    investment 4, 2026-11-20, "A made-up report". On no source we follow: news.example.',

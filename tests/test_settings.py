@@ -140,6 +140,8 @@ def test_prod_reaches_back_110_days_reads_web_articles_and_watched_pages_every_h
         "x_daily_cap_usd": 1,
         # The filter of step 2 is off on prod until Ali turns it on.
         "filter_on": False,
+        # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
+        "openalex_window_days": 110,
     }
     assert prod["x_first_poll_days"] == 7
 
