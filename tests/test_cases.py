@@ -16,8 +16,10 @@ def end_of(day):
     return datetime(2026, 11, day, 23, 59, 59, 999999, tzinfo=timezone.utc)
 
 
-def item(published=None, date_only=False, listing=None, first_seen=at(29, 12), seen_live=False):
+def item(published=None, date_only=False, listing=None, first_seen=at(29, 12), seen_live=False,
+         key="https://lab.example/news/a-post"):
     return {
+        "key": key,
         "published_at": published,
         "published_date_only": date_only,
         "listing_date": listing,
@@ -52,6 +54,17 @@ TIMES = {
     ),
     "a listing's midnight is a date with no time too": (
         item(listing="2026-11-25T00:00:00+00:00"), None, (end_of(25), "the date its listing gave"),
+    ),
+    # November is winter time in Los Angeles, eight hours behind UTC. Stored before the rule, the item
+    # keeps its time, and it counts as its day when it is read.
+    "a web item stored at midnight in Los Angeles counts as that day": (
+        item(published=at(20, 8)), None, (end_of(20), "its published time"),
+    ),
+    "an hour past midnight in Los Angeles is a time": (
+        item(published=at(20, 9)), None, (at(20, 9), "its published time"),
+    ),
+    "a post on X at that moment keeps its time, which X knows to the second": (
+        item(published=at(20, 8), key="x:post:2117000000000000000"), None, (at(20, 8), "its published time"),
     ),
     "a listing's noon is a date with no time too": (
         item(listing="2026-11-25T12:00:00+00:00"), None, (end_of(25), "the date its listing gave"),

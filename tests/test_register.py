@@ -169,3 +169,46 @@ def test_resuming_a_channel_that_is_not_paused_changes_nothing(db, dsn):
     # Its failures in a row and its open problem stand, so the page goes on showing one problem.
     assert one(db, "SELECT failures, last_polled_at FROM channel WHERE id = %s", channel) == before
     assert [p["kind"] for p in db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL")] == ["channel_failing"]
+
+
+SITE_MAP = "https://lab.example/sitemap.xml"
+
+
+def map_of(*paths):
+    """Lab One's sitemap, with each page under the paths, changed on 28 November."""
+    urls = "".join(f"<url><loc>https://lab.example{path}</loc><lastmod>2026-11-28</lastmod></url>" for path in paths)
+    return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+
+
+def test_new_paths_of_a_sitemap_channel_are_read_from_its_next_poll_as_a_first_poll(db, dsn, monkeypatch):
+    # A lab's model pages sit at the top of its site. Taken in later, they are old news we only just read.
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    add_org(dsn, "Lab One", "lab")
+    channel = add_channel(dsn, "Lab One", "web", SITE_MAP, via="sitemap", only=["/news/"])
+    net, clock = Net(), Clock(NOON)
+    net.put(SITE_MAP, map_of("/news/new-model", "/model-seven-launch"), type="application/xml")
+    for path in ("/news/new-model", "/model-seven-launch"):
+        post(net, path, published=None)
+    run(dsn, Settings(retry_waits_seconds=[]), transport=net.transport, clock=clock)
+    assert [r["key"] for r in db.execute("SELECT key FROM item")] == ["https://lab.example/news/new-model"]
+
+    assert main(["paths", str(channel), "/news/", "/model-*"]) == 0
+    clock.forward(days=1)
+    run(dsn, Settings(retry_waits_seconds=[]), transport=net.transport, clock=clock)
+
+    sighted = db.execute("SELECT i.key, s.first_poll FROM sighting s JOIN item i ON i.id = s.item_id ORDER BY i.key")
+    assert [(s["key"], s["first_poll"]) for s in sighted] == [
+        ("https://lab.example/model-seven-launch", True),
+        ("https://lab.example/news/new-model", True),
+    ]
+    assert one(db, "SELECT only_paths FROM channel")["only_paths"] == ["/news/", "/model-*"]
+
+
+def test_paths_are_refused_for_a_channel_that_is_not_a_sitemap_and_for_no_channel(db, dsn, capsys, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    feed = add_web_channel(db, FEED)
+
+    assert main(["paths", str(feed), "/news/"]) == 1
+    assert "is not read by its sitemap" in capsys.readouterr().err
+    assert main(["paths", "999", "/news/"]) == 1
+    assert "There is no channel 999." in capsys.readouterr().err

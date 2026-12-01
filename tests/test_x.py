@@ -770,3 +770,67 @@ def test_a_time_goes_to_x_in_utc_whatever_zone_it_was_read_in():
     # A database session in another zone gives a case's start in that zone. X reads the Z as UTC.
     two_ahead = timezone(timedelta(hours=2))
     assert x.iso(datetime(2026, 10, 5, 2, 0, tzinfo=two_ahead)) == "2026-10-05T00:00:00Z"
+
+
+def lookup_posts_address(*ids):
+    """X's lookup of posts by their ids, with every field and not the author."""
+    return f"{API}/tweets?ids={','.join(ids)}&tweet.fields={POST_FIELDS}"
+
+
+def test_posts_looked_up_by_their_addresses_are_stored_as_found_on_a_first_poll(db, dsn):
+    # Two known posts older than X's first poll reaches, looked up once by their ids. An id of X's
+    # carries the time it was made, which is the post's created_at.
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    older = post("2113800000000000100", "2026-10-24T01:09:27.000Z", "A made-up farewell post.", LAB["id"])
+    newer = post("2117700000000000200", "2026-11-03T19:26:39.000Z", "A made-up move.", LAB["id"],
+                 note_tweet={"text": "A made-up move, with the whole text of a long post."})
+    net = Net()
+    put(net, lookup_posts_address("2113800000000000100", "2117700000000000200"), {"data": [older, newer]})
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), posts=[
+        "https://x.com/LabOne/status/2113800000000000100", "https://twitter.com/labone/status/2117700000000000200",
+    ])
+
+    found = items(db)
+    assert sorted(found) == ["x:post:2113800000000000100", "x:post:2117700000000000200"]
+    assert found["x:post:2117700000000000200"]["text"] == "A made-up move, with the whole text of a long post."
+    assert found["x:post:2113800000000000100"]["published_at"] == datetime(2026, 10, 24, 1, 9, 27, tzinfo=UTC)
+    assert {s["first_poll"] for s in db.execute("SELECT first_poll FROM sighting")} == {True}
+    # Its row says that it was a lookup, from the time of the oldest post, and what it cost.
+    row = one(db, 'SELECT status, new_items, cost, looked_up, case_from FROM "fetch"')
+    assert row == {"status": "ok", "new_items": 2, "cost": Decimal("0.01"), "looked_up": True,
+                   "case_from": datetime(2026, 10, 24, 1, 9, 27, 161000, tzinfo=UTC)}
+    # The channel is as its regular polls left it.
+    assert one(db, "SELECT last_polled_at, memory FROM channel")["memory"] == {"user_id": LAB["id"]}
+    assert count(db, "problem") == 0
+
+
+@pytest.mark.parametrize(
+    "address, why",
+    [
+        ("https://x.com/SomeoneElse/status/2113800000000000100", "No X channel follows SomeoneElse"),
+        ("https://x.com/LabOne/status/2113800000000000100", "its first poll has not found its account"),
+        ("https://lab.example/news/a-post", "is not a post on X"),
+    ],
+)
+def test_a_lookup_that_cant_be_made_is_refused_and_asks_nothing(db, dsn, address, why):
+    add_channel(db, "x", "LabOne")
+    net = Net()
+
+    with pytest.raises(CantPoll, match=why):
+        run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), posts=[address])
+    assert net.requests == []
+    assert count(db, "run") == 0
+
+
+def test_a_lookup_the_money_for_first_polls_cant_pay_for_asks_nothing(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    net = Net()
+
+    run(dsn, X_ON.model_copy(update={"x_first_poll_budget_usd": 0.004}), transport=net.transport, clock=Clock(NOON),
+        posts=["https://x.com/LabOne/status/2113800000000000100"])
+
+    assert net.requests == []
+    assert count(db, "fetch") == 0

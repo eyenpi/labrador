@@ -427,3 +427,26 @@ def test_a_poll_for_a_case_reads_a_page_that_a_regular_poll_judged_too_old(db, d
 
     # For a window that starts in September it is not too old.
     assert keys(db) == ["https://lab.example/news/new", "https://lab.example/news/september"]
+
+
+def test_a_path_ending_in_a_star_is_the_start_of_a_name(db, dsn):
+    # A lab's model pages sit at the top of its site, as /model-seven-launch, beside its other pages.
+    sitemap_channel(db, paths=("/news/", "/model-*"))
+    net = Net()
+    pages(net, "/news/new-model", "/model-seven-launch", "/model-eight-launch", "/models", "/pricing", "/model-seven-launch/faq")
+    net.put(
+        SITEMAP,
+        urlset(*(url(path, "2026-11-28") for path in
+                 ("/news/new-model", "/model-seven-launch", "/model-eight-launch", "/models", "/pricing",
+                  "/model-seven-launch/faq"))),
+        type="application/xml",
+    )
+
+    run(dsn, ONE_TRY, transport=net.transport, clock=Clock(NOON))
+
+    # Only the top level: a page below one of them is not a name that starts so.
+    assert keys(db) == [
+        "https://lab.example/model-eight-launch",
+        "https://lab.example/model-seven-launch",
+        "https://lab.example/news/new-model",
+    ]

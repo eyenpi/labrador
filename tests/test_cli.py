@@ -88,6 +88,11 @@ def test_evaluate_from_the_command_line_prints_the_numbers_in_their_order(server
 
     out = capsys.readouterr().out
     assert [line for line in out.splitlines() if line and not line.startswith(" ")] == [
+        # The canonical test first. With no channel, every known item is out of fetch's reach.
+        "Events of the cases on a source we follow, held with their text and a time inside their window: 0 of 0",
+        "Known items that a source we follow lists, found: 0 of 0",
+        "Found known items with the right date: 0 of 0",
+        "What fetch can't reach, by name. It is no failure:",
         "Known events found: 0 of 3, 0 with the right published date",
         "Feeds over the last 48 hours: 0 entries published, 0 stored",
         "Items added by a second poll of the same window: 0",
@@ -151,3 +156,11 @@ def test_a_setting_the_version_refuses_stops_migrate_before_any_database_change(
     assert "migrate: the settings" in capsys.readouterr().err
     with psycopg.connect(blank) as conn:
         assert conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").fetchone()[0] == 0
+
+
+def test_a_lookup_from_the_command_line_says_why_it_cant_be_made(server, capsys):
+    main(["migrate"])
+    capsys.readouterr()
+
+    assert main(["fetch", "--post", "https://x.com/SomeoneElse/status/2113800000000000100"]) == 1
+    assert capsys.readouterr().err.strip() == "fetch: No X channel follows SomeoneElse."

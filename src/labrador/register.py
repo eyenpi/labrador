@@ -87,6 +87,24 @@ def _set_paused(dsn, channel_id: int, paused: bool) -> None:
             )
 
 
+def paths(dsn, channel_id: int, only: list[str]) -> None:
+    """Set the paths that count for a sitemap channel.
+
+    What the new paths take in is old news we only just read, as for a channel added later. So the
+    channel's next poll is a first poll: it forgets what the sitemap listed before, and what it
+    stores is marked as found on a first poll.
+    """
+    with psycopg.connect(dsn) as conn:
+        channel = conn.execute("SELECT via FROM channel WHERE id = %s", (channel_id,)).fetchone()
+        if channel is None:
+            raise RegisterError(f"There is no channel {channel_id}.")
+        if channel[0] != "sitemap":
+            raise RegisterError(f"Channel {channel_id} is not read by its sitemap, so it has no paths.")
+        conn.execute(
+            "UPDATE channel SET only_paths = %s, last_ok_at = NULL, memory = '{}' WHERE id = %s", (only, channel_id)
+        )
+
+
 def pause(dsn, channel_id: int) -> None:
     _set_paused(dsn, channel_id, True)
 

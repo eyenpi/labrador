@@ -83,6 +83,14 @@ def _name(tag: str) -> str:
 
 def _counts(address: str, paths: list[str]) -> bool:
     """Inside one of the paths, as a folder: /news holds /news/a and not /newsletter. The
-    section's own page does not count."""
-    path = urlsplit(address).path
-    return any(path.startswith(p.rstrip("/") + "/") and path.rstrip("/") != p.rstrip("/") for p in paths)
+    section's own page does not count. A path ending in * is the start of a name at its level:
+    /model-* holds /model-seven and not /models or /model-seven/faq."""
+    path = urlsplit(address).path.rstrip("/")
+    return any(_holds(p, path) for p in paths)
+
+
+def _holds(counted: str, path: str) -> bool:
+    if counted.endswith("*"):
+        start = counted[:-1]
+        return path.startswith(start) and path != start.rstrip("/") and "/" not in path[len(start):]
+    return path.startswith(counted.rstrip("/") + "/")

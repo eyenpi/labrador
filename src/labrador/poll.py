@@ -108,3 +108,5 @@ class Poll:
     purse: Purse | None = None
     # For a poll for a case, where the case's window ends. None for every other poll.
     until: datetime | None = None
+    # For a lookup, the ids of the posts it looks up. None for every other poll.
+    ids: list[str] | None = None

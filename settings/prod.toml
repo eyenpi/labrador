@@ -11,6 +11,10 @@ connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
 x_first_poll_budget_usd = 4
 x_daily_cap_usd = 1
 
+# OpenAlex adds an author's institution to a work weeks later. Every poll reads as far back as a
+# first poll, so such a work is still found.
+openalex_window_days = 110
+
 # The filter of step 2 stays off on prod until Ali turns it on.
 filter_on = false
 

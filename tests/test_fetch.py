@@ -217,6 +217,10 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/noon-in-its-own-zone", published="Sun, 22 Nov 2026 12:00:00 -0800"),
         post(net, "/news/a-second-past-noon", published="Sat, 21 Nov 2026 12:00:01 GMT"),
         post(net, "/news/half-past-noon", published="Sat, 21 Nov 2026 12:30:00 GMT"),
+        # Some feeds write a day as midnight in Los Angeles, given in GMT: 07:00 in summer, 08:00 in winter.
+        post(net, "/news/la-summer", published="Wed, 23 Sep 2026 07:00:00 GMT"),
+        post(net, "/news/la-winter", published="Mon, 16 Nov 2026 08:00:00 GMT"),
+        post(net, "/news/la-one-in-the-morning", published="Wed, 23 Sep 2026 08:00:00 GMT"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -238,6 +242,9 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "noon-in-its-own-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
         "a-second-past-noon": (datetime(2026, 11, 21, 12, 0, 1, tzinfo=UTC), False),
         "half-past-noon": (datetime(2026, 11, 21, 12, 30, tzinfo=UTC), False),
+        "la-summer": (datetime(2026, 9, 23, tzinfo=UTC), True),
+        "la-winter": (datetime(2026, 11, 16, tzinfo=UTC), True),
+        "la-one-in-the-morning": (datetime(2026, 9, 23, 8, 0, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }
@@ -387,3 +394,41 @@ def test_a_date_that_is_not_stated_as_the_published_one_is_not_taken_for_it(db, 
 
     item = one(db, "SELECT published_at, published_date_only FROM item")
     assert (item["published_at"], item["published_date_only"]) == (None, False)
+
+
+def page_with(times_in_main, time_outside=None):
+    """An article page with these <time> elements in its main text, and maybe one in its footer."""
+    times = "".join(f'<time datetime="{when}">{when}</time>' for when in times_in_main)
+    footer = f'<footer><time datetime="{time_outside}">{time_outside}</time></footer>' if time_outside else ""
+    return (
+        "<!doctype html><html><head><title>A model | Lab One</title></head><body>"
+        f"<main><article><h1>A model</h1>{times}"
+        "<p>Lab One today released Model Eight to all paying customers, with a larger context.</p>"
+        "<p>It scores 74 percent on the lab's own coding benchmark, up from 71 percent for Model Seven.</p>"
+        f"</article></main>{footer}</body></html>"
+    )
+
+
+def test_a_page_that_dates_itself_only_with_one_time_element_in_its_main_text_is_dated_by_it(db, dsn):
+    # Some pages, such as a lab's model pages, state their day only in one <time> in the main text.
+    add_web_channel(db, FEED)
+    net = Net()
+    for path, page in {
+        "/models/one-time": page_with(["2026-11-09"]),
+        "/models/two-times": page_with(["2026-11-09", "2026-11-12"]),
+        "/models/time-in-footer": page_with([], time_outside="2026-11-10"),
+    }.items():
+        net.put("https://lab.example" + path, page)
+    lab(net, *(entry("https://lab.example" + path, path) for path in
+               ("/models/one-time", "/models/two-times", "/models/time-in-footer")))
+
+    run(dsn, Settings(), transport=net.transport, clock=Clock(NOON))
+
+    rows = db.execute("SELECT key, published_at, published_date_only FROM item").fetchall()
+    assert {r["key"].rsplit("/", 1)[1]: (r["published_at"], r["published_date_only"]) for r in rows} == {
+        "one-time": (datetime(2026, 11, 9, tzinfo=UTC), True),
+        # Two times in the main text: which one is the publication is not known.
+        "two-times": (None, False),
+        # A time in the footer is no part of the article.
+        "time-in-footer": (None, False),
+    }

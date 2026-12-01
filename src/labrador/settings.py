@@ -8,7 +8,9 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Connector = Literal["web", "page", "openalex", "github", "huggingface", "x"]
 
@@ -31,6 +33,9 @@ class ReadEvery(_Strict):
 class Settings(_Strict):
     # How far back a first poll reaches.
     first_poll_days: float = 90
+    # Zones where some sources write a day as midnight there, given in UTC or GMT. A web item's time
+    # of exactly midnight in one of them counts as a date with no time, as midnight and noon as written do.
+    day_zones: list[str] = ["America/Los_Angeles"]
     # How far back X's first poll reaches. X's timeline gives only an account's newest posts, and
     # each costs money. Older posts that a case needs come by a poll for the case.
     x_first_poll_days: float = 7
@@ -206,6 +211,13 @@ class Settings(_Strict):
     step3_tokens_in: int = 4000
     step3_tokens_out: int = 1000
 
+
+    @field_validator("day_zones")
+    @classmethod
+    def a_zone_is_one_the_zone_data_knows(cls, zones):
+        for zone in zones:
+            ZoneInfo(zone)
+        return zones
 
     @model_validator(mode="after")
     def a_run_is_not_late_before_the_next_one_starts(self):

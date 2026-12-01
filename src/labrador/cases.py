@@ -7,7 +7,7 @@ channels published inside its window, and this says when an item counts as publi
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from labrador.article import as_written, stated
+from labrador.article import DAY_ZONES, as_a_day, as_written, stated
 from labrador.keys import forms, item_key
 
 # What item_time reads of a stored item, for one item or for many.
@@ -27,6 +27,7 @@ def not_stored_yet(found) -> dict:
     """A thing a poll found and has not stored, as item_time reads a stored item. Nobody saw it before."""
     record = found.record or {}
     return {
+        "key": found.key,
         "published_at": found.published_at,
         "published_date_only": found.published_date_only,
         "listing_date": (record.get("sitemap") or {}).get("lastmod") or (record.get("feed") or {}).get("updated"),
@@ -35,7 +36,7 @@ def not_stored_yet(found) -> dict:
     }
 
 
-def item_time(item, given=None) -> tuple[datetime, str] | None:
+def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
     """An item's time for a window, and where it comes from. None when it has no time.
 
     It is the first of these that the item has:
@@ -54,11 +55,15 @@ def item_time(item, given=None) -> tuple[datetime, str] | None:
     if given:
         return end_of_day(*given), "given by the case"
     if item["published_at"]:
-        return end_of_day(item["published_at"], item["published_date_only"]), "its published time"
+        published = (item["published_at"], item["published_date_only"])
+        # A web item stored before the rule on midnights in day_zones counts as its day all the same.
+        if item["key"].startswith("http"):
+            published = as_a_day(*published, zones)
+        return end_of_day(*published), "its published time"
     listed = as_written(item["listing_date"] or "")
     if listed:
         try:
-            return end_of_day(*stated(listed)), "the date its listing gave"
+            return end_of_day(*stated(listed, zones)), "the date its listing gave"
         except OverflowError:
             # A date no calendar holds is no date.
             pass
@@ -90,6 +95,8 @@ class Window:
     end: datetime
     # The keys of the events the case names, each with the time the case gives for it, if it gives one.
     named: dict[str, tuple[datetime, bool] | None] = field(default_factory=dict)
+    # The setting day_zones.
+    zones: tuple[str, ...] = DAY_ZONES
 
     def holds(self, time: datetime) -> bool:
         return (self.start is None or time >= self.start) and time <= self.end
@@ -102,14 +109,14 @@ class Window:
         the case names it as an event. So the poll can't take a fresh find away from a
         regular poll, which alone can say that it saw the thing come out.
         """
-        timed = item_time(item, self.named.get(key))
+        timed = item_time(item, self.named.get(key), self.zones)
         return self.holds(timed[0]) if timed else key in self.named
 
 
-def window_of(case, events) -> Window:
+def window_of(case, events, zones=DAY_ZONES) -> Window:
     """The window of a case's row, with the events it names."""
     named = {}
     for event in events:
         for key in forms(item_key(event["address"])) if event["address"] else ():
             named[key] = given_by(event)
-    return Window(case["starts_at"], case["ends_at"] or case["fact_at"], named)
+    return Window(case["starts_at"], case["ends_at"] or case["fact_at"], named, tuple(zones))

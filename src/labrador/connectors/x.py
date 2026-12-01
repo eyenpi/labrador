@@ -9,7 +9,7 @@ Only the posts are stored, and nothing else about the account.
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from labrador.http import Failed, FetchError, KeyRefused
 from labrador.poll import Found, OutOfMoney, Poll, Purse, Result, usd
@@ -47,6 +47,8 @@ def poll(poll: Poll) -> Result:
     handle = poll.channel["address"]
     if not HANDLE.fullmatch(handle):
         raise Failed(f"{handle} is not an X handle")
+    if poll.ids:
+        return _look_up(poll, handle)
     if poll.until:
         return _search(poll, handle)
     memory = dict(poll.channel["memory"])
@@ -120,6 +122,27 @@ def _search(poll: Poll, handle: str) -> Result:
         failure = str(error) if isinstance(error, FetchError) else f"{type(error).__name__}: {error}"
     result = _result(poll, handle, posts, failure, None)
     result.error = result.error or note
+    return result
+
+
+def _look_up(poll: Poll, handle: str) -> Result:
+    """Posts named by their ids, read by X's lookup of posts and paid like any post.
+
+    Only the channel's own account's posts are kept. A post X does not give, or one by another
+    account, is named in the poll's note.
+    """
+    bill = _Bill(poll.settings, poll.purse, least=len(poll.ids))
+    if not bill.page_size():
+        raise OutOfMoney(f"${poll.purse.left} is left, too little for {len(poll.ids)} posts")
+    answer = _get(poll, f"{API}/tweets?" + urlencode({"ids": ",".join(poll.ids), "tweet.fields": POST_FIELDS}, safe=",:"))
+    given = answer.get("data", [])
+    bill.paid(given, [])
+    ours = [one for one in given if one.get("author_id") == poll.channel["memory"].get("user_id")]
+    notes = [f"X gives no post {error.get('value') or error.get('resource_id')}: {error.get('title')}"
+             for error in answer.get("errors", [])]
+    notes += [f"post {one['id']} is not by {handle}" for one in given if one not in ours]
+    result = _result(poll, handle, ours, None, None)
+    result.error = ". ".join(notes) or None
     return result
 
 
@@ -257,9 +280,28 @@ def _published(post: dict) -> datetime:
     published, and that id carries its time, to the millisecond."""
     history = post.get("edit_history_tweet_ids") or []
     if len(history) > 1:
-        first = min(history, key=int)
-        return datetime.fromtimestamp(((int(first) >> 22) + ID_EPOCH_MS) / 1000, tz=timezone.utc)
+        return id_time(min(history, key=int))
     return datetime.fromisoformat(post["created_at"])
+
+
+def id_time(post_id: str) -> datetime:
+    """The time an id of X's was made, to the millisecond."""
+    return datetime.fromtimestamp(((int(post_id) >> 22) + ID_EPOCH_MS) / 1000, tz=timezone.utc)
+
+
+def handle_and_id(address: str) -> tuple[str, str] | None:
+    """The account's handle and the post's id in a post's address on X. None for any other address."""
+    parts = urlsplit(address)
+    path = [part for part in parts.path.split("/") if part]
+    if (
+        (parts.hostname or "").removeprefix("www.") in ("x.com", "twitter.com")
+        and len(path) == 3
+        and path[1] == "status"
+        and path[2].isdigit()
+        and HANDLE.fullmatch(path[0])
+    ):
+        return path[0], path[2]
+    return None
 
 
 def iso(time: datetime) -> str:
