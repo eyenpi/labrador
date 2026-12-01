@@ -294,11 +294,16 @@ def label(dsn, settings, set_name, *, batches, clock, again=False, new=False, sa
                     failed.append(f"{inner.type}: {inner.message}" if inner else result.result.type)
                     continue
                 message = result.result.message
+                text = next((b.text for b in message.content if b.type == "text"), None)
+                if text is None:
+                    # Such as thinking that used every token, or a refusal.
+                    failed.append(f"no answer, it stopped at {message.stop_reason}")
+                    continue
                 try:
-                    given = json.loads(next(b.text for b in message.content if b.type == "text"))
+                    given = json.loads(text)
                     signs = {name: bool(given["signs"][name]) for name in NAMES}
-                except (StopIteration, ValueError, KeyError, TypeError) as error:
-                    failed.append(f"the answer could not be read: {error}")
+                except (ValueError, KeyError, TypeError) as error:
+                    failed.append(f"the answer could not be read: {type(error).__name__} {error}")
                     continue
                 # Only a row of this set that waits for an answer takes it.
                 if not conn.execute(

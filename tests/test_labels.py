@@ -54,6 +54,15 @@ class Batches:
             given = self.fixed[number].get(int(request["custom_id"]), answer())
             if given == "error":
                 result = {"type": "errored", "error": {"type": "error", "error": {"type": "api_error", "message": "Made up."}}}
+            elif given == "no text":
+                # The thinking used every token, and no answer followed.
+                result = {"type": "succeeded", "message": {
+                    "id": "msg_made_up", "type": "message", "role": "assistant", "model": request["params"]["model"],
+                    "content": [{"type": "thinking", "thinking": "", "signature": "made-up"}],
+                    "stop_reason": "max_tokens", "stop_sequence": None,
+                    "usage": {"input_tokens": 3000, "output_tokens": 8000, "cache_creation_input_tokens": 0,
+                              "cache_read_input_tokens": 1000},
+                }}
             else:
                 result = {"type": "succeeded", "message": {
                     "id": "msg_made_up", "type": "message", "role": "assistant", "model": request["params"]["model"],
@@ -475,3 +484,9 @@ def test_the_table_of_bars_holds_a_pre_release_routine_at_every_bar(dsn, db):
     put(db, nightly, True, {n: False for n in NAMES}, "tuning")
     table = labels.bars(dsn, Settings(), "tuning")
     assert f"keep_from 1.00: 0 of 1 kept (0%), 1 of 1 wanted lost: item {nightly} (2.89)" in table
+
+
+def test_an_answer_with_no_text_says_why(dsn, db):
+    items = lab(db, 1)
+    lines = labels.label(dsn, Settings(label_tuning=1), "tuning", batches=Batches({items[0]: "no text"}), clock=Clock())
+    assert lines[1] == "tuning: 0 labelled, 1 failed, the first: no answer, it stopped at max_tokens. Send those again with --again."
