@@ -86,6 +86,7 @@ def main(argv=None) -> int:
     labelling.add_argument("--new", action="store_true", help="for check: draw a new check set, after the questions or bars changed")
     running = commands.add_parser("day", help="one live run of step 3: a session of the lead agent, followed to its brief")
     running.add_argument("--at", type=datetime.fromisoformat, help="T, in UTC, such as 2026-12-01T13:00. Without it, now")
+    running.add_argument("--timer", action="store_true", help="started by the timer: runs only when the day's run is due")
     simulating = commands.add_parser("simulate", help="run step 3 for each day of a past period, as if it had been running")
     simulating.add_argument("start", nargs="?", type=date.fromisoformat, help="the first day, YYYY-MM-DD")
     simulating.add_argument("end", nargs="?", type=date.fromisoformat, help="the last day, YYYY-MM-DD")
@@ -268,6 +269,10 @@ def main(argv=None) -> int:
         deletions.serve(dsn, _settings())
     elif args.command == "evaluate":
         print(evaluate.report(dsn, _settings()))
+    elif args.command == "day" and args.timer and not day.due(
+            dsn, (args.at.replace(tzinfo=timezone.utc) if args.at and args.at.tzinfo is None else args.at)
+            or datetime.now(timezone.utc), _settings()):
+        print("The day's run is not due.")
     elif args.command in ("day", "simulate"):
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:

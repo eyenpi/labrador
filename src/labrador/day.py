@@ -435,3 +435,17 @@ def resume(dsn: str, simulation_id: int, settings: Settings, client, clock=Clock
                     return False
         on += timedelta(days=1)
     return True
+
+
+def due(dsn: str, now: datetime, settings: Settings) -> bool:
+    """Whether the timer starts the day's live run now: it is on, the run's hour has come, and no live run
+    has finished since. A run that did not finish leaves it due, so the next hour runs it again."""
+    if not settings.day_run_on:
+        return False
+    hour = day_time(now.astimezone(timezone.utc).date(), settings)
+    if now < hour:
+        return False
+    with psycopg.connect(dsn) as conn:
+        return conn.execute(
+            "SELECT 1 FROM day_run WHERE simulation_id IS NULL AND status = 'finished' AND at >= %s", (hour,),
+        ).fetchone() is None
