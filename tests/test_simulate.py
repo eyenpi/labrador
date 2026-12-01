@@ -2,6 +2,7 @@
 A day that fails is removed with what it wrote, and the simulation goes on from it later."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from labrador import day
 from labrador.settings import Settings
@@ -78,3 +79,13 @@ def test_a_simulation_refused_while_a_run_is_going_leaves_no_simulation_behind(d
             day.simulate(dsn, date(2026, 9, 28), date(2026, 9, 28), Settings(), client([]), AGENTS, clock=NoWait())
 
     assert db.execute("SELECT count(*) AS n FROM simulation").fetchone()["n"] == 1
+
+
+def test_a_removed_day_keeps_its_session_and_its_cost(db, dsn):
+    # Its readings go, but Anthropic was paid for it: the cost is kept, to check against the bill.
+    made_up = client([idle(1, "retries_exhausted")])
+
+    scope = day.simulate(dsn, date(2026, 9, 28), date(2026, 9, 28), Settings(), made_up, AGENTS, clock=NoWait())
+
+    kept = db.execute("SELECT simulation_id, at, session_id, status, list_cost FROM removed_run").fetchall()
+    assert [tuple(r.values()) for r in kept] == [(scope, T, "sesn_made_up_1", "unfinished", Decimal("2.10"))]
