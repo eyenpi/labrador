@@ -56,7 +56,7 @@ class Sessions:
 
     def create(self, **given):
         self.created.append(given)
-        return SimpleNamespace(id="sesn_made_up")
+        return SimpleNamespace(id=f"sesn_made_up_{len(self.created)}")
 
     def retrieve(self, session_id):
         # The program reads only the usage. The rest of a real session's shape is not known here yet.

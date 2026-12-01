@@ -46,7 +46,7 @@ def test_a_run_answers_each_call_and_is_finished_when_the_brief_is_written(db, d
     assert sessions.results() == [("sevt_call1", False), ("sevt_call2", False)]
     assert calls(db) == [("sevt_call1", "lead", "query", False), ("sevt_call2", "lead", "write_brief", False)]
     run = db.execute("SELECT status, session_id, list_cost, active_seconds FROM day_run WHERE id = %s", (run_id,)).fetchone()
-    assert tuple(run.values()) == ("finished", "sesn_made_up", Decimal("2.10"), Decimal("90"))
+    assert tuple(run.values()) == ("finished", "sesn_made_up_1", Decimal("2.10"), Decimal("90"))
     # The session is pinned to the lead's version, with the budget of the setting in cents.
     created = sessions.created[0]
     assert created["agent"] == {"type": "agent", "id": "agent_lead", "version": 3}

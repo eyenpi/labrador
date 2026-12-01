@@ -8,8 +8,9 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import anthropic
 import psycopg
@@ -21,6 +22,8 @@ from labrador.clock import Clock
 from labrador.settings import Settings
 
 LOCK = 3_060_611
+# The ids ant apply gave the agents and the environment, committed with the code.
+LOCK_FILE = Path(__file__).resolve().parents[2] / "claude-lock.json"
 logger = logging.getLogger(__name__)
 
 # The settings that decide what a run does, kept with the run.
@@ -131,6 +134,17 @@ class Run:
 
     def __exit__(self, *_):
         self.close()
+
+
+def agents_now(client, lock_file: Path = LOCK_FILE) -> dict:
+    """The agents a run uses now: the lead's latest version, the analyst's version its roster names, and the environment."""
+    resources = json.loads(lock_file.read_text())["resources"]
+    lead = client.beta.agents.retrieve(agent_id=resources["./agents/lead.md"]["id"])
+    analyst_id = resources["./agents/analyst.md"]["id"]
+    roster = lead.multiagent.subagents.predefined_agents
+    analyst = next(a for a in roster if getattr(a, "id", None) == analyst_id)
+    return {"lead": {"id": lead.id, "version": lead.version}, "analyst": {"id": analyst.id, "version": analyst.version},
+            "environment": resources["./environments/run.yaml"]["id"]}
 
 
 def new_simulation(dsn: str, starts: date, ends: date, agents: dict, clock=Clock()) -> int:
@@ -376,3 +390,43 @@ def run_day(dsn: str, at: datetime, simulation_id: int | None, settings: Setting
         _end(run, status, note, clock)
         run.close()
     return run.id
+
+
+def day_time(on: date, settings: Settings) -> datetime:
+    """A simulated day's T: its date at the run's hour, in UTC."""
+    return datetime(on.year, on.month, on.day, settings.day_run_hour, tzinfo=timezone.utc)
+
+
+def simulate(dsn: str, starts: date, ends: date, settings: Settings, client, agents: dict, clock=Clock()) -> int:
+    """Make a simulation of a past period and run its days. Returns the simulation's number."""
+    scope = new_simulation(dsn, starts, ends, agents, clock)
+    logger.info("Simulation %s, %s to %s", scope, starts, ends)
+    resume(dsn, scope, settings, client, clock)
+    return scope
+
+
+def resume(dsn: str, simulation_id: int, settings: Settings, client, clock=Clock()) -> bool:
+    """Run a simulation's days in order from the first one not finished. A day that fails is removed with
+    what it wrote, and the simulation stops there. Returns whether every day is finished."""
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        found = conn.execute("SELECT starts_on, ends_on, agents FROM simulation WHERE id = %s", (simulation_id,)).fetchone()
+        if found is None:
+            raise ValueError(f"There is no simulation {simulation_id}.")
+        done = {r["at"] for r in conn.execute(
+            "SELECT at FROM day_run WHERE simulation_id = %s AND status = 'finished'", (simulation_id,))}
+    on = found["starts_on"]
+    while on <= found["ends_on"]:
+        at = day_time(on, settings)
+        if at not in done:
+            run_id = run_day(dsn, at, simulation_id, settings, client, found["agents"], clock)
+            with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                run = conn.execute("SELECT status, note, session_id, list_cost FROM day_run WHERE id = %s", (run_id,)).fetchone()
+                logger.info("Simulation %s, %s: %s, session %s, $%s", simulation_id, on, run["status"],
+                            run["session_id"], run["list_cost"])
+                if run["status"] != "finished":
+                    conn.execute("DELETE FROM day_run WHERE id = %s", (run_id,))
+                    logger.warning("The day %s was removed with what it wrote (%s). Go on with simulate --resume %s.",
+                                   on, run["note"] or run["status"], simulation_id)
+                    return False
+        on += timedelta(days=1)
+    return True

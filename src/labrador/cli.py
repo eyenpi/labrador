@@ -10,9 +10,11 @@ import os
 import sys
 from pathlib import Path
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from labrador import db, deletions, evaluate, settings
+import anthropic
+
+from labrador import day, db, deletions, evaluate, settings
 from labrador import filter as labrador_filter
 from labrador import labels
 from labrador.clock import Clock
@@ -82,6 +84,12 @@ def main(argv=None) -> int:
     labelling.add_argument("--noise", nargs="*", default=[], help="for truth: the keys of the noise picked by hand")
     labelling.add_argument("--again", action="store_true", help="send again the items whose batch ended without an answer for them")
     labelling.add_argument("--new", action="store_true", help="for check: draw a new check set, after the questions or bars changed")
+    running = commands.add_parser("day", help="one live run of step 3: a session of the lead agent, followed to its brief")
+    running.add_argument("--at", type=datetime.fromisoformat, help="T, in UTC, such as 2026-12-01T13:00. Without it, now")
+    simulating = commands.add_parser("simulate", help="run step 3 for each day of a past period, as if it had been running")
+    simulating.add_argument("start", nargs="?", type=date.fromisoformat, help="the first day, YYYY-MM-DD")
+    simulating.add_argument("end", nargs="?", type=date.fromisoformat, help="the last day, YYYY-MM-DD")
+    simulating.add_argument("--resume", type=int, help="go on with this simulation from its first day not finished")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -260,6 +268,28 @@ def main(argv=None) -> int:
         deletions.serve(dsn, _settings())
     elif args.command == "evaluate":
         print(evaluate.report(dsn, _settings()))
+    elif args.command in ("day", "simulate"):
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            print(f"{args.command}: there is no ANTHROPIC_API_KEY", file=sys.stderr)
+            return 1
+        loaded = _settings()
+        client = anthropic.Anthropic(api_key=key)
+        try:
+            if args.command == "day":
+                at = (args.at.replace(tzinfo=timezone.utc) if args.at and args.at.tzinfo is None else args.at) or datetime.now(timezone.utc)
+                run_id = day.run_day(dsn, at, None, loaded, client, day.agents_now(client))
+                print(f"run {run_id}")
+            elif args.resume is not None:
+                print("finished" if day.resume(dsn, args.resume, loaded, client) else "stopped")
+            elif args.start and args.end:
+                print(f"simulation {day.simulate(dsn, args.start, args.end, loaded, client, day.agents_now(client))}")
+            else:
+                print("simulate: give a start and an end, or --resume and a simulation", file=sys.stderr)
+                return 2
+        except (day.Busy, day.RunExists) as refused:
+            print(f"{args.command}: {refused}", file=sys.stderr)
+            return 1
     elif args.command == "status":
         print(report(dsn, _settings(), commit=commit, now=datetime.now(timezone.utc)))
     return 0
