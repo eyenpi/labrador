@@ -139,15 +139,19 @@ class Run:
 
 
 def agents_now(client, lock_file: Path = LOCK_FILE) -> dict:
-    """The agents a run uses now: the lead's latest version, the analyst's version its roster names, and the environment."""
+    """The agents a run uses now: the lead's latest version, the analyst's version its roster names, and the environment.
+
+    A trial lock holds a second pair of agents and no environment: it runs in the main lock's."""
     lock = json.loads(lock_file.read_text())
     resources = lock["resources"]
+    environment = resources.get("./environments/run.yaml") or json.loads(LOCK_FILE.read_text())["resources"][
+        "./environments/run.yaml"]
     lead = client.beta.agents.retrieve(agent_id=resources["./agents/lead.md"]["id"])
     analyst_id = resources["./agents/analyst.md"]["id"]
     roster = lead.multiagent.subagents.predefined_agents
     analyst = next(a for a in roster if getattr(a, "id", None) == analyst_id)
     return {"lead": {"id": lead.id, "version": lead.version}, "analyst": {"id": analyst.id, "version": analyst.version},
-            "environment": resources["./environments/run.yaml"]["id"]}
+            "environment": environment["id"]}
 
 
 def new_simulation(dsn: str, starts: date, ends: date, agents: dict, clock=Clock()) -> int:

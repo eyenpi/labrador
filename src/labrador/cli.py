@@ -106,6 +106,8 @@ def main(argv=None) -> int:
     simulating.add_argument("start", nargs="?", type=date.fromisoformat, help="the first day, YYYY-MM-DD")
     simulating.add_argument("end", nargs="?", type=date.fromisoformat, help="the last day, YYYY-MM-DD")
     simulating.add_argument("--resume", type=int, help="go on with this simulation from its first day not finished")
+    simulating.add_argument("--lock", type=Path, default=day.LOCK_FILE,
+                            help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
     asking.add_argument("run", type=int, help="the run's number")
     asking.add_argument("tool", help="query, read_item, screen, search_filings, read_filing or write_reading")
@@ -306,7 +308,7 @@ def main(argv=None) -> int:
             elif args.resume is not None:
                 print("finished" if day.resume(dsn, args.resume, loaded, client) else "stopped")
             elif args.start and args.end:
-                print(f"simulation {day.simulate(dsn, args.start, args.end, loaded, client, day.agents_now(client))}")
+                print(f"simulation {day.simulate(dsn, args.start, args.end, loaded, client, day.agents_now(client, args.lock))}")
             else:
                 print("simulate: give a start and an end, or --resume and a simulation", file=sys.stderr)
                 return 2

@@ -11,6 +11,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 COPY settings ./settings
 COPY claude-lock.json ./
+# A trial pair of agents, and once applied its lock, for simulate --lock trials/claude-lock.json.
+COPY trials ./trials
 RUN uv sync --frozen --no-dev
 
 # The commit the image was built from. status prints it.

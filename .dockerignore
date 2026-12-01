@@ -4,4 +4,5 @@
 !src
 !settings
 !claude-lock.json
+!trials
 **/__pycache__
