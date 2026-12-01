@@ -132,10 +132,20 @@ class Settings(_Strict):
     off_topic_below: float = Field(0.3, ge=0, le=1)
     # An item says nothing when states_fact and pointer_only are both below this.
     says_nothing_below: float = Field(0.3, ge=0, le=1)
-    # An item is kept when the sum of the six effect signs is at least this.
-    keep_from: float = Field(2, ge=0, le=6)
+    # An item is kept when the sum of the six effect signs is at least this. Set from the tuning set on
+    # 1 December 2026, down from 2: the lowest sum among the events of the cases is 1.90, and a sum moved
+    # by up to 0.18 when Jev was asked again, so 1.5 keeps them with room. On the tuning set 1.5 to 1.8
+    # lose the same wanted items, one for each team.
+    keep_from: float = Field(1.5, ge=0, le=6)
     # A sign is named in the reason from this answer up.
     named_from: float = Field(0.5, ge=0, le=1)
+    # A GitHub release that GitHub marks as a pre-release, such as a nightly, an alpha or a release
+    # candidate, is routine. Set from the tuning set on 1 December 2026: the labeller wanted none of them.
+    prereleases_routine: bool = True
+    # Two items whose keys both start with one of these are never repeats by their text: a GitHub
+    # release or repository, or a Hugging Face model, is its own thing even when its text follows a
+    # template. Decided on 1 December 2026, after 18 of 50 labelled repeats of this kind carried a fact.
+    apart_by_key: list[str] = ["gh:", "hf:"]
     # The share of an item's five-word runs found in an earlier item that makes it a repeat. More than this.
     repeat_overlap: float = Field(0.85, gt=0, le=1)
     # A link to an item we hold makes a repeat only when pointer_only is at least this: the item mainly points.

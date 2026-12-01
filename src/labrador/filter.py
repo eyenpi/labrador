@@ -10,7 +10,8 @@ import re
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import timedelta
+from itertools import islice
 from decimal import Decimal
 
 import psycopg
@@ -20,7 +21,7 @@ from psycopg.types.json import Jsonb
 from labrador import problems
 from labrador.cases import TIMED, item_time, window_of
 from labrador.keys import forms, item_key
-from labrador.clock import Clock
+from labrador.clock import Clock, utc_day
 from labrador.jev import Busy, Down, Failed, Jev, KeyRefused
 from labrador.questions import EFFECTS, load
 from labrador.repeats import first_items
@@ -32,10 +33,20 @@ LOCK = 2_060_611
 # The settings that decide a result. A change to any of them is a new version of the settings.
 DECIDING = (
     "off_topic_below", "says_nothing_below", "keep_from", "named_from", "repeat_overlap", "link_repeat_from",
-    "repeat_run_words", "repeat_days", "words_to_jev",
+    "repeat_run_words", "repeat_days", "words_to_jev", "prereleases_routine", "apart_by_key",
+)
+# Whether an item is a GitHub release that GitHub marks as a pre-release, from its record.
+PRERELEASE = "(key LIKE 'gh:release:%%' AND coalesce((record->>'prerelease')::boolean, false))"
+# What the filter reads of the items it decides: the text, the record of a post on X, the one record
+# repeats take links from, and whether the item is a pre-release.
+READ = (
+    "SELECT id, address, title, text, CASE WHEN key LIKE 'x:post:%%' THEN record ELSE '{}' END AS record,"
+    f" {PRERELEASE} AS prerelease FROM item WHERE id = ANY(%s)"
 )
 NOTHING_TO_READ = "routine: nothing to read"
 COULD_NOT = "kept: could not be filtered"
+# How a repeat's reason ends, by how code found it.
+BY_TEXT, BY_LINK = "its text", "points to it"
 
 
 @dataclass(frozen=True)
@@ -52,9 +63,10 @@ def _named(names) -> str:
     return ", ".join(name.replace("_", " ") for name in names)
 
 
-def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None = None) -> Decision:
+def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None = None, prerelease=False) -> Decision:
     """The page's decision, in its order. repeat is the first item code found and how: by
     "overlap", a copy, or by "link", which makes a repeat only of an item that mainly points.
+    prerelease says the item is a GitHub pre-release, which is routine after the repeats.
 
     The answers come with two decimals at most, and are added as exact decimals: in floats
     0.7 + 0.6 + 0.7 is less than 2.
@@ -69,10 +81,12 @@ def decide(answers: dict[str, Decimal], settings, repeat: tuple[int, str] | None
     if repeat:
         first, how = repeat
         if how == "overlap":
-            return Decision("repeat", f"repeat of item {first}: its text", None, first)
+            return Decision("repeat", f"repeat of item {first}: {BY_TEXT}", None, first)
         if answers["pointer_only"] >= Decimal(str(settings.link_repeat_from)):
-            return Decision("repeat", f"repeat of item {first}: points to it", None, first)
+            return Decision("repeat", f"repeat of item {first}: {BY_LINK}", None, first)
     total = sum((answers[name] for name in EFFECTS), Decimal(0))
+    if prerelease and settings.prereleases_routine:
+        return Decision("routine", "routine: a pre-release", total)
     result = "kept" if total >= Decimal(str(settings.keep_from)) else "routine"
     signs = [name for name in EFFECTS if answers[name] >= Decimal(str(settings.named_from))]
     return Decision(result, f"{result}: {_named(signs) or 'no sign'}", total)
@@ -92,9 +106,16 @@ def seen_by_jev(item, settings) -> dict | None:
         return None
     seen = {"title": item["title"], "address": item["address"]}
     if text:
-        ends = [word.end() for word in re.finditer(r"\S+", text)]
-        seen["text"] = text if len(ends) <= settings.words_to_jev else text[: ends[settings.words_to_jev - 1]]
+        last = next(islice(re.finditer(r"\S+", text), settings.words_to_jev - 1, None), None)
+        seen["text"] = text if last is None else text[: last.end()]
     return {"item": seen}
+
+
+def repeat_of(row) -> tuple[int, str] | None:
+    """The repeat a stored result names, as decide takes it: the first item, and how it was found."""
+    if not row["first_item_id"]:
+        return None
+    return row["first_item_id"], "overlap" if row["reason"].endswith(BY_TEXT) else "link"
 
 
 @dataclass(frozen=True)
@@ -107,31 +128,50 @@ class Versions:
     def of(cls, settings, questions):
         return cls(questions.version, settings.jev_model, {name: getattr(settings, name) for name in DECIDING})
 
+    def picks(self, alias="r") -> tuple[str, tuple]:
+        """The SQL that picks a result of these versions, and its parameters."""
+        return (f"{alias}.questions = %s AND {alias}.model = %s AND {alias}.settings = %s",
+                (self.questions, self.model, Jsonb(self.settings)))
 
-def when(item):
+    def answered_alike(self, settings, alias="r") -> tuple[str, tuple]:
+        """The SQL that picks a result whose answers serve these versions: the same questions,
+        model and words of text, whatever the bars. And its parameters."""
+        return (f"{alias}.questions = %s AND {alias}.model = %s AND ({alias}.settings->>'words_to_jev')::int = %s",
+                (self.questions, self.model, settings.words_to_jev))
+
+
+def connector_of(item_id: str) -> str:
+    """The SQL for the connector that found an item, the first by name when several did."""
+    return f"(SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id WHERE s.item_id = {item_id})"
+
+
+def when(item, zones):
     """The item's time, as a case reads it, for its order and for the days before it. An item
     with no time, such as one a first poll found with no date, goes by when we first saw it."""
-    time = item_time(item)
+    time = item_time(item, zones=zones)
     return time[0] if time else item["first_seen_at"]
+
+
+def last_answer(conn):
+    """When Jev last answered an item."""
+    return conn.execute("SELECT max(decided_at) AS at FROM filter_result WHERE tokens IS NOT NULL").fetchone()["at"]
 
 
 def waiting(conn, settings, questions, seen_before=None) -> list[int]:
     """The items with no result under the current versions, of the connectors whose items go
     to Jev. An item no channel has seen is in, and one seen only through a connector that is
     left out is not. With seen_before, only those first seen before that time."""
-    version = Versions.of(settings, questions)
+    picks, params = Versions.of(settings, questions).picks()
     return [row["id"] for row in conn.execute(
-        """
+        f"""
         SELECT i.id FROM item i
-        WHERE NOT EXISTS (SELECT 1 FROM filter_result r WHERE r.item_id = i.id
-                          AND r.questions = %(questions)s AND r.model = %(model)s AND r.settings = %(settings)s)
+        WHERE NOT EXISTS (SELECT 1 FROM filter_result r WHERE r.item_id = i.id AND {picks})
           AND NOT (EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id)
                    AND NOT EXISTS (SELECT 1 FROM sighting s JOIN channel c ON c.id = s.channel_id
-                                   WHERE s.item_id = i.id AND c.connector = ANY(%(connectors)s)))
-          AND (%(before)s::timestamptz IS NULL OR i.first_seen_at < %(before)s)
+                                   WHERE s.item_id = i.id AND c.connector = ANY(%s)))
+          AND (%s::timestamptz IS NULL OR i.first_seen_at < %s)
         """,
-        {"questions": version.questions, "model": version.model, "settings": Jsonb(version.settings),
-         "connectors": settings.jev_connectors, "before": seen_before},
+        (*params, settings.jev_connectors, seen_before, seen_before),
     )]
 
 
@@ -178,7 +218,7 @@ class Run:
         items = self._items(todo_ids)
         todo = sorted((items[n] for n in todo_ids), key=lambda i: (i["when"], i["id"]))
         firsts = first_items(todo_ids, items, self.settings)
-        stored = self._stored_answers(todo_ids)
+        stored = stored_answers(self.conn, todo_ids, self.version, self.settings)
         self._decide_all(todo, firsts, stored)
         log.info(
             "filter: %s results, %s, %s tokens read by Jev",
@@ -189,17 +229,13 @@ class Run:
         """Every item, with its time and the first item its result names, and the text and record
         of those that can be compared with the items that wait: these and the days before them."""
         items = {}
-        for row in self.conn.execute(TIMED.replace("FROM item i", ", i.first_seen_at AS seen FROM item i")):
-            items[row["id"]] = {**row, "when": when(row), "text": None, "record": {}, "first_item": None}
-        for row in self.conn.execute(
-            "SELECT item_id, first_item_id FROM filter_result WHERE result = 'repeat'"
-            " AND questions = %s AND model = %s AND settings = %s",
-            (self.version.questions, self.version.model, Jsonb(self.version.settings)),
-        ):
+        for row in self.conn.execute(TIMED):
+            items[row["id"]] = {**row, "when": when(row, self.settings.day_zones), "text": None, "record": {}, "first_item": None}
+        picks, params = self.version.picks()
+        for row in self.conn.execute(f"SELECT item_id, first_item_id FROM filter_result r WHERE result = 'repeat' AND {picks}", params):
             items[row["item_id"]]["first_item"] = row["first_item_id"]
         # An item can be compared with one that waits when it lies in the days before it. Only
         # those texts are read, so an old item that waits does not bring the whole table with it.
-        # Records are read only for posts on X, the one record links are taken from.
         window = timedelta(days=self.settings.repeat_days)
         ends = sorted(items[n]["when"] for n in todo)
         todo = set(todo)
@@ -209,21 +245,14 @@ class Run:
             return after < len(ends) and ends[after] - window <= i["when"]
 
         wanted = [n for n, i in items.items() if n in todo or near(i)]
-        for row in self.conn.execute(
-            "SELECT id, address, title, text, CASE WHEN key LIKE 'x:post:%%' THEN record ELSE '{}' END AS record"
-            " FROM item WHERE id = ANY(%s)",
-            (wanted,),
-        ):
+        for row in self.conn.execute(READ, (wanted,)):
             items[row["id"]].update(row)
         return items
-
-    def _stored_answers(self, todo) -> dict:
-        return stored_answers(self.conn, todo, self.version, self.settings)
 
     def _decide_all(self, todo, firsts, stored):
         settings = self.settings
         queue = deque(todo)
-        day = self.started.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        day = utc_day(self.started)
         sent_today = self.conn.execute(
             "SELECT count(*) AS n FROM filter_result WHERE tokens IS NOT NULL AND decided_at >= %s", (day,)
         ).fetchone()["n"]
@@ -241,7 +270,8 @@ class Run:
                 if state is None:
                     self._write(item, Decision("routine", NOTHING_TO_READ, None))
                 elif item["id"] in stored:
-                    self._write(item, decide(stored[item["id"]], settings, firsts.get(item["id"])), stored[item["id"]])
+                    self._write(item, decide(stored[item["id"]], settings, firsts.get(item["id"]), item["prerelease"]),
+                                stored[item["id"]])
                 elif sent_today + len(batch) >= settings.jev_daily_cap:
                     # It waits for the next day. The items that need no request go on.
                     capped = True
@@ -276,7 +306,7 @@ class Run:
                     else:
                         passed += 1
                         self.tokens += answer.tokens or 0
-                        decision = decide(answer.answers, settings, firsts.get(item["id"]))
+                        decision = decide(answer.answers, settings, firsts.get(item["id"]), item["prerelease"])
                         self._write(item, decision, answer.answers, answer.tokens)
             # Items answered in the same batch as a refusal count as answered while it failed.
             before = answered
@@ -362,10 +392,8 @@ class Run:
     def _maybe_failing(self, tried, failure):
         """Jev has failed for the setting's hours when it has answered nothing for that long, and
         an item it was just asked about has waited that long. Before that, the items only wait."""
-        last = self.conn.execute(
-            "SELECT max(decided_at) AS at FROM filter_result WHERE tokens IS NOT NULL"
-        ).fetchone()["at"]
-        waited = min(item["seen"] for item in tried)
+        last = last_answer(self.conn)
+        waited = min(item["first_seen_at"] for item in tried)
         since = max(last, waited) if last else waited
         now = self.clock.now()
         if now - since >= timedelta(hours=self.settings.jev_failing_hours):
@@ -390,13 +418,13 @@ def carried(decided: dict, number: int) -> bool:
 
 def stored_answers(conn, numbers, version, settings) -> dict:
     """Answers Jev gave before for the same questions, model and words of text, by item number."""
+    alike, params = version.answered_alike(settings)
     return {
         row["item_id"]: {name: Decimal(str(value)) for name, value in row["answers"].items()}
         for row in conn.execute(
-            "SELECT DISTINCT ON (item_id) item_id, answers FROM filter_result"
-            " WHERE item_id = ANY(%s) AND questions = %s AND model = %s AND answers IS NOT NULL"
-            " AND (settings->>'words_to_jev')::int = %s ORDER BY item_id, id DESC",
-            (list(numbers), version.questions, version.model, settings.words_to_jev),
+            "SELECT DISTINCT ON (item_id) item_id, answers FROM filter_result r"
+            f" WHERE item_id = ANY(%s) AND answers IS NOT NULL AND {alike} ORDER BY item_id, id DESC",
+            (list(numbers), *params),
         )
     }
 
@@ -417,30 +445,27 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
         if case is None:
             return [f"There is no case {number}."], False
         events = conn.execute("SELECT * FROM case_event WHERE case_id = %s ORDER BY id", (number,)).fetchall()
-        window = window_of(case, events)
+        window = window_of(case, events, settings.day_zones)
         channels = sorted({event["channel_id"] for event in events if event["channel_id"]})
         inside = {}
         for row in conn.execute(
-            TIMED.replace("FROM item i", ", i.first_seen_at AS seen FROM item i")
-            + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
+            TIMED + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
             (channels,),
         ):
-            timed = item_time(row, window.named.get(row["key"]))
+            timed = item_time(row, window.named.get(row["key"]), settings.day_zones)
             if timed and window.holds(timed[0]):
                 inside[row["id"]] = {**row, "when": timed[0], "first_item": None}
     asked = run(dsn, settings, key=key, transport=transport, clock=clock, questions=questions, only=list(inside))
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
-        for row in conn.execute(
-            "SELECT id, address, title, text, record FROM item WHERE id = ANY(%s)", (list(inside),)
-        ):
+        for row in conn.execute(READ, (list(inside),)):
             inside[row["id"]].update(row)
         answers = stored_answers(conn, inside, version, settings)
         # An item Jev was not asked about has its regular result's reason: nothing to read, or
         # could not be filtered. With no result at all, it still waits for Jev.
         regular = {
-            row["item_id"]: row["reason"]
+            row["item_id"]: row
             for row in conn.execute(
-                "SELECT DISTINCT ON (item_id) item_id, reason FROM filter_result WHERE item_id = ANY(%s)"
+                "SELECT DISTINCT ON (item_id) item_id, result, reason FROM filter_result WHERE item_id = ANY(%s)"
                 " AND questions = %s AND model = %s ORDER BY item_id, id DESC",
                 (list(inside), version.questions, version.model),
             )
@@ -449,10 +474,9 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
     decided, lines = {}, []
     for item in sorted(inside.values(), key=lambda i: (i["when"], i["id"])):
         if item["id"] in answers:
-            decision = decide(answers[item["id"]], settings, firsts.get(item["id"]))
-        elif regular.get(item["id"]) in (NOTHING_TO_READ, COULD_NOT):
-            reason = regular[item["id"]]
-            decision = Decision(reason.split(":")[0], reason, None)
+            decision = decide(answers[item["id"]], settings, firsts.get(item["id"]), item["prerelease"])
+        elif item["id"] in regular and regular[item["id"]]["reason"] in (NOTHING_TO_READ, COULD_NOT):
+            decision = Decision(regular[item["id"]]["result"], regular[item["id"]]["reason"], None)
         else:
             decision = Decision("waits", "waits: Jev has given no answer for it yet", None)
         decided[item["id"]] = decision

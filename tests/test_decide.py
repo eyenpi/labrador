@@ -54,7 +54,8 @@ CASES = [
 
 @pytest.mark.parametrize("what, these, first, result, reason, total", CASES, ids=[c[0] for c in CASES])
 def test_the_decision_follows_the_page(what, these, first, result, reason, total):
-    got = decide(answers(**these), Settings(), repeat=first)
+    # The page's examples are at its starting bars, 0.3 and 2. The tuning set moved keep_from since.
+    got = decide(answers(**these), Settings(keep_from=2), repeat=first)
     assert (got.result, got.reason, got.total) == (result, reason, None if total is None else Decimal(total))
     assert got.first_item == (first[0] if result == "repeat" else None)
 
@@ -94,3 +95,17 @@ def test_an_item_with_no_text_is_read_by_its_title(text):
 
 def test_an_item_with_no_text_and_no_title_has_nothing_to_read():
     assert seen_by_jev({"title": " ", "address": "https://lab.example/x", "text": None}, Settings()) is None
+
+
+def test_a_pre_release_is_routine_whatever_its_sum():
+    # GitHub marks nightlies, alphas and release candidates as pre-releases. Set on the tuning set on
+    # 1 December 2026: the labeller wanted none of them, and they are about a seventh of what dev keeps.
+    strong = answers(done=0.99, first_hand=0.99, measured=0.99)
+    assert (decide(strong, Settings(), prerelease=True).result, decide(strong, Settings(), prerelease=True).reason) == (
+        "routine", "routine: a pre-release")
+    assert decide(strong, Settings(), prerelease=True).total == Decimal("2.97")
+    # Off topic and repeats come first, as the page orders them.
+    assert decide(answers(about_ai=0.1), Settings(), prerelease=True).result == "not information"
+    assert decide(strong, Settings(), repeat=(7, "overlap"), prerelease=True).result == "repeat"
+    # The rule is a setting, and the default keeps it on.
+    assert decide(strong, Settings(prereleases_routine=False), prerelease=True).result == "kept"

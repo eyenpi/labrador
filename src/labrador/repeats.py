@@ -88,7 +88,12 @@ def first_items(todo, items: dict, settings) -> dict[int, tuple[int, str]]:
             whole[i["id"]] = " ".join(_words(i.get("title")) + words) if words else ""
         return runs[i["id"]], whole[i["id"]]
 
+    def apart(i) -> str | None:
+        return next((p for p in settings.apart_by_key if i["key"].startswith(p)), None)
+
     def overlaps(x, y) -> bool:
+        if apart(x) and apart(x) == apart(y):
+            return False
         x_runs, x_whole = text_of(x)
         y_runs, y_whole = text_of(y)
         if x_runs is None:

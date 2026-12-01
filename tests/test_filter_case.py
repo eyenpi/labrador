@@ -173,3 +173,14 @@ def test_a_case_whose_events_on_our_channels_have_no_address_says_nothing_could_
         "No event of case 7 could be checked. Not checked, since the case gives no address: A post with no known address.",
         False,
     )
+
+
+def test_a_pre_release_of_a_case_is_routine(dsn, db):
+    github = add_channel(db, "github", "lab-one")
+    nightly = add_item(db, github, "gh:release:lab-one/tool@v2.0.0-nightly.1", "Nightly", published=END - timedelta(days=1))
+    db.execute("""UPDATE item SET record = '{"prerelease": true}' WHERE id = %s""", (nightly,))
+    add_case(db, 8, START, END, (github, "https://github.com/lab-one/tool/releases/tag/v2.0.0-nightly.1"))
+    jev = Jev()
+    jev.put("Nightly", KEPT)
+    lines, every = go(dsn, jev, number=8)
+    assert any("routine: a pre-release" in line and "Nightly" in line for line in lines)

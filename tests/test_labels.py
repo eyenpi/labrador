@@ -54,6 +54,15 @@ class Batches:
             given = self.fixed[number].get(int(request["custom_id"]), answer())
             if given == "error":
                 result = {"type": "errored", "error": {"type": "error", "error": {"type": "api_error", "message": "Made up."}}}
+            elif given == "no text":
+                # The thinking used every token, and no answer followed.
+                result = {"type": "succeeded", "message": {
+                    "id": "msg_made_up", "type": "message", "role": "assistant", "model": request["params"]["model"],
+                    "content": [{"type": "thinking", "thinking": "", "signature": "made-up"}],
+                    "stop_reason": "max_tokens", "stop_sequence": None,
+                    "usage": {"input_tokens": 3000, "output_tokens": 8000, "cache_creation_input_tokens": 0,
+                              "cache_read_input_tokens": 1000},
+                }}
             else:
                 result = {"type": "succeeded", "message": {
                     "id": "msg_made_up", "type": "message", "role": "assistant", "model": request["params"]["model"],
@@ -232,8 +241,8 @@ def test_a_check_set_measures_the_bars_it_was_drawn_under_and_a_new_one_is_drawn
     assert labels.label(dsn, before, "check", batches=batches, clock=Clock(), new=True) == [
         "check: the set was drawn under these versions of the questions and bars, so no new one is drawn."]
 
-    after = Settings(keep_from=1.5, label_check_kept=2, label_check_dropped=2)
-    run(dsn, QUICK.model_copy(update={"keep_from": 1.5}), key="k", transport=jev.transport, clock=Clock())
+    after = Settings(keep_from=1.75, label_check_kept=2, label_check_dropped=2)
+    run(dsn, QUICK.model_copy(update={"keep_from": 1.75}), key="k", transport=jev.transport, clock=Clock())
     stale = "the set was drawn under other versions of the questions or bars. Draw a new one with: label check --new"
     assert labels.label(dsn, after, "check", batches=batches, clock=Clock()) == [f"check: {stale}"]
     assert labels.numbers(dsn, after) == [f"The check set: {stale}"]
@@ -245,7 +254,7 @@ def test_a_check_set_measures_the_bars_it_was_drawn_under_and_a_new_one_is_drawn
     assert labels.numbers(dsn, after)[0] == "Check set: 2 of 4 kept items and 2 of 6 dropped or routine items labelled. 10 items in all."
     # An item fetched after the set was drawn is not in the piles it was drawn from.
     lab(db, 1, "github")
-    run(dsn, QUICK.model_copy(update={"keep_from": 1.5}), key="k", transport=jev.transport, clock=Clock(NOON + timedelta(hours=2)))
+    run(dsn, QUICK.model_copy(update={"keep_from": 1.75}), key="k", transport=jev.transport, clock=Clock(NOON + timedelta(hours=2)))
     assert labels.numbers(dsn, after)[0].endswith(" 10 items in all.")
 
 
@@ -463,3 +472,21 @@ def test_recall_is_held_against_the_bar_as_it_is_and_not_as_it_rounds(dsn, db):
     # 4 x 1/3 wanted kept and 6 x 1/2 lost: 30.77% to two places, 30.8% as printed.
     recall = next(line for line in labels.numbers(dsn, Settings(label_recall_bar=0.3077)) if line.startswith("Recall: "))
     assert recall.startswith("Recall: 30.8% (") and ", misses the bar of 30.77%." in recall
+
+
+def test_the_table_of_bars_holds_a_pre_release_routine_at_every_bar(dsn, db):
+    github = add_channel(db, "github", "lab-one", None)
+    nightly = add_item(db, github, "gh:release:lab-one/tool@v2.0.0-nightly.1", "Nightly")
+    db.execute("""UPDATE item SET record = '{"prerelease": true}' WHERE id = %s""", (nightly,))
+    jev = Jev()
+    jev.put("Nightly", KEPT)
+    run(dsn, QUICK, key="k", transport=jev.transport, clock=Clock())
+    put(db, nightly, True, {n: False for n in NAMES}, "tuning")
+    table = labels.bars(dsn, Settings(), "tuning")
+    assert f"keep_from 1.00: 0 of 1 kept (0%), 1 of 1 wanted lost: item {nightly} (2.89)" in table
+
+
+def test_an_answer_with_no_text_says_why(dsn, db):
+    items = lab(db, 1)
+    lines = labels.label(dsn, Settings(label_tuning=1), "tuning", batches=Batches({items[0]: "no text"}), clock=Clock())
+    assert lines[1] == "tuning: 0 labelled, 1 failed, the first: no answer, it stopped at max_tokens. Send those again with --again."

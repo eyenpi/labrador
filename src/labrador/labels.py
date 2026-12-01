@@ -7,8 +7,9 @@ is tested on comes from the known events, the events of the cases, and noise pic
 
 import json
 import random
-from statistics import NormalDist
 from collections import defaultdict
+from dataclasses import asdict
+from statistics import NormalDist
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from labrador.filter import Decision, Versions, decide, seen_by_jev
+from labrador.filter import PRERELEASE, Decision, Versions, carried, connector_of, decide, repeat_of, seen_by_jev
 from labrador.keys import forms, item_key
 from labrador.questions import NAMES, load
 
@@ -25,6 +26,10 @@ PROMPT = Path(__file__).with_name("labeller.md")
 PROMPT_VERSION = 2
 # The sets as the command names them, and as the table does. The labeller's own test has no set.
 SETS = {"test": None, "tuning": "tuning", "check": "check", "repeats": "repeats", "second": "second labels"}
+# A label with an answer under the current instructions. Its parameter is PROMPT_VERSION.
+ANSWERED = "labelled_at IS NOT NULL AND prompt = %s"
+# The results that do not go to step 3, apart from repeats.
+DROPPED = ("routine", "not information")
 
 
 class Batches:
@@ -71,25 +76,19 @@ def _connector_of(conn) -> dict[int, str]:
     return {
         row["id"]: row["connector"]
         for row in conn.execute(
-            "SELECT i.id, coalesce((SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id"
-            " WHERE s.item_id = i.id), 'none') AS connector FROM item i ORDER BY i.id"
+            f"SELECT i.id, coalesce({connector_of('i.id')}, 'none') AS connector FROM item i ORDER BY i.id"
         )
     }
 
 
 def _current(conn, settings, questions) -> list[dict]:
-    version = Versions.of(settings, questions)
-    return conn.execute(
-        "SELECT item_id, result, total FROM filter_result WHERE questions = %s AND model = %s AND settings = %s"
-        " ORDER BY item_id",
-        (version.questions, version.model, Jsonb(version.settings)),
-    ).fetchall()
+    picks, params = Versions.of(settings, questions).picks()
+    return conn.execute(f"SELECT item_id, result, total FROM filter_result r WHERE {picks} ORDER BY item_id", params).fetchall()
 
 
 def drawn_under(settings, questions=None) -> dict:
     """The versions a set is drawn under: the questions', Jev's model and the settings that decide a result."""
-    version = Versions.of(settings, questions or load())
-    return {"questions": version.questions, "model": version.model, "settings": version.settings}
+    return asdict(Versions.of(settings, questions or load()))
 
 
 def draw(conn, settings, set_name, questions=None) -> list[int]:
@@ -113,13 +112,13 @@ def draw(conn, settings, set_name, questions=None) -> list[int]:
         seen = {r["item_id"] for r in conn.execute("SELECT item_id FROM label WHERE item_set IN ('tuning', 'check')")}
         rows = [r for r in _current(conn, settings, questions) if r["item_id"] not in seen]
         kept = [r["item_id"] for r in rows if r["result"] == "kept"]
-        dropped = [r["item_id"] for r in rows if r["result"] in ("routine", "not information")]
+        dropped = [r["item_id"] for r in rows if r["result"] in DROPPED]
         return sorted(rng.sample(kept, min(settings.label_check_kept, len(kept)))
                       + rng.sample(dropped, min(settings.label_check_dropped, len(dropped))))
     # The second labels: the items Opus has answered for whose sum lies closest to the bar.
     labelled = {r["item_id"] for r in conn.execute(
-        "SELECT item_id FROM label WHERE source = 'claude opus' AND item_set IN ('tuning', 'check')"
-        " AND labelled_at IS NOT NULL AND prompt = %s", (PROMPT_VERSION,))}
+        f"SELECT item_id FROM label WHERE source = 'claude opus' AND item_set IN ('tuning', 'check') AND {ANSWERED}",
+        (PROMPT_VERSION,))}
     near = sorted(
         (abs(r["total"] - Decimal(str(settings.keep_from))), r["item_id"])
         for r in _current(conn, settings, questions) if r["item_id"] in labelled and r["total"] is not None
@@ -138,40 +137,41 @@ def _evenly(rng, groups: dict, n: int) -> list[int]:
             take = min(share + (i < extra), len(left[name]))
             picked = rng.sample(left[name], take)
             chosen += picked
-            left[name] = [item for item in left[name] if item not in set(picked)]
+            taken = set(picked)
+            left[name] = [item for item in left[name] if item not in taken]
     return chosen
 
 
 def _truth(conn) -> dict:
     """The known events and the events of the cases that we hold, each with its item, and those we do not.
 
-    An item with no text and no title is held with nothing to read: nobody can judge it."""
-    held, empty = {}, set()
-    for row in conn.execute("SELECT id, key, title, text FROM item"):
+    An item with no text and no title is held with nothing to read: nobody can judge it. Only the
+    keys of every item are read, and the texts of the items found."""
+    held = {}
+    for row in conn.execute("SELECT id, key FROM item"):
         for form in forms(row["key"]):
             held.setdefault(form, row["id"])
-        if not (row["title"] or "").strip() and not (row["text"] or "").strip():
-            empty.add(row["id"])
 
     def find(address):
         return next((held[k] for k in forms(item_key(address)) if k in held), None) if address else None
 
-    known, missing, nothing = [], [], []
-    for event in conn.execute("SELECT * FROM known_item ORDER BY id"):
-        name = f"{event['list']} {event['event']}"
-        number = next((n for a in [event["primary_address"], *event["other_addresses"]] if (n := find(a))), None)
-        if number is None:
-            missing.append(name)
-        elif number in empty:
-            nothing.append(name)
-        else:
-            known.append((name, event["list"], number))
+    known = [(f"{e['list']} {e['event']}", e["list"],
+              next((n for a in [e["primary_address"], *e["other_addresses"]] if (n := find(a))), None))
+             for e in conn.execute("SELECT * FROM known_item ORDER BY id")]
     events = conn.execute(
         "SELECT what, address FROM case_event WHERE address IS NOT NULL AND channel_id IS NOT NULL ORDER BY case_id, id"
     ).fetchall()
-    found = [(e["what"], n) for e in events if (n := find(e["address"])) and n not in empty]
-    return {"known": known, "missing": missing, "nothing": nothing, "events": found, "all_events": len(events),
-            "find": lambda key: next((held[k] for k in forms(key) if k in held), None) or find(key)}
+    found = [(e["what"], find(e["address"])) for e in events]
+    numbers = [n for _, _, n in known if n] + [n for _, n in found if n]
+    empty = {r["id"] for r in conn.execute("SELECT id, title, text FROM item WHERE id = ANY(%s)", (numbers,))
+             if not (r["title"] or "").strip() and not (r["text"] or "").strip()}
+    return {
+        "known": [(name, kind, n) for name, kind, n in known if n and n not in empty],
+        "missing": [name for name, _, n in known if n is None],
+        "nothing": [name for name, _, n in known if n in empty],
+        "events": [(what, n) for what, n in found if n and n not in empty], "all_events": len(events),
+        "find": lambda key: next((held[k] for k in forms(key) if k in held), None) or find(key),
+    }
 
 
 def truth(dsn, noise_keys, *, clock) -> list[str]:
@@ -276,8 +276,9 @@ def label(dsn, settings, set_name, *, batches, clock, again=False, new=False, sa
                 put(draw(conn.cursor(row_factory=dict_row), settings, set_name, questions), clock.now(), under)
                 rows = latest()
 
-        def read(batch_id) -> list[str] | None:
-            """Wait for a batch and keep its answers. The reasons the failed items failed, or None while it runs."""
+        def read(batch_id) -> tuple[int, list[str], dict] | None:
+            """Wait for a batch and keep its answers: how many were written, why each failed one failed, and
+            the tokens of those written. None while it still runs."""
             waited = 0.0
             while not batches.ended(batch_id):
                 if waited + settings.label_poll_seconds > settings.label_wait_minutes * 60:
@@ -294,11 +295,16 @@ def label(dsn, settings, set_name, *, batches, clock, again=False, new=False, sa
                     failed.append(f"{inner.type}: {inner.message}" if inner else result.result.type)
                     continue
                 message = result.result.message
+                text = next((b.text for b in message.content if b.type == "text"), None)
+                if text is None:
+                    # Such as thinking that used every token, or a refusal.
+                    failed.append(f"no answer, it stopped at {message.stop_reason}")
+                    continue
                 try:
-                    given = json.loads(next(b.text for b in message.content if b.type == "text"))
+                    given = json.loads(text)
                     signs = {name: bool(given["signs"][name]) for name in NAMES}
-                except (StopIteration, ValueError, KeyError, TypeError) as error:
-                    failed.append(f"the answer could not be read: {error}")
+                except (ValueError, KeyError, TypeError) as error:
+                    failed.append(f"the answer could not be read: {type(error).__name__} {error}")
                     continue
                 # Only a row of this set that waits for an answer takes it.
                 if not conn.execute(
@@ -354,7 +360,8 @@ def label(dsn, settings, set_name, *, batches, clock, again=False, new=False, sa
             return lines
         items = {r["id"]: r for r in conn.execute("SELECT id, address, title, text FROM item WHERE id = ANY(%s)", (todo,))}
         firsts = _first_items(conn, settings, questions, todo) if set_name == "repeats" else {}
-        batch_id = batches.create([_request(items[n], settings, model, questions, firsts.get(n)) for n in todo])
+        system = instructions(questions)
+        batch_id = batches.create([_request(items[n], settings, model, system, firsts.get(n)) for n in todo])
         conn.execute(f"UPDATE label SET batch = %s WHERE item_id = ANY(%s) AND {mine}", (batch_id, todo, source, item_set))
         tell(f"{set_name}: {len(todo)} items sent to {model} in batch {batch_id}.")
         got = read(batch_id)
@@ -364,29 +371,32 @@ def label(dsn, settings, set_name, *, batches, clock, again=False, new=False, sa
 
 
 def _first_items(conn, settings, questions, numbers) -> dict[int, dict]:
-    version = Versions.of(settings, questions)
+    picks, params = Versions.of(settings, questions).picks()
     rows = conn.execute(
         "SELECT r.item_id, i.address, i.title, i.text FROM filter_result r JOIN item i ON i.id = r.first_item_id"
-        " WHERE r.item_id = ANY(%s) AND r.questions = %s AND r.model = %s AND r.settings = %s",
-        (numbers, version.questions, version.model, Jsonb(version.settings)),
+        f" WHERE r.item_id = ANY(%s) AND {picks}",
+        (numbers, *params),
     )
     return {r["item_id"]: r for r in rows}
 
 
-def _request(item, settings, model, questions, first=None) -> dict:
-    """One request of a batch: the instructions, then the item as Jev reads it, and its first item for a repeat."""
+def _as_read(item, settings) -> dict:
+    """An item as Jev reads it: its title, address and the first words of its text."""
     seen = (seen_by_jev(item, settings) or {"item": {"title": item["title"], "address": item["address"]}})["item"]
-    content = {"title": seen.get("title"), "address": seen.get("address"), "text": seen.get("text", "")}
+    return {"title": seen.get("title"), "address": seen.get("address"), "text": seen.get("text", "")}
+
+
+def _request(item, settings, model, system, first=None) -> dict:
+    """One request of a batch: the instructions, then the item as Jev reads it, and its first item for a repeat."""
+    content = _as_read(item, settings)
     if first is not None:
-        first_seen = (seen_by_jev(first, settings) or {"item": {"title": first["title"], "address": first["address"]}})["item"]
-        content["first_item"] = {"title": first_seen.get("title"), "address": first_seen.get("address"),
-                                 "text": first_seen.get("text", "")}
+        content["first_item"] = _as_read(first, settings)
     return {
         "custom_id": str(item["id"]),
         "params": {
             "model": model,
             "max_tokens": settings.label_max_tokens,
-            "system": [{"type": "text", "text": instructions(questions), "cache_control": {"type": "ephemeral"}}],
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": json.dumps(content, ensure_ascii=False)}],
             "output_config": {"effort": settings.label_effort,
                               "format": {"type": "json_schema", "schema": schema(first is not None)}},
@@ -428,15 +438,15 @@ def bars(dsn, settings, set_name="tuning", questions=None) -> list[str]:
     it goes to step 3 through its first item.
     """
     questions = questions or load()
-    version = Versions.of(settings, questions)
+    alike, params = Versions.of(settings, questions).answered_alike(settings)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         rows = conn.execute(
             "SELECT DISTINCT ON (r.item_id) r.item_id, r.answers, r.result, r.first_item_id, r.reason,"
+            f" (SELECT {PRERELEASE} FROM item WHERE id = r.item_id) AS prerelease,"
             " (l.investment_wants OR l.ai_team_wants) AS wanted FROM label l JOIN filter_result r ON r.item_id = l.item_id"
             " WHERE l.source = 'claude opus' AND l.item_set = %s AND l.labelled_at IS NOT NULL AND l.prompt = %s"
-            " AND r.questions = %s AND r.model = %s AND (r.settings->>'words_to_jev')::int = %s"
-            " ORDER BY r.item_id, r.id DESC",
-            (SETS[set_name], PROMPT_VERSION, version.questions, version.model, settings.words_to_jev),
+            f" AND {alike} ORDER BY r.item_id, r.id DESC",
+            (SETS[set_name], PROMPT_VERSION, *params),
         ).fetchall()
     lines = [f"On the {set_name} set, {len(rows)} items, {sum(1 for r in rows if r['wanted'])} of them wanted."]
     if not rows:
@@ -452,10 +462,9 @@ def bars(dsn, settings, set_name="tuning", questions=None) -> list[str]:
                     decision = Decision(r["result"], r["reason"], None)
                 else:
                     answers = {k: Decimal(str(v)) for k, v in r["answers"].items()}
-                    repeat = (r["first_item_id"], "overlap" if r["reason"].endswith("its text") else "link") if r["first_item_id"] else None
-                    decision = decide(answers, trial, repeat)
+                    decision = decide(answers, trial, repeat_of(r), r["prerelease"])
                 kept += decision.result == "kept"
-                if r["wanted"] and decision.result in ("routine", "not information"):
+                if r["wanted"] and decision.result in DROPPED:
                     lost.append((decision.total, r["item_id"]))
             wanted = sum(1 for r in rows if r["wanted"])
             names = ", ".join(f"item {n} ({t:.2f})" if t is not None else f"item {n}" for t, n in sorted(lost, key=lambda x: (x[0] or 0, x[1])))
@@ -497,7 +506,7 @@ def numbers(dsn, settings, questions=None) -> list[str]:
     kept, and what it dropped or called routine. The per-sign numbers are weighted the same way.
     """
     questions = questions or load()
-    version = Versions.of(settings, questions)
+    picks, params = Versions.of(settings, questions).picks()
     z, title_chars = _z(settings), settings.label_title_chars
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         drawn = conn.execute(
@@ -509,23 +518,21 @@ def numbers(dsn, settings, questions=None) -> list[str]:
         # Every item with a result when the set was drawn. An item fetched since is not in its piles.
         everything = conn.execute(
             "SELECT r.item_id, r.result, r.answers, r.total, r.reason, r.first_item_id, i.title, i.key,"
-            " coalesce((SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id"
-            "           WHERE s.item_id = r.item_id), 'none') AS connector,"
+            f" coalesce({connector_of('r.item_id')}, 'none') AS connector,"
             " EXISTS (SELECT 1 FROM sighting s JOIN channel c ON c.id = s.channel_id JOIN org o ON o.id = c.org_id"
             "         WHERE s.item_id = r.item_id AND o.kind = 'lab') AS from_lab"
             " FROM filter_result r JOIN item i ON i.id = r.item_id"
-            " WHERE r.questions = %s AND r.model = %s AND r.settings = %s AND (%s::timestamptz IS NULL OR r.decided_at <= %s)",
-            (version.questions, version.model, Jsonb(version.settings), drawn and drawn["drawn_at"], drawn and drawn["drawn_at"]),
+            f" WHERE {picks} AND (%s::timestamptz IS NULL OR r.decided_at <= %s)",
+            (*params, drawn and drawn["drawn_at"], drawn and drawn["drawn_at"]),
         ).fetchall()
-        answered = "labelled_at IS NOT NULL AND prompt = %s"
         check = {r["item_id"]: r for r in conn.execute(
-            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set = 'check' AND {answered}"
+            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set = 'check' AND {ANSWERED}"
             " AND drawn_at IS NOT DISTINCT FROM %s", (PROMPT_VERSION, drawn and drawn["drawn_at"]))}
         repeats = conn.execute(
-            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set = 'repeats' AND {answered}", (PROMPT_VERSION,)).fetchall()
+            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set = 'repeats' AND {ANSWERED}", (PROMPT_VERSION,)).fetchall()
         first_labels = {(r["item_set"], r["item_id"]): r for r in conn.execute(
-            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set IN ('tuning', 'check') AND {answered}", (PROMPT_VERSION,))}
-        second = conn.execute(f"SELECT * FROM label WHERE source = 'claude sonnet' AND {answered}", (PROMPT_VERSION,)).fetchall()
+            f"SELECT * FROM label WHERE source = 'claude opus' AND item_set IN ('tuning', 'check') AND {ANSWERED}", (PROMPT_VERSION,))}
+        second = conn.execute(f"SELECT * FROM label WHERE source = 'claude sonnet' AND {ANSWERED}", (PROMPT_VERSION,)).fetchall()
         held = _truth(conn)
     by_item = {r["item_id"]: r for r in everything}
 
@@ -537,7 +544,7 @@ def numbers(dsn, settings, questions=None) -> list[str]:
         return bool(label["investment_wants"] or label["ai_team_wants"])
 
     pile = {"kept": [r for r in everything if r["result"] == "kept"],
-            "dropped": [r for r in everything if r["result"] in ("routine", "not information")]}
+            "dropped": [r for r in everything if r["result"] in DROPPED]}
     half = {name: [(by_item[n], l) for n, l in check.items() if n in by_item
                    and (by_item[n]["result"] == "kept") == (name == "kept") and by_item[n]["result"] != "repeat"]
             for name in pile}
@@ -574,12 +581,10 @@ def numbers(dsn, settings, questions=None) -> list[str]:
     def against_bar(share):
         return f", {'meets' if share >= bar else 'misses'} the bar of {bar * 100:g}%" if share is not None else ""
 
+    decided = {r["item_id"]: Decision(r["result"], r["reason"], r["total"], r["first_item_id"]) for r in everything}
+
     def reaches(number):
-        """Whether an item reaches step 3: kept, or a repeat whose first item is kept."""
-        r = by_item.get(number)
-        if r is not None and r["result"] == "repeat":
-            r = by_item.get(r["first_item_id"])
-        return r is not None and r["result"] == "kept"
+        return number in decided and carried(decided, number)
 
     def why(number):
         r = by_item.get(number)
