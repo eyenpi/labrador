@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
 
 import trafilatura
@@ -10,6 +11,10 @@ import trafilatura
 from labrador.clock import waited
 from labrador.http import Failed, HostLeft, Skipped
 from labrador.poll import Found, Poll, Result
+from labrador.settings import Settings
+
+# The zones of the setting day_zones, by default, for a reader that is given no settings.
+DAY_ZONES = tuple(Settings.model_fields["day_zones"].default)
 
 
 @dataclass
@@ -22,19 +27,36 @@ class Article:
     date_only: bool = False
 
 
-def stated(time: datetime) -> tuple[datetime, bool]:
+def stated(time: datetime, zones=DAY_ZONES) -> tuple[datetime, bool]:
     """A time as a source wrote it, in UTC, and whether it is a date with no time.
 
     A time of exactly midnight or exactly noon, in the zone it was written in, is a date with
     no time: a source that knows only the day writes it so. It is kept as that day, like a
-    date written with no time. A time with no zone is taken as UTC, since the source says no more.
+    date written with no time. So is a time of exactly midnight in one of zones: see as_a_day.
+    A time with no zone is taken as UTC, since the source says no more.
     """
     # First as a moment in UTC, also for a midnight or a noon. A time that no calendar holds once it
     # is moved to UTC is no time at all, and this raises OverflowError for it.
     in_utc = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
     if (time.minute, time.second, time.microsecond) == (0, 0, 0) and time.hour in (0, 12):
         return datetime(time.year, time.month, time.day, tzinfo=timezone.utc), True
-    return in_utc, False
+    return as_a_day(in_utc, False, zones)
+
+
+def as_a_day(time: datetime, date_only: bool, zones=DAY_ZONES) -> tuple[datetime, bool]:
+    """A time, and whether it is a date with no time, once a midnight in one of zones counts as its day.
+
+    Some sources write a day as midnight where they are and give it in UTC or GMT, as 07:00 or
+    08:00 for Los Angeles. An item stored before this rule keeps its time, and a reader applies
+    the rule to it here.
+    """
+    if date_only:
+        return time, True
+    for zone in zones:
+        there = time.astimezone(ZoneInfo(zone))
+        if (there.hour, there.minute, there.second, there.microsecond) == (0, 0, 0, 0):
+            return datetime(there.year, there.month, there.day, tzinfo=timezone.utc), True
+    return time, False
 
 
 def as_written(text: str) -> datetime | None:
@@ -48,13 +70,13 @@ def as_written(text: str) -> datetime | None:
     return None
 
 
-def read_article(body: bytes, address: str) -> Article:
+def read_article(body: bytes, address: str, zones=DAY_ZONES) -> Article:
     doc = trafilatura.bare_extraction(body, url=address, include_links=True, with_metadata=True)
     if doc is None:
         return Article()
     # Only a time the page states as its published one. The library's own date is a guess:
     # it takes the day of the last change, or a date in a menu, when it finds no other.
-    published, date_only = _stated_time(body) or (None, False)
+    published, date_only = _stated_time(body, zones) or (None, False)
     return Article(doc.title, doc.text or None, published, date_only)
 
 
@@ -67,7 +89,7 @@ STATED = (
 )
 
 
-def _stated_time(body: bytes) -> tuple[datetime, bool] | None:
+def _stated_time(body: bytes, zones=DAY_ZONES) -> tuple[datetime, bool] | None:
     """The published time in the page's own markup, in UTC, and whether it is a date with no time."""
     tree = trafilatura.load_html(body)
     if tree is None:
@@ -89,7 +111,7 @@ def _stated_time(body: bytes) -> tuple[datetime, bool] | None:
     for value in candidates:
         try:
             # A date written with no time reads as midnight, so it is marked like one.
-            return stated(datetime.fromisoformat(value.strip()))
+            return stated(datetime.fromisoformat(value.strip()), zones)
         except (ValueError, OverflowError):
             # Not a time, or one no calendar holds. The page then states none.
             continue
@@ -147,7 +169,7 @@ def read_articles(poll: Poll, listed: dict[str, Listed]) -> Result:
 
     def read(key, one: Listed) -> Found:
         page = poll.get(one.address)
-        article = read_article(page.body, one.address)
+        article = read_article(page.body, one.address, poll.settings.day_zones)
         # The listing gave no published time, and the page states one before the window:
         # an old page that was only changed, or that an undated listing still carries.
         if one.window and not one.published and article.published and article.published < poll.since:

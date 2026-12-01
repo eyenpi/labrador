@@ -116,6 +116,11 @@ def _time(text: str) -> tuple[datetime, bool]:
     return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)), alone
 
 
+def _names(text: str) -> list[str]:
+    """What a case's inference must name, or must not, split by |."""
+    return [name.strip() for name in text.split("|") if name.strip()]
+
+
 def cases(dsn: str, folder: Path) -> dict[str, int]:
     """Fill case and case_event from cases.csv and case_events.csv, in place of what they held.
 
@@ -137,8 +142,8 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                         if starts_at and starts_at > (ends_at or fact_at):
                             raise ValueError("the window ends before it starts")
                         conn.execute(
-                            'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, must_name, kind, sure)'
-                            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, must_name, must_not_name,'
+                            " kind, sure) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                             (
                                 int(row["case"]),
                                 row["title"],
@@ -146,7 +151,9 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                                 fact_at,
                                 starts_at,
                                 ends_at,
-                                [name.strip() for name in row["must_name"].split("|") if name.strip()],
+                                _names(row["must_name"]),
+                                # A file of the first set of cases has no such column.
+                                _names(row.get("must_not_name") or ""),
                                 row["kind"],
                                 row["sure"],
                             ),

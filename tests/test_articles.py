@@ -317,10 +317,10 @@ def test_an_error_nobody_foresaw_while_reading_one_article_counts_as_a_try_of_th
 
     real = labrador.article.read_article
 
-    def breaks_on_one(body, address):
+    def breaks_on_one(body, address, *rest):
         if address == POST:
             raise RecursionError("a made-up fault deep in a library")
-        return real(body, address)
+        return real(body, address, *rest)
 
     monkeypatch.setattr(labrador.article, "read_article", breaks_on_one)
     add_web_channel(db, FEED)

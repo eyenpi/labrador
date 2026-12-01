@@ -30,7 +30,7 @@ def listed(poll: Poll) -> tuple[dict[str, Listed], dict]:
         # as the feed wrote it, is a date with no time too.
         date_only = ":" not in entry.get("published", "")
         if published:
-            day, only_a_day = stated(as_written(entry["published"]) or published)
+            day, only_a_day = stated(as_written(entry["published"]) or published, poll.settings.day_zones)
             if only_a_day:
                 published, date_only = day, True
         when = published or _time(entry, "updated")

@@ -61,6 +61,13 @@ def main(argv=None) -> int:
         help="the filter on a case, by its number: its items only, from Jev's stored answers. It prints each"
         " item's result and whether every event of the case was kept, and writes nothing for the case",
     )
+    how.add_argument(
+        "--post",
+        nargs="+",
+        help="look posts on X up by their addresses, each through the X channel of its account, paid from the"
+        " budget for first polls. What it stores is marked as found on a first poll, and the channels are left as"
+        " they were",
+    )
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -159,7 +166,8 @@ def main(argv=None) -> int:
         started_by = "timer" if args.timer else "person"
         try:
             ran = run(
-                dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel, case=args.case
+                dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel, case=args.case,
+                posts=args.post,
             )
         except CantPoll as error:
             print(f"fetch: {error}", file=sys.stderr)

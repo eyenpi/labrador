@@ -68,7 +68,7 @@ def test_known_events_found_with_the_right_date_and_what_the_data_shows_for_each
     lab(
         net,
         post(net, "/news/office", "Lab One opens an office", "Fri, 20 Nov 2026 09:30:00 GMT"),
-        post(net, "/news/funding", "Lab One raises money", "Thu, 05 Nov 2026 08:00:00 GMT"),
+        post(net, "/news/funding", "Lab One raises money", "Thu, 05 Nov 2026 08:30:00 GMT"),
         # The evening of the 25th where it was written, and the 26th in UTC.
         post(net, "/news/hires", "Lab One hires", "Wed, 25 Nov 2026 17:00:00 -0800"),
     )
@@ -90,7 +90,7 @@ def test_known_events_found_with_the_right_date_and_what_the_data_shows_for_each
         '    engineering E3, 2026-07-01, "Lab One wins a prize". Channels that are on: 1 on lab.example.'
         " Older than the first-poll window, which reaches back to 2026-08-31 from the first poll made here.",
         "  Found with another published date:",
-        '    investment 2, 2026-11-02, "Lab One raises money, again". Stored as published 2026-11-05 08:00 UTC.',
+        '    investment 2, 2026-11-02, "Lab One raises money, again". Stored as published 2026-11-05 08:30 UTC.',
         "  Found with no date to compare:",
         '    investment 4, no date, "Lab One opens a second office". The list gives no date.',
     ]

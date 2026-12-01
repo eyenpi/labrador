@@ -288,3 +288,25 @@ def test_a_time_written_with_a_space_is_a_time_and_not_a_date_alone(db, dsn, see
 
     assert rows(db, "SELECT public_at, date_only FROM case_event") == [(at(11, 14, 10), False)]
     assert rows(db, 'SELECT fact_at FROM "case"') == [(at(11, 16, 14, 30),)]
+
+
+def test_cases_of_the_second_set_load_with_their_kinds_and_what_they_must_not_name(db, dsn, seed_folder):
+    # The second set of cases adds stories, ties for the map and controls, and a column for what an
+    # inference must not name. A file of the first set, with no such column, still loads.
+    seed(dsn, seed_folder)
+    (seed_folder / "cases.csv").write_text(
+        "case,title,fact,fact_time,start,end,must_name,must_not_name,kind,sure\n"
+        "1,A made-up control,Nothing moved.,2026-11-20T21:00:00Z,2026-11-13T00:00:00Z,,,"
+        '"Widget Co, down | Gadget Co, down",control,solid\n'
+        "2,A made-up story,A made-up partner answered.,2026-11-20T21:00:00Z,,,one story from five publishers,,story,solid\n"
+        "3,A made-up filing,A made-up tie.,2026-11-20T21:00:00Z,,,the tie Lab One to Widget Co,an alert,map,solid\n"
+    )
+    (seed_folder / "case_events.csv").write_text(EVENTS_HEADER)
+
+    assert cases(dsn, seed_folder) == {"case": 3, "case_event": 0}
+
+    assert rows(db, 'SELECT id, kind, must_name, must_not_name FROM "case" ORDER BY id') == [
+        (1, "control", [], ["Widget Co, down", "Gadget Co, down"]),
+        (2, "story", ["one story from five publishers"], []),
+        (3, "map", ["the tie Lab One to Widget Co"], ["an alert"]),
+    ]

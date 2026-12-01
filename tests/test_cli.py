@@ -151,3 +151,11 @@ def test_a_setting_the_version_refuses_stops_migrate_before_any_database_change(
     assert "migrate: the settings" in capsys.readouterr().err
     with psycopg.connect(blank) as conn:
         assert conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").fetchone()[0] == 0
+
+
+def test_a_lookup_from_the_command_line_says_why_it_cant_be_made(server, capsys):
+    main(["migrate"])
+    capsys.readouterr()
+
+    assert main(["fetch", "--post", "https://x.com/SomeoneElse/status/2113800000000000100"]) == 1
+    assert capsys.readouterr().err.strip() == "fetch: No X channel follows SomeoneElse."

@@ -217,6 +217,10 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/noon-in-its-own-zone", published="Sun, 22 Nov 2026 12:00:00 -0800"),
         post(net, "/news/a-second-past-noon", published="Sat, 21 Nov 2026 12:00:01 GMT"),
         post(net, "/news/half-past-noon", published="Sat, 21 Nov 2026 12:30:00 GMT"),
+        # Some feeds write a day as midnight in Los Angeles, given in GMT: 07:00 in summer, 08:00 in winter.
+        post(net, "/news/la-summer", published="Wed, 23 Sep 2026 07:00:00 GMT"),
+        post(net, "/news/la-winter", published="Mon, 16 Nov 2026 08:00:00 GMT"),
+        post(net, "/news/la-one-in-the-morning", published="Wed, 23 Sep 2026 08:00:00 GMT"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -238,6 +242,9 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "noon-in-its-own-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
         "a-second-past-noon": (datetime(2026, 11, 21, 12, 0, 1, tzinfo=UTC), False),
         "half-past-noon": (datetime(2026, 11, 21, 12, 30, tzinfo=UTC), False),
+        "la-summer": (datetime(2026, 9, 23, tzinfo=UTC), True),
+        "la-winter": (datetime(2026, 11, 16, tzinfo=UTC), True),
+        "la-one-in-the-morning": (datetime(2026, 9, 23, 8, 0, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }

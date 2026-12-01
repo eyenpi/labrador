@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador.article import as_a_day
 from labrador.cases import TIMED, given_by, item_time, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
@@ -139,15 +140,18 @@ def _known(conn, settings, now) -> list[str]:
         name = f'{event["list"]} {event["event"]}, {day or "no date"}, "{event["title"]}".'
         item = _stored(conn, keys)
         if item:
-            published = item["published_at"]
+            published, date_only = item["published_at"], item["published_date_only"]
+            # A web item stored before the rule on midnights in day_zones counts as its day all the same.
+            if published and item["key"].startswith("http"):
+                published, date_only = as_a_day(published, date_only, settings.day_zones)
             if not day:
                 no_date.append(f"{name} The list gives no date.")
             elif not published:
                 no_date.append(f"{name} Stored with no published time.")
-            elif _on(published, item["published_date_only"], day):
+            elif _on(published, date_only, day):
                 right += 1
             else:
-                stated = published.date() if item["published_date_only"] else _when(published)
+                stated = published.date() if date_only else _when(published)
                 other_date.append(f"{name} Stored as published {stated}.")
             continue
         # A watched page's items are keyed by the page and the time we saw each change.
@@ -522,7 +526,7 @@ def _cases(conn, settings) -> list[list[str]]:
         ).fetchall()
         # The channels of a case are the channels of its events.
         channels = sorted({event["channel_id"] for event in events if event["channel_id"]})
-        window = window_of(case, events)
+        window = window_of(case, events, settings.day_zones)
         start, inside = window.start, window.holds
         lines, ours, ready, given = [], 0, 0, {}
         for event in events:
@@ -559,7 +563,7 @@ def _cases(conn, settings) -> list[list[str]]:
                 text = "with only its listing's summary"
             else:
                 text = f"with {held['text_chars']:,} characters of text"
-            timed = item_time(held, by_hand)
+            timed = item_time(held, by_hand, settings.day_zones)
             if timed:
                 where = "Inside the window." if inside(timed[0]) else "Outside the window."
                 time = f"Its time is {_when(timed[0])}, {timed[1]}. {where}"
@@ -574,7 +578,7 @@ def _cases(conn, settings) -> list[list[str]]:
                 TIMED + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
                 (channels,),
             )
-            if (timed := item_time(item, given.get(item["id"]))) and inside(timed[0])
+            if (timed := item_time(item, given.get(item["id"]), settings.day_zones)) and inside(timed[0])
         )
         if not ours:
             can_run = "no. It has no channel." if not channels else "no. None of its channels is on."
