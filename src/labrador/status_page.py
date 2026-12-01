@@ -1,12 +1,13 @@
-"""The status page: the same list as the status command, served behind a password.
+"""The status page: the same list as the status command, served behind a password, and the cases.
 
-It answers one address, with one method, and only to a request that carries the password.
+It answers /, /cases and /cases/<number>, with one method, and only to a request that carries the password.
 """
 
 import base64
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from labrador import cases_page
 from labrador.status import page
 
 
@@ -29,10 +30,16 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
         def do_GET(self):
             if not self._has_the_password():
                 self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})
-            elif self.path != "/":
-                self._answer(404, "Nothing here.")
-            else:
+            elif self.path == "/":
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
+            elif self.path == "/cases":
+                self._answer(200, cases_page.listing(dsn, settings), kind="text/html; charset=utf-8")
+            elif (number := self.path.removeprefix("/cases/")).isdecimal() and self.path.startswith("/cases/") and (
+                body := cases_page.one(dsn, settings, int(number))
+            ):
+                self._answer(200, body, kind="text/html; charset=utf-8")
+            else:
+                self._answer(404, "Nothing here.")
 
         def _has_the_password(self) -> bool:
             kind, _, packed = self.headers.get("Authorization", "").partition(" ")

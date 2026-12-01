@@ -76,7 +76,9 @@ Prod is made from the same definition as dev, with `infra/prod.tfvars`. Its GitH
 
 ## The status page
 
-The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. Below them it says how many items wait for the filter, and counts each result of its last run, for each connector. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
+The page shows the same list as `labrador status`. A late run and the open problems are in red, at the top. Below them it says how many items wait for the filter, and counts each result of its last run, for each connector.
+
+`/cases` lists every loaded case: its number, title, kind, window, its events held, the items its window holds, its pairs done, and whether it can run. `/cases/<number>` shows one case: its fact, what it must and must not name, each event with what we hold of it and the start of its text, each pair, and every item in its window, newest first, with its time, channel, title, address, the filter's result and the start of its text. Both read the evaluation's own code, so they say what `labrador evaluate` says. Text from a source is shown as text. It is reached over HTTPS through CloudFront, and the server accepts it from CloudFront only.
 
 - `infra/tf dev output status_page` prints its address, and `infra/tf prod output status_page` prod's.
 - The browser asks for a name and a password. Any name works. The password is in Parameter Store, and this prints it: `aws ssm get-parameter --profile labrador --with-decryption --name /labrador/dev/STATUS_PASSWORD --query Parameter.Value --output text`

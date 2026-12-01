@@ -1,6 +1,7 @@
 """The evaluation of fetch: the numbers a person reads. It changes nothing in the database."""
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -8,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from labrador.article import as_read
-from labrador.cases import DONE, TIMED, given_by, item_time, pairs, window_of
+from labrador.cases import DONE, TIMED, Pair, Window, given_by, item_time, pairs, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.connectors.x import POST_KEY
@@ -651,13 +652,41 @@ def _runs(conn, settings, now) -> list[str]:
     ]
 
 
+@dataclass
+class CaseView:
+    """One case as the evaluation reads it. Its block of text, and the status page's view of it, come from here."""
+
+    case: dict
+    window: Window
+    # Each event, with the line that says what we hold of it, and the id of its held item if there is one.
+    events: list[tuple[dict, str, int | None]]
+    # The items its window holds: each item's id, its time and where the time comes from, newest first.
+    items: list[tuple[int, datetime, str]]
+    pairs: list[Pair]
+    # Its events on a source we follow, and those of them held with their text and a time inside the window.
+    on_source: int
+    held: int
+    can_run: str
+    # Its window, and what it must name, as the block says them.
+    window_said: str
+    must_said: str
+    # The block of text in the evaluation.
+    lines: list[str]
+
+
 def _cases(conn, settings) -> tuple[list[list[str]], dict]:
-    """One block for each case: what we hold of its events, what its window holds, and whether it can run.
+    """One block for each case, and what the canonical test reads of them."""
+    views, facts = case_views(conn, settings)
+    return [view.lines for view in views], facts
+
+
+def case_views(conn, settings) -> tuple[list[CaseView], dict]:
+    """Each case: what we hold of its events, what its window holds, its pairs, and whether it can run.
 
     A case can run when it has an event on a channel that is on, and each such event is
     held through that channel, as an item with its text and a time inside the window.
     """
-    blocks, facts = [], {"ready": 0, "not": [], "cant": [], "time_why": [], "pairs": 0, "pairs_not": []}
+    views, facts = [], {"ready": 0, "not": [], "cant": [], "time_why": [], "pairs": 0, "pairs_not": []}
     # Each pair of a case and a channel of its events, by case: how far the polls for the case read it.
     by_case = {}
     for pair in pairs(conn, settings):
@@ -673,13 +702,15 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
         channels = sorted({event["channel_id"] for event in events if event["channel_id"]})
         window = window_of(case, events, settings.day_zones)
         start, inside = window.start, window.holds
-        lines, ours, ready, given = [], 0, 0, {}
+        lines, ours, ready, given, seen = [], 0, 0, {}, []
         for event in events:
             when = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else _when(event["public_at"])
             lines.append(f"    {when}. {event['what']}")
             named = f'Case {case["id"]}, {when}, "{event["what"]}".'
             was_ready = ready
             held = _stored(conn, [item_key(event["address"])]) if event["address"] else None
+            # The line that will say what we hold of it, and its held item.
+            seen.append((event, len(lines), held["id"] if held else None))
             # The time the case gives is the one to use when fetch could not date the item.
             by_hand = given_by(event)
             if held and by_hand:
@@ -728,14 +759,19 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
                     facts["time_why"].append(f"{named} {why}")
             else:
                 facts["not"].append(f"{named} {lines[-1].strip()}")
-        in_window = sum(
-            1
-            for item in conn.execute(
-                TIMED + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
-                (channels,),
-            )
-            if (timed := item_time(item, given.get(item["id"]), settings.day_zones)) and inside(timed[0])
+        in_window = sorted(
+            (
+                (item["id"], *timed)
+                for item in conn.execute(
+                    TIMED + " WHERE EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id AND s.channel_id = ANY(%s))",
+                    (channels,),
+                )
+                if (timed := item_time(item, given.get(item["id"]), settings.day_zones)) and inside(timed[0])
+            ),
+            key=lambda found: (found[1], found[0]),
+            reverse=True,
         )
+        event_lines = [(event, lines[at].strip(), held_id) for event, at, held_id in seen]
         if not ours:
             can_run = "no. It has no channel." if not channels else "no. None of its channels is on."
         elif ready == ours:
@@ -757,20 +793,22 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
         opens = "from the oldest item we hold" if start is None else _when(start)
         closes = _when(window.end) + ("" if case["ends_at"] else ", the time of the fact")
         must = f"It must name: {' | '.join(case['must_name'])}." if case["must_name"] else "What it must name is left to a person."
-        blocks.append(
-            [
-                f"Case {case['id']}: {case['title']}",
-                f"  The window: {opens} to {closes}. {must}",
-                "  Its events:",
-                *lines,
-                f"  Items in the window: {in_window}.",
-                f"  Events on a source we follow, held: {ready} of {ready + len(facts['not']) - not_before}.",
-                f"  Pairs of the case and a channel, read over its whole window: {done} of {len(mine)}.",
-                *(f"    {said}" for said in states),
-                f"  Can run: {can_run}",
-            ]
+        on_source = ready + len(facts["not"]) - not_before
+        block = [
+            f"Case {case['id']}: {case['title']}",
+            f"  The window: {opens} to {closes}. {must}",
+            "  Its events:",
+            *lines,
+            f"  Items in the window: {len(in_window)}.",
+            f"  Events on a source we follow, held: {ready} of {on_source}.",
+            f"  Pairs of the case and a channel, read over its whole window: {done} of {len(mine)}.",
+            *(f"    {said}" for said in states),
+            f"  Can run: {can_run}",
+        ]
+        views.append(
+            CaseView(case, window, event_lines, in_window, mine, on_source, ready, can_run, f"{opens} to {closes}", must, block)
         )
-    return blocks, facts
+    return views, facts
 
 
 def _x_spend(conn) -> list[str]:

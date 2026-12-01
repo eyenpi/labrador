@@ -1,8 +1,10 @@
 """The status page: a small page served by the program, behind a password."""
 
 import base64
+import re
 import socket
 import threading
+from datetime import datetime
 
 import httpx
 import pytest
@@ -10,7 +12,7 @@ import pytest
 from labrador.run import run
 from labrador.settings import Settings
 from labrador.status_page import make_server
-from tests.made_up import FEED, NOON, Clock, Net, add_web_channel, lab, post
+from tests.made_up import FEED, NOON, POST, UTC, Clock, Net, add_case, add_web_channel, lab, post
 
 PASSWORD = "a-made-up-password"
 
@@ -115,3 +117,82 @@ def test_a_head_request_gets_the_headers_and_no_page(page):
     assert headers.startswith(b"HTTP/1.0 200")
     assert f"Content-Length: {len(page().content)}".encode() in headers
     assert body == b""
+
+
+# A case of the last week of November, whose one event is Lab One's post on its feed.
+WEEK = (datetime(2026, 11, 20, tzinfo=UTC), datetime(2026, 11, 28, 14, 30, tzinfo=UTC))
+CASES_ONLY = Settings(run_polls="cases", retry_waits_seconds=[])
+
+
+def gathered(db, dsn):
+    """Lab One's feed, a case on it, and the timer's run that read the case's pair."""
+    channel = add_web_channel(db, FEED)
+    net = Net()
+    lab(
+        net,
+        post(net, "/news/new-model", "A new model"),
+        post(net, "/news/older", "<b>An older post</b>", "Mon, 23 Nov 2026 10:00:00 GMT"),
+        post(net, "/news/long-ago", "A post from October", "Thu, 01 Oct 2026 10:00:00 GMT"),
+    )
+    add_case(db, 3, *WEEK, (channel, POST))
+    run(dsn, CASES_ONLY, transport=net.transport, clock=Clock(NOON), started_by="timer")
+    return channel
+
+
+def test_the_cases_page_lists_each_case_as_evaluate_reads_it(db, dsn, page):
+    gathered(db, dsn)
+    add_case(db, 4, *WEEK, (None, "https://investor.example/news/model"))
+
+    answer = page("/cases")
+
+    assert answer.status_code == 200 and answer.headers["content-type"].startswith("text/html")
+    rows = [
+        [cell for cell in re.findall(r"<td>(.*?)</td>", row)]
+        for row in re.findall(r"<tr>(.*?)</tr>", answer.text)
+        if "<td>" in row
+    ]
+    assert rows == [
+        ['<a href="/cases/3">3</a>', "Case 3", "came from", "2026-11-20 00:00 UTC to 2026-11-28 14:30 UTC", "1 of 1", "2", "1 of 1", "yes."],
+        ['<a href="/cases/4">4</a>', "Case 4", "came from", "2026-11-20 00:00 UTC to 2026-11-28 14:30 UTC", "0 of 0", "0", "0 of 0", "no. It has no channel."],
+    ]
+
+
+def test_a_case_page_shows_its_fact_events_pairs_and_every_item_in_its_window_newest_first(db, dsn, page):
+    gathered(db, dsn)
+    older = db.execute("SELECT id FROM item WHERE key LIKE '%%/news/older'").fetchone()["id"]
+    db.execute(
+        "INSERT INTO filter_result (item_id, questions, model, settings, result, reason, run_at, decided_at)"
+        " VALUES (%s, 2, 'jev-1.14.0', '{}', 'routine', 'routine: a made-up reason', %s, %s)",
+        (older, NOON, NOON),
+    )
+
+    html = page("/cases/3").text
+
+    assert "Case 3: Case 3" in html
+    assert "A fact." in html
+    assert "What it must name is left to a person." in html
+    # The event: its time and where it came from, what we hold of it as evaluate says, its address and text.
+    assert "2026-11-28 14:30 UTC, from the page" in html
+    assert "Held, with " in html and "Its time is 2026-11-27 08:30 UTC, its published time. Inside the window." in html
+    assert POST in html
+    assert "web https://lab.example/feed.xml: done." in html
+    # The two items in the window, newest first, each with its channel, title, address and filter result.
+    items = html[html.index("Items in its window"):]
+    assert items.index("A new model") < items.index("&lt;b&gt;An older post&lt;/b&gt;")
+    assert "2026-11-27 08:30 UTC, its published time" in items
+    assert f"web {FEED}" in items
+    assert "routine: a made-up reason" in items and "No result from the filter yet." in items
+    assert "A post from October" not in html
+
+
+def test_a_case_page_shows_fetched_text_as_text_and_a_case_that_does_not_exist_is_not_found(db, dsn, page):
+    gathered(db, dsn)
+    db.execute("UPDATE item SET text = %s WHERE key LIKE '%%/news/new-model'", ('<script>alert("from a source")</script>',))
+
+    html = page("/cases/3").text
+
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    for path in ("/cases/9", "/cases/three", "/cases/3/more"):
+        assert page(path).status_code == 404
+    assert page("/cases", password=None).status_code == 401
+    assert page("/cases/3", password=None).status_code == 401
