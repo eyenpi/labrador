@@ -363,3 +363,123 @@ def bars(dsn, settings, set_name="tuning", questions=None) -> list[str]:
                 + (f": {names}" if lost else "")
             )
     return lines
+
+
+def _share(part, whole) -> str:
+    """A share with its count and its 95% Wilson interval."""
+    if not whole:
+        return f"{part} of 0"
+    p, z = part / whole, 1.96
+    centre = (p + z * z / (2 * whole)) / (1 + z * z / whole)
+    half = z * ((p * (1 - p) / whole + z * z / (4 * whole * whole)) ** 0.5) / (1 + z * z / whole)
+    return f"{part} of {whole}, {p:.0%} (95%: {max(0, centre - half):.0%} to {min(1, centre + half):.0%})"
+
+
+def numbers(dsn, settings, questions=None) -> list[str]:
+    """The numbers of the check set, as the filter page lists them under "The numbers", from the labels and
+    the results under the current versions. Recall is estimated from the two halves of the check set, each
+    weighted by the size of its pile: what the filter kept, and what it dropped or called routine."""
+    questions = questions or load()
+    version = Versions.of(settings, questions)
+    rng = random.Random(f"{settings.label_seed}-numbers")
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        everything = conn.execute(
+            "SELECT r.item_id, r.result, r.answers, r.total, r.reason, i.title, i.key,"
+            " coalesce((SELECT min(c.connector) FROM sighting s JOIN channel c ON c.id = s.channel_id"
+            "           WHERE s.item_id = r.item_id), 'none') AS connector,"
+            " EXISTS (SELECT 1 FROM sighting s JOIN channel c ON c.id = s.channel_id JOIN org o ON o.id = c.org_id"
+            "         WHERE s.item_id = r.item_id AND o.kind = 'lab') AS from_lab"
+            " FROM filter_result r JOIN item i ON i.id = r.item_id"
+            " WHERE r.questions = %s AND r.model = %s AND r.settings = %s",
+            (version.questions, version.model, Jsonb(version.settings)),
+        ).fetchall()
+        labelled = {
+            (r["item_set"], r["item_id"]): r
+            for r in conn.execute("SELECT * FROM label WHERE source = 'claude opus' AND item_set IS NOT NULL")
+        }
+        second = {r["item_id"]: r for r in conn.execute("SELECT * FROM label WHERE source = 'claude sonnet'")}
+    by_item = {r["item_id"]: r for r in everything}
+
+    def wanted(label, team=None):
+        return bool(label["ai_team_wants"]) if team == "ai" else bool(label["investment_wants"]) if team == "investment" else bool(label["investment_wants"] or label["ai_team_wants"])
+
+    pile = {"kept": [r for r in everything if r["result"] == "kept"],
+            "dropped": [r for r in everything if r["result"] in ("routine", "not information")]}
+    check = {name: [(by_item[n], l) for (s, n), l in labelled.items() if s == "check" and n in by_item
+                    and (by_item[n]["result"] == "kept") == (name == "kept") and by_item[n]["result"] != "repeat"]
+             for name in pile}
+
+    def recall(keep=lambda item: True, team=None, sample=None):
+        """Estimated wanted items kept, wanted items lost, and recall, for the items keep() lets in."""
+        sample = sample or check
+        found = {}
+        for name in pile:
+            items = [(r, l) for r, l in sample[name] if keep(r)]
+            size = sum(1 for r in pile[name] if keep(r))
+            found[name] = size * (sum(wanted(l, team) for _, l in items) / len(items)) if items else 0.0
+        total = found["kept"] + found["dropped"]
+        return found["kept"], found["dropped"], (found["kept"] / total if total else None)
+
+    def interval(keep=lambda item: True, team=None):
+        values = []
+        for _ in range(settings.label_resamples):
+            sample = {name: [rng.choice(check[name]) for _ in check[name]] for name in check}
+            value = recall(keep, team, sample)[2]
+            if value is not None:
+                values.append(value)
+        values.sort()
+        if not values:
+            return ""
+        return f" (95%: {values[int(0.025 * len(values))]:.0%} to {values[int(0.975 * len(values)) - 1]:.0%})"
+
+    lines = [f"Check set: {len(check['kept'])} of {len(pile['kept'])} kept items and {len(check['dropped'])} of"
+             f" {len(pile['dropped'])} dropped or routine items labelled. {len(everything)} items in all."]
+    kept_wanted, lost_wanted, all_recall = recall()
+    lines.append(f"Recall: {all_recall:.0%}{interval()}. Wanted items: about {kept_wanted:.0f} kept and {lost_wanted:.0f} lost."
+                 if all_recall is not None else "Recall: no wanted item in the check set.")
+    for team in ("investment", "ai"):
+        value = recall(team=team)[2]
+        lines.append(f"  for the {'investment' if team == 'investment' else 'AI'} team: "
+                     + (f"{value:.0%}{interval(team=team)}" if value is not None else "no wanted item"))
+    for connector in sorted({r["connector"] for r in everything}):
+        kept, lost, value = recall(lambda r, c=connector: r["connector"] == c)
+        lines.append(f"  {connector}: " + (f"{value:.0%}, about {kept:.0f} kept and {lost:.0f} lost" if value is not None else "no wanted item in the check set"))
+    lines.append("Wanted items lost in the check set, each read by a person:")
+    for item, label in sorted(check["dropped"], key=lambda pair: pair[0]["item_id"]):
+        if wanted(label):
+            signs = ", ".join(n.replace("_", " ") for n in NAMES if (item["answers"] or {}).get(n, 0) >= settings.named_from)
+            lines.append(f"  item {item['item_id']}, {item['connector']}, {(item['title'] or item['key'])[:80]}: {item['reason']}"
+                         f" (sum {item['total'] if item['total'] is not None else '-'}; Jev's signs from 0.5: {signs or 'none'})")
+    lines.append(f"Precision, the kept items that are wanted: {_share(sum(wanted(l) for _, l in check['kept']), len(check['kept']))}")
+    lines.append(f"Share of all items kept: {_share(len(pile['kept']), len(everything))}")
+    repeats = [l for (s, _), l in labelled.items() if s == "repeats"]
+    lines.append(f"Repeats that carry a fact their first item lacks: {sum(bool(l['repeat_adds_fact']) for l in repeats)} of {len(repeats)}")
+    pairs = [(labelled.get(("tuning", n)) or labelled.get(("check", n)), l) for n, l in second.items()]
+    pairs = [(a, b) for a, b in pairs if a]
+    lines.append(f"The two labellers agree on wanted: {_share(sum(wanted(a) == wanted(b) for a, b in pairs), len(pairs))};"
+                 f" on information: {_share(sum(a['information'] == b['information'] for a, b in pairs), len(pairs))}")
+    both = [(by_item[n], l) for (s, n), l in labelled.items() if s in ("tuning", "check") and n in by_item and by_item[n]["answers"]]
+    lines.append("For each sign: agreement of Jev from 0.5 with the labeller; how often the labeller says yes in five bands"
+                 " of Jev's probability; and how often Jev says yes on wanted and on unwanted items.")
+    for name in NAMES:
+        agree = sum((item["answers"][name] >= 0.5) == bool(label["signs"][name]) for item, label in both)
+        bands = []
+        for low in (0, 0.2, 0.4, 0.6, 0.8):
+            inside = [bool(label["signs"][name]) for item, label in both if low <= item["answers"][name] < low + 0.2 or (low == 0.8 and item["answers"][name] == 1)]
+            bands.append(f"{low:.1f}-{low + 0.2:.1f}: {sum(inside)}/{len(inside)}")
+        on_wanted = [item["answers"][name] >= 0.5 for item, label in both if wanted(label)]
+        on_unwanted = [item["answers"][name] >= 0.5 for item, label in both if not wanted(label)]
+        lines.append(f"  {name}: agree {_share(agree, len(both))}; bands {'; '.join(bands)};"
+                     f" yes on wanted {sum(on_wanted)}/{len(on_wanted)}, on unwanted {sum(on_unwanted)}/{len(on_unwanted)}")
+    price_in, price_out = settings.label_prices_usd[settings.step3_model]
+    each = (settings.step3_tokens_in * price_in + settings.step3_tokens_out * price_out) / 1_000_000
+    plain_kept = sum(1 for r in everything if r["from_lab"] and r["result"] != "repeat")
+    plain_lost = recall(lambda r: not r["from_lab"])
+    lines.append(f"Three ways, with step 3 assumed to read {settings.step3_tokens_in} and write {settings.step3_tokens_out}"
+                 f" tokens on {settings.step3_model}, ${each:.3f} an item:")
+    everything_kept = len(pile["kept"]) + len(pile["dropped"])
+    lines.append(f"  keep everything: {everything_kept} kept, 0 wanted lost, ${everything_kept * each:.2f}")
+    lines.append(f"  the plain rule, a lab's own channel: {plain_kept} kept, about {plain_lost[0] + plain_lost[1]:.0f} wanted lost,"
+                 f" ${plain_kept * each:.2f}")
+    lines.append(f"  the filter: {len(pile['kept'])} kept, about {lost_wanted:.0f} wanted lost, ${len(pile['kept']) * each:.2f}")
+    return lines

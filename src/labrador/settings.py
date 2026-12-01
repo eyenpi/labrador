@@ -188,6 +188,12 @@ class Settings(_Strict):
     # The bars the tuning table tries.
     label_keep_bars: list[float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]
     label_off_topic_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
+    # The numbers of the check: resamples for a 95% interval, and what step 3 is assumed to read and
+    # write for one item, with its model, since step 3 is not designed yet.
+    label_resamples: int = Field(2000, ge=100)
+    step3_model: str = "claude-opus-5-5"
+    step3_tokens_in: int = 4000
+    step3_tokens_out: int = 1000
 
 
     @model_validator(mode="after")

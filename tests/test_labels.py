@@ -247,3 +247,29 @@ def test_label_from_the_command_line_needs_anthropic_s_key(dsn, monkeypatch, tmp
     assert "there is no ANTHROPIC_API_KEY" in capsys.readouterr().err
     assert main(["label", "report"]) == 0
     assert "The labeller's own test: 0 wrong of 0." in capsys.readouterr().out
+
+
+def test_the_numbers_weight_each_half_of_the_check_set_by_its_pile(dsn, db):
+    items = lab(db, 10)
+    jev = Jev()
+    for i in range(10):
+        jev.put(f"web post {i}", KEPT if i < 4 else ROUTINE)
+    run(dsn, QUICK, key="k", transport=jev.transport, clock=Clock())
+
+    def labelled(number, wanted):
+        db.execute("INSERT INTO label (item_id, source, item_set, information, investment_wants, ai_team_wants, signs,"
+                   " labelled_at) VALUES (%s, 'claude opus', 'check', true, %s, false, %s, now())",
+                   (number, wanted, json.dumps({n: n == "done" for n in NAMES})))
+
+    # Two of the four kept items are labelled, one wanted. Two of the six routine ones, one wanted.
+    labelled(items[0], True), labelled(items[1], False)
+    labelled(items[4], True), labelled(items[5], False)
+
+    lines = labels.numbers(dsn, Settings(label_resamples=200))
+
+    assert lines[0] == "Check set: 2 of 4 kept items and 2 of 6 dropped or routine items labelled. 10 items in all."
+    # About 4 x 1/2 = 2 wanted kept, and 6 x 1/2 = 3 wanted lost: 40%. Pooling the two halves would say 50%.
+    assert lines[1].startswith("Recall: 40% (95%: ") and lines[1].endswith("Wanted items: about 2 kept and 3 lost.")
+    assert f"  item {items[4]}, web, web post 4: routine: done (sum 1.14; Jev's signs from 0.5: states fact, about ai, done)" in lines
+    assert "Precision, the kept items that are wanted: 1 of 2, 50% (95%: 9% to 91%)" in lines
+    assert "Share of all items kept: 4 of 10, 40% (95%: 17% to 69%)" in lines

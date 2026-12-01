@@ -67,9 +67,9 @@ def main(argv=None) -> int:
         "label",
         help="the labels that measure the filter: truth loads the known events, the events of the cases and"
         " the noise picked by hand; test, tuning, check, repeats and second send a set to Anthropic's Batch API;"
-        " report prints the labeller's own test and the table of bars",
+        " report prints the labeller's own test and the table of bars; numbers prints the numbers of the check set",
     )
-    labelling.add_argument("what", choices=["truth", "test", "tuning", "check", "repeats", "second", "report"])
+    labelling.add_argument("what", choices=["truth", "test", "tuning", "check", "repeats", "second", "report", "numbers"])
     labelling.add_argument("--noise", nargs="*", default=[], help="for truth: the keys of the noise picked by hand")
     labelling.add_argument("--batch", help="read a batch sent before, by its id, instead of sending a new one")
     commands.add_parser("status", help="the version that is running and the open problems")
@@ -180,6 +180,8 @@ def main(argv=None) -> int:
         loaded = _settings()
         if args.what == "truth":
             print("\n".join(labels.truth(dsn, args.noise, clock=Clock())))
+        elif args.what == "numbers":
+            print("\n".join(plain(line) for line in labels.numbers(dsn, loaded)))
         elif args.what == "report":
             print("\n".join(labels.test_report(dsn) + [""] + labels.bars(dsn, loaded, "tuning")))
         else:

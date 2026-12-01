@@ -147,7 +147,7 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         "x_first_poll_budget_usd": 3,
         "x_daily_cap_usd": 1,
-        "jev_daily_cap": 2000,
+        "jev_daily_cap": 15000,
     }
 
 
