@@ -29,7 +29,7 @@ def stated(time: datetime) -> tuple[datetime, bool]:
     no time: a source that knows only the day writes it so. It is kept as that day, like a
     date written with no time. A time with no zone is taken as UTC, since the source says no more.
     """
-    # First as a moment in UTC, also for a midnight. A time that no calendar holds once it
+    # First as a moment in UTC, also for a midnight or a noon. A time that no calendar holds once it
     # is moved to UTC is no time at all, and this raises OverflowError for it.
     in_utc = time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time.astimezone(timezone.utc)
     if (time.minute, time.second, time.microsecond) == (0, 0, 0) and time.hour in (0, 12):

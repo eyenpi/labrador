@@ -216,6 +216,7 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         post(net, "/news/noon", published="Sat, 21 Nov 2026 12:00:00 GMT"),
         post(net, "/news/noon-in-its-own-zone", published="Sun, 22 Nov 2026 12:00:00 -0800"),
         post(net, "/news/a-second-past-noon", published="Sat, 21 Nov 2026 12:00:01 GMT"),
+        post(net, "/news/half-past-noon", published="Sat, 21 Nov 2026 12:30:00 GMT"),
         post(net, "/news/no-date", published=None),
         post(net, "/news/date-on-the-page", published=None, head=meta),
     )
@@ -236,6 +237,7 @@ def test_the_published_time_comes_only_from_the_source(db, dsn):
         "noon": (datetime(2026, 11, 21, tzinfo=UTC), True),
         "noon-in-its-own-zone": (datetime(2026, 11, 22, tzinfo=UTC), True),
         "a-second-past-noon": (datetime(2026, 11, 21, 12, 0, 1, tzinfo=UTC), False),
+        "half-past-noon": (datetime(2026, 11, 21, 12, 30, tzinfo=UTC), False),
         "no-date": (None, False),
         "date-on-the-page": (datetime(2026, 11, 18, 14, 5, tzinfo=UTC), False),
     }
