@@ -45,6 +45,7 @@ FILTER_DEFAULTS = {
     "prereleases_routine": True,
     "apart_by_key": ["gh:", "hf:"],
     "x_reactions_never_repeat": True,
+    "x_reactions_kept": True,
     "jev_at_once": 16,
     "jev_daily_cap": 50_000,
     "jev_tries": 3,

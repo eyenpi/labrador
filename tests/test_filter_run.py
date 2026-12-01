@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -71,6 +72,7 @@ def test_a_run_gives_every_item_one_result_with_its_reason(dsn, db):
         "off_topic_below": 0.3, "says_nothing_below": 0.3, "keep_from": 1.5, "named_from": 0.5,
         "repeat_overlap": 0.85, "link_repeat_from": 0.5, "repeat_run_words": 5, "repeat_days": 14, "words_to_jev": 1500,
         "prereleases_routine": True, "apart_by_key": ["gh:", "hf:"], "x_reactions_never_repeat": True,
+        "x_reactions_kept": True,
     }
 
 
@@ -216,3 +218,45 @@ def test_a_github_pre_release_is_routine_and_a_release_is_decided_by_its_sum(dsn
     # A changed bar decides again from the stored answers, and the pre-release stays routine.
     run(dsn, QUICK.model_copy(update={"keep_from": 1.0}), key="k", transport=jev.transport, clock=Clock())
     assert results(db)["Nightly"][-1] == ("routine", "routine: a pre-release") and len(jev.asked) == 2
+
+
+def add_post(db, channel, number, handle, author, title, quotes=None, published=NOON - timedelta(days=1)):
+    """A made-up post on X by handle, whose account's id is author. quotes is the number of a post it quotes."""
+    data = {"id": str(number), "author_id": author, "text": title}
+    if quotes:
+        data["referenced_tweets"] = [{"type": "quoted", "id": str(quotes)}]
+    item = db.execute(
+        "INSERT INTO item (key, address, title, text, published_at, first_seen_at, record)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (f"x:post:{number}", f"https://x.com/{handle}/status/{number}", title, title, published, NOON,
+         json.dumps({"data": data})),
+    ).fetchone()["id"]
+    db.execute("INSERT INTO sighting (item_id, channel_id, seen_at, first_poll) VALUES (%s, %s, %s, false)", (item, channel, NOON))
+    return item
+
+
+def test_a_post_on_x_that_quotes_a_kept_item_of_another_account_is_kept_as_a_reaction(dsn, db):
+    # Who reacts to something that matters is news, and three words give the sum nothing to see.
+    lead = add_channel(db, "x", "LabLead")
+    other = add_channel(db, "x", "OtherBoss")
+    essay = add_post(db, lead, 101, "LabLead", "1", "The essay", published=NOON - timedelta(days=2))
+    add_post(db, lead, 102, "LabLead", "1", "A routine note", published=NOON - timedelta(days=2))
+    add_post(db, other, 201, "OtherBoss", "2", "Right", quotes=101)
+    add_post(db, other, 202, "OtherBoss", "2", "Hm", quotes=102)
+    add_post(db, lead, 103, "LabLead", "1", "See above", quotes=101)
+    jev = Jev()
+    jev.put("The essay", KEPT)
+    for title in ("A routine note", "Right", "Hm", "See above"):
+        jev.put(title, ROUTINE)
+
+    assert go(dsn, jev)
+
+    got = results(db)
+    assert got["Right"] == [("kept", f"kept: a reaction to item {essay}")]
+    # A quote of a routine item, and a quote of the account's own post, keep their own results.
+    assert got["Hm"] == [("routine", "routine: done")]
+    assert got["See above"] == [("routine", "routine: done")]
+    # Jev was asked once about each, and a second run decides nothing again.
+    assert sorted(jev.asked) == sorted(["The essay", "A routine note", "Right", "Hm", "See above"])
+    assert go(dsn, jev)
+    assert count(db, "filter_result") == 5

@@ -34,7 +34,19 @@ LOCK = 2_060_611
 DECIDING = (
     "off_topic_below", "says_nothing_below", "keep_from", "named_from", "repeat_overlap", "link_repeat_from",
     "repeat_run_words", "repeat_days", "words_to_jev", "prereleases_routine", "apart_by_key",
-    "x_reactions_never_repeat",
+    "x_reactions_never_repeat", "x_reactions_kept",
+)
+# How the reason of a reaction kept for the item it quotes begins.
+REACTION = "kept: a reaction to item"
+# The SQL for each post on X, x, and a post we hold that it quotes, quoted: the tables, and the conditions.
+QUOTED_FROM = (
+    "item x, LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(x.record->'data'->'referenced_tweets') = 'array'"
+    " THEN x.record->'data'->'referenced_tweets' ELSE '[]' END) ref, item quoted"
+)
+QUOTED_WHERE = (
+    "x.key LIKE 'x:post:%%' AND ref->>'type' = 'quoted' AND quoted.key = 'x:post:' || (ref->>'id')"
+    # Another account's post: the same account's quote of its own post is no reaction.
+    " AND quoted.record->'data'->>'author_id' <> x.record->'data'->>'author_id'"
 )
 # Whether an item is a GitHub release that GitHub marks as a pre-release, from its record.
 PRERELEASE = "(key LIKE 'gh:release:%%' AND coalesce((record->>'prerelease')::boolean, false))"
@@ -221,6 +233,8 @@ class Run:
         firsts = first_items(todo_ids, items, self.settings)
         stored = stored_answers(self.conn, todo_ids, self.version, self.settings)
         self._decide_all(todo, firsts, stored)
+        if self.settings.x_reactions_kept:
+            self._reactions()
         log.info(
             "filter: %s results, %s, %s tokens read by Jev",
             sum(self.written.values()), ", ".join(f"{n} {r}" for r, n in sorted(self.written.items())), self.tokens,
@@ -368,6 +382,26 @@ class Run:
         else:
             problems.cleared(self.conn, problems.JEV_DAILY_CAP, self.clock.now())
 
+    def _reactions(self):
+        """A post on X that quotes a kept item of another account is kept too, as a reaction to it.
+
+        It is read from the stored results of this version, after the run has decided, so it holds
+        whatever order the items were decided in, and a reaction to a reaction is kept in turn.
+        """
+        mine, params = self.version.picks("r")
+        theirs, _ = self.version.picks("q")
+        while True:
+            moved = self.conn.execute(
+                f"UPDATE filter_result r SET result = 'kept', reason = '{REACTION} ' || quoted.id, first_item_id = NULL"
+                f" FROM {QUOTED_FROM}, filter_result q WHERE {QUOTED_WHERE}"
+                f" AND r.item_id = x.id AND {mine} AND r.result <> 'kept'"
+                f" AND q.item_id = quoted.id AND {theirs} AND q.result = 'kept'",
+                (*params, *params),
+            ).rowcount
+            if not moved:
+                break
+            self.written["kept as a reaction"] += moved
+
     def _write(self, item, decision: Decision, answers=None, tokens=None):
         """One result, at once, in its own short transaction."""
         self.conn.execute(
@@ -471,11 +505,30 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
                 (list(inside), version.questions, version.model),
             )
         }
+        # What each post on X of the case quotes of another account, and the regular result of the
+        # quoted item, for one that lies outside the case's window.
+        quotes = {}
+        if settings.x_reactions_kept:
+            picks, params = version.picks("q")
+            for row in conn.execute(
+                f"SELECT x.id AS item_id, quoted.id AS quoted_id, q.result FROM {QUOTED_FROM}"
+                f" LEFT JOIN filter_result q ON q.item_id = quoted.id AND {picks} WHERE {QUOTED_WHERE} AND x.id = ANY(%s)",
+                (*params, list(inside)),
+            ):
+                quotes.setdefault(row["item_id"], []).append(row)
     firsts = first_items(list(inside), inside, settings)
     decided, lines = {}, []
     for item in sorted(inside.values(), key=lambda i: (i["when"], i["id"])):
         if item["id"] in answers:
             decision = decide(answers[item["id"]], settings, firsts.get(item["id"]), item["prerelease"])
+            # A reaction to a kept item of another account is kept too. An item of the case was decided before it.
+            kept = next(
+                (q["quoted_id"] for q in quotes.get(item["id"], [])
+                 if (decided[q["quoted_id"]].result if q["quoted_id"] in decided else q["result"]) == "kept"),
+                None,
+            )
+            if decision.result != "kept" and kept is not None:
+                decision = Decision("kept", f"{REACTION} {kept}", decision.total)
         elif item["id"] in regular and regular[item["id"]]["reason"] in (NOTHING_TO_READ, COULD_NOT):
             decision = Decision(regular[item["id"]]["result"], regular[item["id"]]["reason"], None)
         else:

@@ -154,6 +154,10 @@ class Settings(_Strict):
     # who agrees is the news. Decided on 1 December 2026, after case 1's "Dario is right" was called a
     # repeat of the post it quotes.
     x_reactions_never_repeat: bool = True
+    # A post on X that quotes a kept item of another account is kept too, as a reaction to it: who
+    # reacts to something that matters is news, and three words give the sum nothing to see.
+    # Decided on 1 December 2026.
+    x_reactions_kept: bool = True
     # The share of an item's five-word runs found in an earlier item that makes it a repeat. More than this.
     repeat_overlap: float = Field(0.85, gt=0, le=1)
     # A link to an item we hold makes a repeat only when pointer_only is at least this: the item mainly points.

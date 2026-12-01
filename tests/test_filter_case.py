@@ -184,3 +184,22 @@ def test_a_pre_release_of_a_case_is_routine(dsn, db):
     jev.put("Nightly", KEPT)
     lines, every = go(dsn, jev, number=8)
     assert any("routine: a pre-release" in line and "Nightly" in line for line in lines)
+
+
+def test_a_reaction_on_x_to_a_kept_item_of_another_account_is_kept_in_the_case_too(dsn, db):
+    from tests.made_up_jev import ROUTINE
+    from tests.test_filter_run import add_post
+
+    lead = add_channel(db, "x", "LabLead")
+    other = add_channel(db, "x", "OtherBoss")
+    essay = add_post(db, lead, 101, "LabLead", "1", "The essay", published=END - timedelta(days=3))
+    add_post(db, other, 201, "OtherBoss", "2", "Right", quotes=101, published=END - timedelta(days=2))
+    add_case(db, 1, START, END, (lead, "https://x.com/LabLead/status/101"), (other, "https://x.com/OtherBoss/status/201"))
+    jev = Jev()
+    jev.put("The essay", KEPT)
+    jev.put("Right", ROUTINE)
+
+    lines, every = go(dsn, jev)
+
+    assert every and lines[-1] == "Every event of case 1 was kept."
+    assert any(f"kept: a reaction to item {essay}" in line and "Right" in line for line in lines)
