@@ -101,15 +101,16 @@ mv /usr/local/bin/labrador.next /usr/local/bin/labrador
 # that started a service in TRIGGER_UNIT, and a run a person starts has none.
 cat > /etc/systemd/system/labrador-fetch.service <<'UNIT'
 [Unit]
-Description=One run of labrador: fetch, then the filter
+Description=One run of labrador: fetch, the filter, then step 3's day when it is due
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-# The filter runs after fetch in the same run, also when fetch failed.
-ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; exec /usr/local/bin/labrador filter'
+# The filter runs after fetch in the same run, also when fetch failed. Then the day's run, which starts
+# only when it is due, and opens a problem when its brief is late.
+ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; exec /usr/local/bin/labrador day --timer'
 UNIT
 
 timer=/etc/systemd/system/labrador-fetch.timer

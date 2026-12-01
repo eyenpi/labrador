@@ -186,3 +186,20 @@ def test_status_names_the_deletion_service_for_a_problem_of_its_own(db, dsn):
 
     assert "  X's deletion service" in text.splitlines()
     assert "The stream is away." in text
+
+
+def test_status_names_the_days_last_run_its_scope_its_state_and_its_cost(db, dsn):
+    def day_run(at, simulation_id, status, cost, note=None):
+        db.execute("INSERT INTO day_run (at, simulation_id, agents, settings, started_at, status, list_cost, note)"
+                   " VALUES (%s, %s, '{}', '{}', %s, %s, %s, %s)", (at, simulation_id, at, status, cost, note))
+
+    assert "The day's run has not run yet." in report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+    simulation = db.execute("INSERT INTO simulation (starts_on, ends_on, agents, created_at) VALUES ('2026-09-28', '2026-09-28', '{}', now())"
+                            " RETURNING id").fetchone()["id"]
+    day_run(datetime(2026, 9, 28, 13, tzinfo=UTC), simulation, "finished", 0.6712)
+    day_run(NOON - timedelta(hours=23), None, "unfinished", 0.3, "The session ended without a brief.")
+
+    text = report(dsn, Settings(), commit="3f2c1ab", now=NOON)
+
+    assert ("The day's last run: run 2, live, T 2026-11-28 13:00 UTC, unfinished, $0.30."
+            " The session ended without a brief.") in text

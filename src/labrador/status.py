@@ -73,6 +73,10 @@ def read(dsn: str, settings, now) -> Status:
             " GROUP BY 1, 2, 3"
         ).fetchall()
         backlog = len(labrador_filter.waiting(conn, settings, load())) if settings.filter_on else 0
+        # Step 3's day: the last run started, live or simulated.
+        day_run = conn.execute(
+            "SELECT id, at, simulation_id, status, list_cost, note FROM day_run ORDER BY started_at DESC, id DESC LIMIT 1"
+        ).fetchone()
 
     # No run started by the timer has finished for the late-run limit.
     late = None
@@ -91,6 +95,14 @@ def read(dsn: str, settings, now) -> Status:
     if last_run:
         by = "the timer" if last_run["started_by"] == "timer" else "a person"
         counts.append(f"Last run finished {_when(last_run['ended_at'])}, started by {by}")
+    if day_run:
+        scope = f"simulation {day_run['simulation_id']}" if day_run["simulation_id"] else "live"
+        cost = f", ${day_run['list_cost']:.2f}" if day_run["list_cost"] is not None else ""
+        note = f" {plain(day_run['note'])}" if day_run["note"] else ""
+        counts.append(f"The day's last run: run {day_run['id']}, {scope}, T {_when(day_run['at'])},"
+                      f" {day_run['status']}{cost}.{note}")
+    else:
+        counts.append("The day's run has not run yet.")
     if backlog:
         counts.append(f"{numbered(backlog, 'item')} wait{'s' if backlog == 1 else ''} for the filter")
     if filtered:

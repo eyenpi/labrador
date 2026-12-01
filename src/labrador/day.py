@@ -17,7 +17,7 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from labrador import sight, tools
+from labrador import problems, sight, tools
 from labrador.clock import Clock
 from labrador.settings import Settings
 
@@ -485,3 +485,33 @@ def ask(dsn: str, run_id: int, tool: str, given: dict, settings: Settings) -> to
     with Run(run_id, found["at"], found["simulation_id"], settings, dsn, found["agents"], agent_dsn, lock,
              writes=False) as run:
         return tools.answer(run, "lead", tool, given)
+
+
+def late(dsn: str, now: datetime, settings: Settings) -> str | None:
+    """The line that says the day's brief is late, or None. It is late from brief_late_hours after the run's
+    hour until a live run since that hour has written one."""
+    if not settings.day_run_on:
+        return None
+    hour = day_time(now.astimezone(timezone.utc).date(), settings)
+    by = hour + timedelta(hours=settings.brief_late_hours)
+    if now < by:
+        return None
+    with psycopg.connect(dsn) as conn:
+        written = conn.execute(
+            "SELECT 1 FROM brief b JOIN day_run r ON r.id = b.run_id WHERE r.simulation_id IS NULL AND r.at >= %s",
+            (hour,),
+        ).fetchone()
+    return None if written else f"The day's run of {hour:%Y-%m-%d} has written no brief by {by:%H:%M} UTC."
+
+
+def brief_problem(dsn: str, now: datetime, settings: Settings) -> None:
+    """Open the problem of a late brief, or close it once the brief is there. The timer does this each hour."""
+    line = late(dsn, now, settings)
+    with psycopg.connect(dsn) as conn:
+        if line:
+            since = day_time(now.astimezone(timezone.utc).date(), settings) + timedelta(hours=settings.brief_late_hours)
+            problems.opened(conn, problems.DAY_BRIEF_LATE, what=line, since=since, to_try=(
+                "Read the day's last run with labrador status: its note says why it did not finish. The timer runs"
+                " it again each hour until it does."))
+        else:
+            problems.cleared(conn, problems.DAY_BRIEF_LATE, now)

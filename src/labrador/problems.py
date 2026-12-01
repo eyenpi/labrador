@@ -15,8 +15,11 @@ JEV_DAILY_CAP = "jev_daily_cap"
 # Held posts wait to be looked up again on X for want of money, and the deletion stream is away.
 X_RECHECK_WAITS = "x_recheck_waits"
 X_STREAM_AWAY = "x_stream_away"
+# The day's live run of step 3 has written no brief by an hour after its hour.
+DAY_BRIEF_LATE = "day_brief_late"
 # Where a problem that has no channel and no connector is, for a person to read.
 PLACES = {
+    DAY_BRIEF_LATE: "the day's run",
     X_RECHECK_WAITS: "X's deletion service",
     X_STREAM_AWAY: "X's deletion service",
     JEV_KEY_REFUSED: "the filter",
