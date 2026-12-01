@@ -21,6 +21,7 @@ jev_daily_cap = 15000
 day_budget_usd = 2.5
 
 # Step 3's two periods. A run of the cases reads each X account over each of them once, within the $20
-# Ali gave for it on 1 December 2026, apart from the budget for first polls.
-periods = [[2026-08-27, 2026-10-02], [2026-10-19, 2026-11-23]]
+# Ali gave for it on 1 December 2026, apart from the budget for first polls. The first starts on 26 August,
+# a day before step 3's first day, since a simulated day takes what was published in the day before it.
+periods = [[2026-08-26, 2026-10-02], [2026-10-19, 2026-11-23]]
 x_periods_budget_usd = 20
