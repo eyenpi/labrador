@@ -34,6 +34,7 @@ LOCK = 2_060_611
 DECIDING = (
     "off_topic_below", "says_nothing_below", "keep_from", "named_from", "repeat_overlap", "link_repeat_from",
     "repeat_run_words", "repeat_days", "words_to_jev", "prereleases_routine", "apart_by_key",
+    "x_reactions_never_repeat",
 )
 # Whether an item is a GitHub release that GitHub marks as a pre-release, from its record.
 PRERELEASE = "(key LIKE 'gh:release:%%' AND coalesce((record->>'prerelease')::boolean, false))"

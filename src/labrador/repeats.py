@@ -6,6 +6,10 @@ for a run is compared whole, together with its title, so that two releases that 
 "Bug fixes." are not repeats. An item that links to an earlier one may be its repeat: it is
 when Jev says the item mainly points, which the decision reads.
 
+A post on X that quotes or links a post by another account is a reaction, and never a repeat:
+who agrees is the news (the setting x_reactions_never_repeat). A link to the account's own post,
+or to a web page, counts as any link.
+
 Earlier means by the item's time, and by its number when two times are the same. Of two
 items that repeat each other, the one published first is the first item, so a link to a
 later item makes no repeat: an old page that gains a link to the next launch is not a
@@ -17,36 +21,63 @@ import bisect
 import re
 from datetime import timedelta
 
+from labrador.connectors.x import POST_KEY, handle_and_id
 from labrador.keys import forms, item_key
 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 
 
-def links(item) -> set[str]:
-    """The keys of what an item links to: the links in its text, and for a post on X the full
-    links X gives in its record, since the text holds only X's short ones.
+def _post(item) -> dict:
+    """The post X gave, for a post on X. Empty for any other item, or a record in a shape we do not know."""
+    data = (item.get("record") or {}).get("data") if item["key"].startswith(POST_KEY) else None
+    return data if isinstance(data, dict) else {}
 
-    The raw page of a web article is not read: beyond the article's own text, which holds its
-    links, a page links to the site's other pages in its menus and lists."""
+
+def _addresses(item) -> set[str]:
+    """The addresses an item links to: those in its text, and for a post on X the full links X
+    gives in its record, since the text holds only X's short ones."""
     found = set(URL.findall(item["text"] or ""))
-    data = (item["record"] or {}).get("data") if item["key"].startswith("x:post:") else None
-    entities = data.get("entities") if isinstance(data, dict) else None
+    entities = _post(item).get("entities")
     urls = entities.get("urls") if isinstance(entities, dict) else None
     for url in urls if isinstance(urls, list) else []:
         # A record keeps what X sent. A link in a shape we do not know is left out, and stops nothing.
         if isinstance(url, dict):
             found.add(str(url.get("unwound_url") or url.get("expanded_url") or ""))
+    return {address.rstrip(".,;:!?") for address in found} - {""}
+
+
+def links(item) -> set[str]:
+    """The keys of what an item links to.
+
+    The raw page of a web article is not read: beyond the article's own text, which holds its
+    links, a page links to the site's other pages in its menus and lists."""
     keys = set()
-    for address in found:
-        address = address.rstrip(".,;:!?")
-        if not address:
-            continue
+    for address in _addresses(item):
         try:
             keys.update(forms(item_key(address)))
         except ValueError:
             # An address no parser can read points to nothing we hold.
             continue
     return keys
+
+
+def reacts(item, by_key) -> bool:
+    """Whether a post on X quotes or links a post by another account. Its own account is read from
+    its address, and a quoted post we hold is compared by the id of its account."""
+    post = _post(item)
+    if not post:
+        return False
+    own = handle_and_id(item.get("address") or "")
+    for address in _addresses(item):
+        named = handle_and_id(address)
+        if own and named and named[0].lower() != own[0].lower():
+            return True
+    for referenced in post.get("referenced_tweets") or []:
+        if isinstance(referenced, dict) and referenced.get("type") == "quoted":
+            quoted = _post(by_key.get(f"{POST_KEY}{referenced.get('id')}") or {"key": ""})
+            if quoted.get("author_id") and quoted.get("author_id") != post.get("author_id"):
+                return True
+    return False
 
 
 def _words(text) -> list[str]:
@@ -111,7 +142,7 @@ def first_items(todo, items: dict, settings) -> dict[int, tuple[int, str]]:
 
     todo = set(todo)
     for x in order:
-        if x["id"] not in todo:
+        if x["id"] not in todo or (settings.x_reactions_never_repeat and reacts(x, by_key)):
             continue
         place = (x["when"], x["id"])
         linked = [y for k in links(x) if (y := by_key.get(k)) and (y["when"], y["id"]) < place]

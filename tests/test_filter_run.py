@@ -70,7 +70,7 @@ def test_a_run_gives_every_item_one_result_with_its_reason(dsn, db):
     assert row["settings"] == {
         "off_topic_below": 0.3, "says_nothing_below": 0.3, "keep_from": 1.5, "named_from": 0.5,
         "repeat_overlap": 0.85, "link_repeat_from": 0.5, "repeat_run_words": 5, "repeat_days": 14, "words_to_jev": 1500,
-        "prereleases_routine": True, "apart_by_key": ["gh:", "hf:"],
+        "prereleases_routine": True, "apart_by_key": ["gh:", "hf:"], "x_reactions_never_repeat": True,
     }
 
 

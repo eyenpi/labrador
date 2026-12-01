@@ -150,6 +150,10 @@ class Settings(_Strict):
     # release or repository, or a Hugging Face model, is its own thing even when its text follows a
     # template. Decided on 1 December 2026, after 18 of 50 labelled repeats of this kind carried a fact.
     apart_by_key: list[str] = ["gh:", "hf:"]
+    # A post on X that quotes or links a post by another account is a reaction, and never a repeat:
+    # who agrees is the news. Decided on 1 December 2026, after case 1's "Dario is right" was called a
+    # repeat of the post it quotes.
+    x_reactions_never_repeat: bool = True
     # The share of an item's five-word runs found in an earlier item that makes it a repeat. More than this.
     repeat_overlap: float = Field(0.85, gt=0, le=1)
     # A link to an item we hold makes a repeat only when pointer_only is at least this: the item mainly points.
