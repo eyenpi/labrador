@@ -223,3 +223,39 @@ def known(dsn: str, folder: Path) -> int:
                 # A value the table does not take, a column the file lacks, or a date that is not one.
                 raise SeedError(f"{file}, line {number}: {_reason(refused)}") from None
     return len(rows)
+
+
+def _utc(text: str) -> datetime:
+    """A time with its zone, such as 2026-08-04T15:07:24Z. A time with no zone could be any of them."""
+    time = datetime.fromisoformat(text)
+    if time.tzinfo is None:
+        raise ValueError(f"{text} has no zone")
+    return time.astimezone(timezone.utc)
+
+
+def holdings(dsn: str, folder: Path) -> dict[tuple[str, str, date], int]:
+    """Fill holding from holdings.csv, in place of what it held. Returns the positions of each document."""
+    file = "holdings.csv"
+    rows = _rows(folder, file)
+    counts: dict[tuple[str, str, date], int] = {}
+    with psycopg.connect(dsn) as conn:
+        conn.execute("DELETE FROM holding")
+        for number, row in enumerate(rows, start=2):
+            try:
+                as_of = date.fromisoformat(row["data_as_of"])
+                conn.execute(
+                    "INSERT INTO holding (fund, document, kind, data_as_of, public_at, public_from, rank, name, isin,"
+                    " ticker, exchange, security_type, weight_pct, address)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        row["fund"], row["document"], row["kind"], as_of, _utc(row["public_from"]),
+                        row["public_from_source"], int(row["rank"]) if row["rank"] else None, row["name"],
+                        row["isin"] or None, row["ticker"] or None, row["exchange"] or None,
+                        row["security_type"] or None, row["weight_pct"], row["source"],
+                    ),
+                )
+            except (psycopg.Error, KeyError, ValueError) as refused:
+                raise SeedError(f"{file}, line {number}: {_reason(refused)}") from None
+            key = (row["fund"], row["document"], as_of)
+            counts[key] = counts.get(key, 0) + 1
+    return counts

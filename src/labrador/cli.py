@@ -19,7 +19,7 @@ from labrador.clock import Clock
 from labrador import register
 from labrador.check import wrong
 from labrador.run import CantPoll, run
-from labrador.seed import SeedError, cases, known, seed
+from labrador.seed import SeedError, cases, holdings, known, seed
 from labrador.status import plain, report
 from labrador.status_page import make_server
 from labrador.timer import calendar
@@ -38,6 +38,8 @@ def main(argv=None) -> int:
     seeding.add_argument("folder", type=Path, help="the folder with the four seed files")
     loading = commands.add_parser("known", help="load the known items, in place of what the table held")
     loading.add_argument("folder", type=Path, help="the folder with known_items.csv")
+    loading = commands.add_parser("holdings", help="load the fund's positions, in place of what the table held")
+    loading.add_argument("folder", type=Path)
     loading = commands.add_parser("cases", help="load the cases and their events, in place of what the tables held")
     loading.add_argument("folder", type=Path, help="the folder with cases.csv and case_events.csv")
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
@@ -89,9 +91,9 @@ def main(argv=None) -> int:
         "deletions",
         help="keep X's stream of deleted posts open and remove each one we hold. It runs until stopped",
     )
-    adding = commands.add_parser("add-org", help="add a lab or an evaluator")
+    adding = commands.add_parser("add-org", help="add a lab, an evaluator or a listed company")
     adding.add_argument("name")
-    adding.add_argument("kind", help="lab or evaluator")
+    adding.add_argument("kind", help="lab, evaluator or company")
     commands.add_parser("add-person", help="add a person to follow").add_argument("name")
     adding = commands.add_parser("add-channel", help="add a place to fetch, for an org or a person")
     adding.add_argument("owner", help="the name of the org or the person")
@@ -176,6 +178,13 @@ def main(argv=None) -> int:
                 print(f"{table}: {rows} rows")
         except SeedError as error:
             print(f"cases: {error}", file=sys.stderr)
+            return 1
+    elif args.command == "holdings":
+        try:
+            for (fund, document, as_of), positions in holdings(dsn, args.folder).items():
+                print(f"{fund}, {document} of {as_of}: {positions} positions")
+        except SeedError as error:
+            print(f"holdings: {error}", file=sys.stderr)
             return 1
     elif args.command == "known":
         try:

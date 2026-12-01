@@ -25,6 +25,18 @@ def test_a_lab_a_person_and_their_channels_are_added(db, dsn):
     ]
 
 
+def test_a_listed_company_is_added_as_an_org_of_its_own_kind_with_its_channel(db, dsn):
+    # Step 3 follows a company only where a case or a holding needs it, such as a company's
+    # investor feed or its account on X.
+    add_org(dsn, "Chip Tools Inc", "company")
+    add_channel(dsn, "Chip Tools Inc", "x", "chiptools")
+
+    row = db.execute(
+        "SELECT o.kind, c.connector, c.address FROM channel c JOIN org o ON o.id = c.org_id"
+    ).fetchone()
+    assert tuple(row.values()) == ("company", "x", "chiptools")
+
+
 @pytest.mark.parametrize(
     "what, add, said",
     [

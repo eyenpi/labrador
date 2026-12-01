@@ -230,6 +230,48 @@ class Settings(_Strict):
     step3_tokens_in: int = 4000
     step3_tokens_out: int = 1000
 
+    # Threads and insights, step 3. Its page is docs/steps/3-insights.md.
+    # Whether the timer starts the daily run. Prod's file keeps it off until Ali turns it on.
+    day_run_on: bool = True
+    # The hour of the daily run, UTC. A simulated day's run is at this hour of its date.
+    day_run_hour: int = Field(13, ge=0, le=23)
+    # The most one run may spend, in dollars. Anthropic stops the session there.
+    day_budget_usd: float = Field(5, gt=0)
+    # Most custom tool calls in one run. Past it, every call but the brief's is answered with an error.
+    day_tool_calls: int = Field(300, ge=1)
+    # Rows one query returns, and the seconds it may take.
+    query_rows: int = Field(200, ge=1)
+    query_seconds: float = Field(10, gt=0)
+    # Characters of one value a query shows. A longer one is cut, and read_item reads the whole.
+    query_value_chars: int = Field(1000, ge=1)
+    # Characters in one page of an item or a filing.
+    page_chars: int = Field(20_000, ge=1)
+    # Items one screen call takes.
+    screen_items: int = Field(100, ge=1)
+    # Quote refusals before a thread gets no reading that day.
+    quote_refusals: int = Field(3, ge=1)
+    # Requests to the SEC each second. The SEC allows ten.
+    sec_per_second: float = Field(2, gt=0, le=10)
+    # Hits one search of filings returns, each checked against its time of acceptance.
+    sec_hits: int = Field(20, ge=1, le=100)
+    # Whether a live run has Anthropic's web search. A simulated run never has it.
+    day_web_search: bool = False
+    # A brief is late this many hours after the run's hour.
+    brief_late_hours: float = Field(1, gt=0)
+    # Days after its run is recorded that a session is deleted at Anthropic. Empty: never, kept as long
+    # as it is needed. Ali's call of 1 December 2026.
+    session_delete_days: float | None = None
+    # Anthropic's list prices, dollars per million tokens: input, output, cached read, cached write.
+    # As of 3 November 2026.
+    day_prices_usd: dict[str, list[float]] = {
+        "claude-opus-5-5": [4, 20, 0.2, 5], "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+    }
+    # A web search, and an hour of a session's running time.
+    web_search_usd: float = Field(0.01, ge=0)
+    session_hour_usd: float = Field(0.08, ge=0)
+    # The Anthropic workspace of the key, for the link to a session's trace in the Console.
+    anthropic_workspace: str = "default"
+
 
     @field_validator("day_zones")
     @classmethod

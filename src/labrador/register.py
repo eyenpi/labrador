@@ -20,8 +20,8 @@ def _write(dsn, sql, values, already):
 
 
 def add_org(dsn, name: str, kind: str) -> int:
-    if kind not in ("lab", "evaluator"):
-        raise RegisterError(f"{kind} is not a kind of org. It is lab or evaluator.")
+    if kind not in ("lab", "evaluator", "company"):
+        raise RegisterError(f"{kind} is not a kind of org. It is lab or evaluator, or company for a listed company.")
     return _write(
         dsn, "INSERT INTO org (name, kind) VALUES (%s, %s) RETURNING id", (name, kind),
         f"An org named {name} is already there.",
