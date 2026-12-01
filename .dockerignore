@@ -3,4 +3,5 @@
 !uv.lock
 !src
 !settings
+!claude-lock.json
 **/__pycache__
