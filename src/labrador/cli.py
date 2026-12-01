@@ -102,6 +102,13 @@ def main(argv=None) -> int:
     commands.add_parser("channels", help="list the channels with their numbers")
     commands.add_parser("pause", help="stop polling a channel. Its items stay").add_argument("channel", type=int)
     commands.add_parser("resume", help="poll a paused channel again").add_argument("channel", type=int)
+    pathing = commands.add_parser(
+        "paths",
+        help="set the paths that count for a sitemap channel: a folder such as /news/, or the start of a name"
+        " such as /claude-*. Its next poll is a first poll",
+    )
+    pathing.add_argument("channel", type=int)
+    pathing.add_argument("only", nargs="+")
     checking = commands.add_parser("check", help="read this environment and say what is wrong. It changes nothing")
     checking.add_argument("--commit", required=True, help="the commit that was pushed or shipped")
     args = parser.parse_args(argv)
@@ -125,7 +132,7 @@ def main(argv=None) -> int:
     # The commit this program was built from. The image carries it.
     commit = os.environ.get("LABRADOR_COMMIT", "unknown")
 
-    if args.command in ("add-org", "add-person", "add-channel", "pause", "resume"):
+    if args.command in ("add-org", "add-person", "add-channel", "pause", "resume", "paths"):
         try:
             if args.command == "add-org":
                 print(f"org {register.add_org(dsn, args.name, args.kind)}")
@@ -136,6 +143,8 @@ def main(argv=None) -> int:
                 print(f"channel {added}")
             elif args.command == "pause":
                 register.pause(dsn, args.channel)
+            elif args.command == "paths":
+                register.paths(dsn, args.channel, args.only)
             else:
                 register.resume(dsn, args.channel)
         except register.RegisterError as error:

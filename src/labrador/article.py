@@ -108,6 +108,11 @@ def _stated_time(body: bytes, zones=DAY_ZONES) -> tuple[datetime, bool] | None:
                 waiting.extend(node.values())
             elif isinstance(node, list):
                 waiting.extend(node)
+    # Last, a page that dates itself only with one <time> in its main text, as some labs' model
+    # pages do. Two or more say nothing about which one is the publication.
+    in_main = tree.xpath("//main//time/@datetime | //article//time/@datetime")
+    if len(set(in_main)) == 1:
+        candidates.append(in_main[0])
     for value in candidates:
         try:
             # A date written with no time reads as midnight, so it is marked like one.
