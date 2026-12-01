@@ -376,6 +376,18 @@ class Run:
             )
 
 
+def carried(decided: dict, number: int) -> bool:
+    """Whether an item of a case reaches step 3: kept, or a repeat whose first item is kept.
+
+    Ali decided on 1 December 2026 that an event that is a repeat counts as kept when its first
+    item is: a post that says only "Dario is right" is carried by the post it points to."""
+    decision = decided[number]
+    if decision.result == "repeat":
+        first = decided.get(decision.first_item)
+        return first is not None and first.result == "kept"
+    return decision.result == "kept"
+
+
 def stored_answers(conn, numbers, version, settings) -> dict:
     """Answers Jev gave before for the same questions, model and words of text, by item number."""
     return {
@@ -446,18 +458,33 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
         decided[item["id"]] = decision
         lines.append(f"{item['when']:%Y-%m-%d %H:%M} UTC  {decision.reason}  item {item['id']}, {item['title'] or item['key']}")
     by_key = {form: n for n, item in inside.items() for form in forms(item["key"])}
+    if not asked:
+        lines.append("Another run of the filter holds the lock, so Jev was not asked about items with no answers.")
     ours = [event for event in events if event["address"] and event["channel_id"]]
+    # Events the filter can't check, which the last line names: one on our channels that the case
+    # gives no address for, and one on no channel we follow.
+    unaddressed = [event["what"] for event in events if event["channel_id"] and not event["address"]]
+    elsewhere = [event["what"] for event in events if not event["channel_id"]]
+    unchecked = (f" Not checked, since the case gives no address: {'; '.join(unaddressed)}." if unaddressed else "") + (
+        f" Not on a channel we follow: {'; '.join(elsewhere)}." if elsewhere else ""
+    )
     if not ours:
-        lines.append(f"Case {number} has no event on a channel we follow, so there is nothing for the filter to keep.")
+        if unaddressed:
+            lines.append(f"No event of case {number} could be checked.{unchecked}")
+        else:
+            lines.append(f"Case {number} has no event on a channel we follow, so there is nothing for the filter to keep.")
         return lines, False
     missed = []
     for event in ours:
         held = next((by_key[k] for k in forms(item_key(event["address"])) if k in by_key), None)
         if held is None:
             missed.append(f"{event['what']}, not held inside the window")
-        elif decided[held].result != "kept":
+        elif not carried(decided, held):
             missed.append(f"{event['what']}, {decided[held].reason}")
-    if not asked:
-        lines.append("Another run of the filter holds the lock, so Jev was not asked about items with no answers.")
-    lines.append(f"Every event of case {number} was kept." if not missed else f"Not kept: {'; '.join(missed)}.")
+    if missed:
+        lines.append(f"Not kept: {'; '.join(missed)}.{unchecked}")
+    elif unchecked:
+        lines.append(f"Every event of case {number} that the filter can check was kept.{unchecked}")
+    else:
+        lines.append(f"Every event of case {number} was kept.")
     return lines, not missed

@@ -107,3 +107,69 @@ def test_a_case_with_no_event_on_our_channels_says_it_can_not_run(dsn, db):
     add_case(db, 4, START, END, (None, "https://investor.example/news/model"), (None, None))
     lines, every = go(dsn, Jev(), number=4)
     assert (lines[-1], every) == ("Case 4 has no event on a channel we follow, so there is nothing for the filter to keep.", False)
+
+
+def test_an_event_that_repeats_a_kept_item_of_the_case_counts_as_kept(dsn, db):
+    # Ali's decision of 1 December 2026: an event that is a repeat counts as kept when its first item
+    # is kept. A post that says only "Dario is right" and points to Dario's post is carried by that post.
+    from tests.made_up_jev import OFF_TOPIC
+
+    x = add_channel(db, "x", "LabOne")
+    add_item(db, x, "x:post:1", "Lab One's post", text="We will slow our next training run while evaluators test it.",
+             published=END - timedelta(days=3))
+    add_item(db, x, "x:post:2", "A reply", text="Lab One is right https://x.com/LabOne/status/1", published=END - timedelta(days=2))
+    add_case(db, 6, START, END, (x, "https://x.com/LabTwo/status/2"))
+    jev = Jev()
+    jev.put("A reply", {"states_fact": 0.08, "about_ai": 0.6, "pointer_only": 0.88, "names_others": 0.92})
+
+    lines, every = go(dsn, jev, number=6)
+    reply = next(line for line in lines if "A reply" in line)
+    assert "repeat of item" in reply and every
+    assert lines[-1] == "Every event of case 6 was kept."
+
+    # When the first item is not kept, neither is the repeat.
+    jev.put("Lab One's post", OFF_TOPIC)
+    db.execute("DELETE FROM filter_result")
+    lines, every = go(dsn, jev, number=6)
+    assert not every and lines[-1].startswith("Not kept: An event, repeat of item")
+
+
+def test_the_last_line_names_an_event_on_our_channels_that_the_case_gives_no_address_for(dsn, db):
+    sitemap, other = lab(db)
+    db.execute(
+        "INSERT INTO case_event (case_id, public_at, time_from, address, channel_id, what)"
+        " VALUES (1, %s, 'the press', NULL, %s, 'A post the essay is quoted in')",
+        (END - timedelta(days=2), sitemap),
+    )
+    lines, every = go(dsn, Jev())
+    assert lines[-1] == (
+        "Every event of case 1 that the filter can check was kept."
+        " Not checked, since the case gives no address: A post the essay is quoted in."
+    )
+    assert every
+
+
+def test_the_last_line_names_an_event_on_no_channel_we_follow(dsn, db):
+    lab(db)
+    db.execute(
+        "INSERT INTO case_event (case_id, public_at, time_from, address, channel_id, what)"
+        " VALUES (1, %s, 'the press', NULL, NULL, 'A filing elsewhere')",
+        (END - timedelta(days=2),),
+    )
+    lines, every = go(dsn, Jev())
+    assert lines[-1] == "Every event of case 1 that the filter can check was kept. Not on a channel we follow: A filing elsewhere."
+
+
+def test_a_case_whose_events_on_our_channels_have_no_address_says_nothing_could_be_checked(dsn, db):
+    sitemap = add_channel(db, "web", "https://lab.example/sitemap.xml", "sitemap")
+    add_case(db, 7, START, END)
+    db.execute(
+        "INSERT INTO case_event (case_id, public_at, time_from, address, channel_id, what)"
+        " VALUES (7, %s, 'the press', NULL, %s, 'A post with no known address')",
+        (END - timedelta(days=2), sitemap),
+    )
+    lines, every = go(dsn, Jev(), number=7)
+    assert (lines[-1], every) == (
+        "No event of case 7 could be checked. Not checked, since the case gives no address: A post with no known address.",
+        False,
+    )
