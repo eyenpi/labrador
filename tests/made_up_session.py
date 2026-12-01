@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import anthropic
 import httpx2
-from anthropic.types.beta import BetaManagedAgentsSession, BetaManagedAgentsSessionUsage
+from anthropic.types.beta import BetaManagedAgentsSession
 from anthropic.types.beta.sessions import (
     BetaManagedAgentsAgentCustomToolUseEvent,
     BetaManagedAgentsSessionStatusIdleEvent,
@@ -15,9 +15,14 @@ from anthropic.types.beta.sessions import (
     BetaManagedAgentsUserCustomToolResultEvent,
 )
 from anthropic.types.beta.sessions.beta_managed_agents_session_thread import BetaManagedAgentsSessionThread
-from anthropic.types.beta.sessions.beta_managed_agents_session_thread_usage import BetaManagedAgentsSessionThreadUsage
 
 WHEN = datetime(2026, 12, 1, 13, 5, tzinfo=timezone.utc)
+LEAD = {"type": "agent", "id": "agent_lead", "version": 3, "name": "lead", "description": "The lead.",
+        "execution_identity": {"type": "service_account"}, "mcp_servers": [], "skills": [], "tools": [],
+        "system": "", "multiagent": None, "model": {"id": "claude-opus-5-5", "effort": {"type": "high"}}}
+USAGE = {"input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 5000,
+         "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 3000},
+         "server_tool_use": {"web_fetch_requests": 0, "web_search_requests": 0}}
 
 
 def call(n, name, given, thread=None):
@@ -59,23 +64,21 @@ class Sessions:
         return SimpleNamespace(id=f"sesn_made_up_{len(self.created)}")
 
     def retrieve(self, session_id):
-        # The program reads only the usage. The rest of a real session's shape is not known here yet.
-        return BetaManagedAgentsSession.model_construct(
-            id=session_id, type="session", status="idle",
-            usage=BetaManagedAgentsSessionUsage.model_validate({
-                "input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 5000,
-                "cache_creation": {"ephemeral_5m_input_tokens": 3000, "ephemeral_1h_input_tokens": 0},
-                "active_seconds": 90.0, "list_cost": {"amount": self.list_cost, "currency": "USD"}}),
-        )
+        # In the shape of a real session read on 1 December 2026, with made-up values.
+        return BetaManagedAgentsSession.model_validate({
+            "id": session_id, "type": "session", "status": "idle", "title": "labrador made up", "created_at": WHEN,
+            "updated_at": WHEN, "archived_at": None, "deployment_id": None, "environment_id": "env_made_up",
+            "metadata": {}, "outcome_evaluations": [], "resources": [], "vault_ids": [], "stats": {}, "budget": None,
+            "agent": LEAD, "usage": USAGE | {"active_seconds": 90.0, "list_cost": {"amount": self.list_cost, "currency": "USD"}},
+        })
 
     def _threads(self, session_id):
-        return [BetaManagedAgentsSessionThread.model_construct(
-            id="sthr_primary", type="session_thread", session_id=session_id, status="idle",
-            agent=SimpleNamespace(name="lead", model=SimpleNamespace(id="claude-opus-5-5")),
-            usage=BetaManagedAgentsSessionThreadUsage.model_validate({
-                "input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 5000,
-                "list_cost": {"amount": self.list_cost, "currency": "USD"}}),
-        )]
+        return [BetaManagedAgentsSessionThread.model_validate({
+            "id": "sthr_primary", "type": "session_thread", "session_id": session_id, "status": "idle",
+            "created_at": WHEN, "updated_at": WHEN, "archived_at": None, "parent_thread_id": None,
+            "workflow_run_id": None, "stats": None, "agent": LEAD,
+            "usage": USAGE | {"active_seconds": 80.0, "list_cost": {"amount": self.list_cost, "currency": "USD"}},
+        })]
 
     def _stream(self, session_id, **_):
         sessions = self
