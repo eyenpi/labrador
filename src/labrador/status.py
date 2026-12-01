@@ -160,6 +160,7 @@ def page(dsn: str, settings, commit: str, now) -> str:
         "<!doctype html>",
         f'<html lang="en"><head><meta charset="utf-8"><title>labrador status</title><style>{STYLE}</style></head><body>',
         f"<h1>labrador {escape(commit)}</h1>",
+        '<p><a href="/day">The days of step 3</a> · <a href="/cases">The cases</a></p>',
     ]
     if status.late:
         parts.append(f'<section class="red">{escape(status.late)}</section>')
