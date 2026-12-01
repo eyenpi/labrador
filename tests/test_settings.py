@@ -136,7 +136,8 @@ def test_a_run_polls_the_regular_way_unless_a_settings_file_says_cases_only():
         Settings(run_polls="sometimes")
 
 
-def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_budgets_and_the_filter_off():
+def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_budgets_and_the_filter_on():
+    # The filter of step 2 is on, with its defaults: Ali, 1 December 2026, "make both work on prod".
     # X's first poll reaches back 7 days. Ali's budgets for X on prod, 1 December 2026: $6 for first
     # polls and polls for cases, raised from $4 so the cases' X events fit, and $1 for each UTC day.
     prod, default = load(ROOT / "settings/prod.toml").model_dump(), Settings().model_dump()
@@ -149,8 +150,6 @@ def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_bud
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         "x_first_poll_budget_usd": 6,
         "x_daily_cap_usd": 1,
-        # The filter of step 2 is off on prod until Ali turns it on.
-        "filter_on": False,
         # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
         "openalex_window_days": 110,
     }

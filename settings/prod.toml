@@ -19,9 +19,6 @@ x_daily_cap_usd = 1
 # first poll, so such a work is still found.
 openalex_window_days = 110
 
-# The filter of step 2 stays off on prod until Ali turns it on.
-filter_on = false
-
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time
 # is then exact to the hour. An article that fails is tried again a day later, so it is late.
