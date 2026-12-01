@@ -189,12 +189,16 @@ class Settings(_Strict):
     # The bars the tuning table tries.
     label_keep_bars: list[float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]
     label_off_topic_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
+    label_says_nothing_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
     # The labeller's own test fails when more than this many items are wrong.
     label_test_allowed_wrong: int = Field(2, ge=0)
-    # The numbers of the check: z for a 95% interval, the bands Jev's probabilities are counted in, and what
-    # step 3 is assumed to read and write for one item, with its model, since step 3 is not designed yet.
-    label_z: float = Field(1.96, gt=0)
+    # The numbers of the check: the confidence of each interval, the recall each team must reach, the
+    # bands Jev's probabilities are counted in, how much of a title a line shows, and what step 3 is
+    # assumed to read and write for one item, with its model, since step 3 is not designed yet.
+    label_confidence: float = Field(0.95, gt=0, lt=1)
+    label_recall_bar: float = Field(0.95, ge=0, le=1)
     label_bands: int = Field(5, ge=1)
+    label_title_chars: int = Field(80, ge=1)
     step3_model: str = "claude-opus-5-5"
     step3_tokens_in: int = 4000
     step3_tokens_out: int = 1000

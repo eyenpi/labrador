@@ -67,7 +67,8 @@ LABEL_DEFAULTS = {
     "label_cache_read_share": 0.05,
     "label_cache_write_share": 1.25,
     "label_test_allowed_wrong": 2,
-    "label_z": 1.96,
+    "label_confidence": 0.95,
+    "label_recall_bar": 0.95,
     "label_bands": 5,
 }
 

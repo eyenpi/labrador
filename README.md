@@ -37,6 +37,7 @@ The program is one command.
 | `labrador fetch --case <number>` | A poll for a case. The channels of the case's events are read again, as a first poll that starts where the case's window starts. It takes only what lies inside the window: what is dated after the end is left to the regular polls, and an item with no date is taken only when the case names it as an event. What it takes is marked as found on a first poll. The channels are left as they were, and no problem is opened or closed. X is read by its full-archive search, from the case's start to its end, and paid from the budget for first polls. Watched pages and listing pages are left alone |
 | `labrador filter` | One run of the filter. Every item with no result under the current versions goes to Jev, oldest first, 16 at a time. The filter writes each result as soon as it decides it |
 | `labrador filter --case <number>` | The filter on a case: only the items its channels published inside its window. It uses Jev's stored answers, and asks Jev first about an item that has none. It decides again in code, and looks for repeats among the case's items only. It prints each item's result and reason, and whether every event of the case was kept, and writes nothing for the case |
+| `labrador label <what>` | The labels that measure the filter, started by hand. `truth` loads the known events, the events of the cases and the noise picked by hand. `test`, `tuning`, `check`, `repeats` and `second` send a set to Anthropic's Batch API, with `ANTHROPIC_API_KEY`. A set is drawn once, and a later run reads a batch that was still running instead of paying again. `--again` sends what got no answer, and `check --new` draws a new check set after the questions or bars changed. `report` prints the labeller's own test and the table of bars, and `numbers` the numbers of the check set |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read, and one block for each case: what we hold of its events, what its window holds, and whether it can run. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -98,6 +99,8 @@ The page shows the same list as `labrador status`. A late run and the open probl
 | `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
 | `src/labrador/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
 | `src/labrador/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
+| `src/labrador/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
+| `src/labrador/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |
 | `deploy/` | The scripts that run on a server, and the one that sends them there |
