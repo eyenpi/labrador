@@ -81,7 +81,8 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
     """The work as an item. With an error given, arXiv is not asked and the abstract stays empty."""
     record = {"openalex": work}
     text = _abstract(work["abstract_inverted_index"])
-    if _needs_arxiv(key, work) and not error:
+    asks_arxiv = _needs_arxiv(key, work) and not error
+    if asks_arxiv:
         entry = _arxiv(poll, key.removeprefix("arxiv:"))
         record["arxiv"] = entry
         text = " ".join(entry["summary"].split())
@@ -95,7 +96,7 @@ def _found(poll: Poll, key: str, address: str, work: dict, error: str | None = N
         published_at=datetime.fromisoformat(work["publication_date"]).replace(tzinfo=timezone.utc),
         published_date_only=True,
         # An item with no text says why.
-        error=error or (None if text else "OpenAlex has no abstract of it, and it has no arXiv id to ask arXiv by."),
+        error=error or (None if text else _why_no_text(asks_arxiv)),
     )
 
 
@@ -118,6 +119,12 @@ def _keys_with_addresses(work: dict) -> list[tuple[str, str]]:
 def _key(work: dict) -> tuple[str, str]:
     """arxiv:<id> if the work has one, else doi:<doi>, else openalex:<id>. With the address each stands for."""
     return _keys_with_addresses(work)[0]
+
+
+def _why_no_text(asked_arxiv: bool) -> str:
+    if asked_arxiv:
+        return "Neither OpenAlex nor arXiv gives an abstract of it."
+    return "OpenAlex has no abstract of it, and it has no arXiv id to ask arXiv by."
 
 
 def _abstract(index: dict | None) -> str | None:

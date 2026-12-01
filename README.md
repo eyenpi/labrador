@@ -69,7 +69,7 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 
 Everything under `infra/` except `plan` changes AWS, so ask first.
 
-Prod is made from the same definition as dev, with `infra/prod.tfvars`. Its GitHub role trusts only runs in the GitHub environment `prod`, which allows `main` only, and the role's name is the environment's secret `PROD_ROLE`. Only prod's settings file turns X on there, with its own budgets. The copy is the one way data crosses: prod's server leaves a dump of its database in prod's bucket under `copy/`, dev's server may read it there, and the bucket removes it after a day.
+Prod is made from the same definition as dev, with `infra/prod.tfvars`. Its GitHub role trusts only runs in the GitHub environment `prod`, which allows `main` only, and the role's name is the environment's secret `PROD_ROLE`. Prod's own settings file turns X on there, with its own budgets. The copy is the one way data crosses: prod's server leaves a dump of its database in prod's bucket under `copy/`, dev's server may read it there, and the bucket removes it after a day.
 
 ## The status page
 
