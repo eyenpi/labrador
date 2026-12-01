@@ -64,7 +64,11 @@ LABEL_DEFAULTS = {
     "label_second_model": "claude-sonnet-5-5",
     "label_prices_usd": {"claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10]},
     "label_batch_share": 0.5,
-    "label_cache_read_share": 0.1,
+    "label_cache_read_share": 0.05,
+    "label_cache_write_share": 1.25,
+    "label_test_allowed_wrong": 2,
+    "label_z": 1.96,
+    "label_bands": 5,
 }
 
 

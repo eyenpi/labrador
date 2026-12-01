@@ -183,14 +183,18 @@ class Settings(_Strict):
     # Anthropic's prices, dollars per million tokens in and out, read on 1 December 2026. A token read
     # from the cache costs this share of an input token, and the Batch API this share of the whole.
     label_prices_usd: dict[str, list[float]] = {"claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10]}
-    label_cache_read_share: float = 0.1
+    label_cache_read_share: float = 0.05
+    label_cache_write_share: float = 1.25
     label_batch_share: float = 0.5
     # The bars the tuning table tries.
     label_keep_bars: list[float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]
     label_off_topic_bars: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5]
-    # The numbers of the check: resamples for a 95% interval, and what step 3 is assumed to read and
-    # write for one item, with its model, since step 3 is not designed yet.
-    label_resamples: int = Field(2000, ge=100)
+    # The labeller's own test fails when more than this many items are wrong.
+    label_test_allowed_wrong: int = Field(2, ge=0)
+    # The numbers of the check: z for a 95% interval, the bands Jev's probabilities are counted in, and what
+    # step 3 is assumed to read and write for one item, with its model, since step 3 is not designed yet.
+    label_z: float = Field(1.96, gt=0)
+    label_bands: int = Field(5, ge=1)
     step3_model: str = "claude-opus-5-5"
     step3_tokens_in: int = 4000
     step3_tokens_out: int = 1000

@@ -72,6 +72,7 @@ def main(argv=None) -> int:
     labelling.add_argument("what", choices=["truth", "test", "tuning", "check", "repeats", "second", "report", "numbers"])
     labelling.add_argument("--noise", nargs="*", default=[], help="for truth: the keys of the noise picked by hand")
     labelling.add_argument("--batch", help="read a batch sent before, by its id, instead of sending a new one")
+    labelling.add_argument("--again", action="store_true", help="send again the items that were sent and have no answer")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
     commands.add_parser("timer", help="when the systemd timer starts a run, from the settings")
@@ -183,15 +184,18 @@ def main(argv=None) -> int:
         elif args.what == "numbers":
             print("\n".join(plain(line) for line in labels.numbers(dsn, loaded)))
         elif args.what == "report":
-            print("\n".join(labels.test_report(dsn) + [""] + labels.bars(dsn, loaded, "tuning")))
+            print("\n".join(labels.test_report(dsn, loaded) + [""] + labels.bars(dsn, loaded, "tuning")))
         else:
             # The key is read from the environment and handed on, never printed.
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
                 print("label: there is no ANTHROPIC_API_KEY", file=sys.stderr)
                 return 1
-            lines = labels.label(dsn, loaded, args.what, batches=labels.Batches(key), clock=Clock(), batch_id=args.batch)
-            print("\n".join(plain(line) for line in lines))
+            # Each line is printed as soon as it is known, so the batch's id is seen before the wait.
+            labels.label(
+                dsn, loaded, args.what, batches=labels.Batches(key), clock=Clock(), batch_id=args.batch, again=args.again,
+                say=lambda line: print(plain(line), flush=True),
+            )
     elif args.command == "filter":
         # The key is read from the environment and handed on, never printed.
         key = os.environ.get("TYPESAFE_API_KEY")
