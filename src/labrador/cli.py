@@ -49,7 +49,8 @@ def main(argv=None) -> int:
         type=int,
         help="a poll for a case, by its number: the channels of its events are read again, as a first poll that"
         " starts where its window starts. It takes only what lies inside the window, and leaves the channels as"
-        " they were. It leaves X, watched pages and listing pages alone",
+        " they were. X is read by its full-archive search, paid from the budget for first polls. Watched pages and"
+        " listing pages are left alone",
     )
     filtering = commands.add_parser(
         "filter", help="one run of the filter: every item with no result under the current versions, oldest first"
@@ -124,6 +125,13 @@ def main(argv=None) -> int:
     elif args.command == "channels":
         print("\n".join(register.channels(dsn)))
     elif args.command == "migrate":
+        # The settings are read first. A file this version refuses stops it before the tables
+        # change, so a ship of a bad setting leaves the old version running on its own tables.
+        try:
+            _settings()
+        except (KeyError, OSError, ValueError) as error:
+            print(f"migrate: the settings can't be used, so nothing was changed: {error}", file=sys.stderr)
+            return 1
         for name in db.migrate(dsn):
             print(f"applied {name}")
     elif args.command == "seed":

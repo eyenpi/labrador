@@ -1,3 +1,6 @@
+import re
+from importlib import resources
+
 import psycopg
 import pytest
 
@@ -114,3 +117,101 @@ def test_a_problem_can_open_again_after_it_cleared(db):
         " VALUES ('channel_failing', 1, 'again', now(), 'look')"
     )
     assert count(db, "problem") == 2
+
+
+# Going back is shipping the version before again, and the database changes only go forward. So
+# a migration may not take away what the version before it reads, nor refuse what it writes.
+# This reads the SQL of each change. It does not run the version before on the new tables.
+# A unique index or a constraint dropped can break what the version before relies on, such as an
+# ON CONFLICT, so those count too.
+DROPS_A_THING = re.compile(
+    r"\bDROP (TABLE|VIEW|MATERIALIZED VIEW|TYPE|SCHEMA|FUNCTION|SEQUENCE|INDEX)\b", re.IGNORECASE
+)
+ALTERS_A_TABLE = re.compile(r"\bALTER TABLE (IF EXISTS )?(ONLY )?\S+ (.*)", re.IGNORECASE | re.DOTALL)
+UNSAFE_ACTIONS = re.compile(
+    # A column or a constraint dropped.
+    r"^DROP "
+    # A column's type changed, made NOT NULL, or left without the default the version before relies on.
+    r"|^ALTER .*\b(TYPE|SET NOT NULL|DROP DEFAULT)\b"
+    # A new rule can refuse a row the version before writes.
+    r"|^ADD (CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN KEY|EXCLUDE)\b"
+    # A new column the version before does not write must have a value without it.
+    r"|^ADD (?!.*\bDEFAULT\b).*\bNOT NULL\b",
+    re.IGNORECASE,
+)
+
+
+def actions(text: str) -> list[str]:
+    """The parts of an ALTER TABLE, split at the commas that are not inside brackets."""
+    parts, depth, part = [], 0, ""
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(part.strip())
+            part = ""
+        else:
+            part += char
+    return parts + [part.strip()]
+
+
+def takes_away(sql: str) -> list[str]:
+    # Comments say what a file does, and may name what it must not do.
+    code = re.sub(r"--[^\n]*|/\*.*?\*/", "", sql, flags=re.DOTALL)
+    found = []
+    # A statement inside a block such as DO $$ ... $$ is read as one of its own.
+    for statement in (" ".join(one.split()) for one in code.split(";")):
+        if DROPS_A_THING.search(statement) or re.search(r"\bRENAME\b", statement, re.IGNORECASE):
+            found.append(statement)
+        elif altered := ALTERS_A_TABLE.search(statement):
+            found += [action for action in actions(altered.group(3)) if UNSAFE_ACTIONS.search(action)]
+    return found
+
+
+def test_no_migration_takes_away_what_the_version_before_it_reads_or_refuses_what_it_writes():
+    for f in resources.files("labrador.migrations").iterdir():
+        if f.name.endswith(".sql"):
+            assert takes_away(f.read_text()) == [], f.name
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DROP TABLE known_item;",
+        'ALTER TABLE "fetch" DROP COLUMN case_from;',
+        "ALTER TABLE item RENAME COLUMN text TO body;",
+        "ALTER TABLE item RENAME TO thing;",
+        "ALTER TABLE item ALTER COLUMN title TYPE varchar(80);",
+        "ALTER TABLE item ALTER COLUMN title SET DATA TYPE varchar(80);",
+        "ALTER TABLE item ALTER COLUMN title SET NOT NULL;",
+        "ALTER TABLE item ADD COLUMN lang text NOT NULL;",
+        "ALTER TABLE item ADD lang text NOT NULL REFERENCES org;",
+        "ALTER TABLE item DROP title;",
+        "ALTER TABLE item ALTER title TYPE varchar(80);",
+        "ALTER TABLE item ADD COLUMN price numeric(10,2) NOT NULL;",
+        "ALTER TABLE item ADD COLUMN lang text, ADD COLUMN size int NOT NULL;",
+        "ALTER TABLE item ADD CONSTRAINT short CHECK (length(title) < 80);",
+        "ALTER TABLE item ALTER COLUMN title DROP DEFAULT;",
+        "/* made up */ ALTER TABLE item DROP COLUMN title;",
+        "DO $$ BEGIN ALTER TABLE item DROP COLUMN title; END $$;",
+        # The version before relies on a unique index for ON CONFLICT, and on its constraints.
+        "DROP INDEX problem_one_open;",
+        "ALTER TABLE item DROP CONSTRAINT item_key_key;",
+    ],
+)
+def test_a_change_the_version_before_could_not_run_on_is_seen(sql):
+    assert takes_away(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE TABLE note (id bigint NOT NULL, text text NOT NULL);",
+        "ALTER TABLE item ADD COLUMN lang text;",
+        "ALTER TABLE item ADD COLUMN checked boolean NOT NULL DEFAULT false;",
+        "-- Never DROP TABLE item here.\nCREATE INDEX ON item (published_at);",
+        "ALTER TABLE item ADD COLUMN price numeric(10,2), ADD COLUMN size int NOT NULL DEFAULT 0;",
+        "ALTER TABLE item ALTER COLUMN title DROP NOT NULL;",
+    ],
+)
+def test_a_change_the_version_before_still_runs_on_passes(sql):
+    assert takes_away(sql) == []

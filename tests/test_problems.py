@@ -461,3 +461,24 @@ def test_what_a_poll_for_a_case_brought_says_nothing_about_a_quiet_site(db, dsn)
     run(dsn, ten_days, transport=net.transport, clock=clock)
 
     assert quiet_problems(db) == []
+
+
+def test_a_site_read_every_hour_is_not_quiet_over_a_weekend(db, dsn):
+    add_web_channel(db, FEED)
+    net = Net()
+    # A post every four hours for ten days, the last two and a half days ago. Read every hour,
+    # its usual gap is still counted as one day at least, so a weekend is not three of them.
+    entries = [
+        post(net, f"/news/often-{n}", f"Often {n}", NOON - timedelta(days=2, hours=12 + 4 * n)) for n in range(60)
+    ]
+    lab(net, *entries)
+    hourly = Settings(retry_waits_seconds=[], read_every_days={"web": 1 / 24})
+
+    run(dsn, hourly, transport=net.transport, clock=Clock(NOON))
+    assert quiet_problems(db) == []
+
+    # Three days and a half with nothing is more than three days.
+    clock = Clock(NOON)
+    clock.forward(days=1)
+    run(dsn, hourly, transport=net.transport, clock=clock)
+    assert len(quiet_problems(db)) == 1

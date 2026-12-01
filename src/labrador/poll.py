@@ -40,6 +40,9 @@ class Result:
     seen_on_first_poll: list[str] = field(default_factory=list)
     # A failed poll counts against its channel. It may still have found things.
     failed: bool = False
+    # The poll tried nothing that shows whether the channel works, since all it had waits for a
+    # later try. The channel's count of failures, and its problems, stay as they were.
+    untried: bool = False
     error: str | None = None
     # A page that loaded and gave the parser nothing, kept for inspection.
     kept_page: bytes | None = None
@@ -91,7 +94,7 @@ class Poll:
     settings: Settings
     # When the poll started.
     started: datetime
-    # How far back a first poll reaches.
+    # How far back a first poll reaches. For a poll for a case, where the case's window starts.
     since: datetime
     # Whether the channel has had no poll that worked yet.
     first: bool
@@ -103,3 +106,5 @@ class Poll:
     known: Callable[[list[str]], set[str]]
     # What a paid connector may spend. None for a connector that costs nothing.
     purse: Purse | None = None
+    # For a poll for a case, where the case's window ends. None for every other poll.
+    until: datetime | None = None

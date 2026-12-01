@@ -31,6 +31,9 @@ class ReadEvery(_Strict):
 class Settings(_Strict):
     # How far back a first poll reaches.
     first_poll_days: float = 90
+    # How far back X's first poll reaches. X's timeline gives only an account's newest posts, and
+    # each costs money. Older posts that a case needs come by a poll for the case.
+    x_first_poll_days: float = 7
     read_every_days: ReadEvery = ReadEvery()
     # How often the timer starts a run.
     run_every_hours: float = 1
@@ -50,6 +53,8 @@ class Settings(_Strict):
     longest_wait_hours: float = 6
     # Tries before an article is stored without its text.
     article_tries: int = 3
+    # An article that failed is tried again at most this often, however often its channel is read.
+    article_try_every_hours: float = Field(24, gt=0)
     largest_body_mb: float = 20
     # Failures in a row before a problem opens.
     failures_before_problem: int = 3
@@ -60,6 +65,9 @@ class Settings(_Strict):
     # A channel's usual gap is the gap that this share of its gaps stay under. With the
     # middle gap, a site that rests at weekends would look quiet after every long weekend.
     quiet_usual_share: float = Field(0.9, gt=0, le=1)
+    # A channel's usual gap is never less than this many days, however often it is read, so that
+    # a site read every hour is not quiet after a weekend.
+    quiet_least_gap_days: float = Field(1, ge=0)
     late_run_hours: float = 2
     # The port the status page listens on, on the server.
     status_port: int = 8080
@@ -77,8 +85,10 @@ class Settings(_Strict):
     x_user_usd: float = Field(0.010, ge=0)
     # X lists no price for a request itself. In the one-dollar test an empty answer cost nothing.
     x_request_usd: float = Field(0, ge=0)
-    # Posts asked for in one page of a timeline. X gives at most 100.
+    # Posts asked for in one page of a timeline or a search. X gives at most 100 in a page of a timeline.
     x_page_size: int = Field(100, ge=5, le=100)
+    # The least time between two pages of X's full-archive search, which X allows once a second.
+    x_search_pause_seconds: float = Field(1, ge=0)
     # The deletion stream. Coming back, it asks X for what came since its last line, if that is no
     # further back than this. X accepted 2 hours in the one-dollar test.
     x_stream_reach_back_hours: float = Field(2, ge=0)

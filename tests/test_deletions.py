@@ -263,12 +263,21 @@ def test_a_post_first_read_today_costs_nothing_to_look_up_again(db, dsn):
     hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(hours=1))
     was_away(db, NOON - timedelta(minutes=30))
     subscribed(net := Net(), LAB_ID)
-    net.put(look_up("1862000000000000400"), json.dumps({"data": [found("1862000000000000400")]}), type=JSON)
+    clock = Clock(NOON)
+
+    def slowly(request):
+        # X takes 3 seconds to answer. The look-up's row says when it answered.
+        clock.forward(seconds=3)
+        return answer(json.dumps({"data": [found("1862000000000000400")]}), type=JSON)
+
+    net.answers[look_up("1862000000000000400")] = slowly
     net.put_all(stream_from(NOON - timedelta(minutes=31)), [stream("")])
 
-    serve(dsn, net)
+    serve(dsn, net, clock=clock)
 
-    assert one(db, "SELECT asked, gone, cost FROM x_lookup") == {"asked": 1, "gone": 0, "cost": Decimal("0")}
+    assert one(db, "SELECT at, asked, gone, cost FROM x_lookup") == {
+        "at": NOON + timedelta(seconds=3), "asked": 1, "gone": 0, "cost": Decimal("0"),
+    }
 
 
 def test_after_a_short_absence_x_is_asked_for_what_came_and_nothing_is_looked_up(db, dsn):
@@ -498,3 +507,12 @@ def test_an_account_x_will_not_subscribe_to_does_not_keep_the_stream_closed_for_
     serve(dsn, net)
 
     assert net.asked(STREAM) == 1
+
+
+def test_a_line_that_is_no_deletion_is_noted_by_its_keys_and_nothing_of_its_text(db):
+    # X ended the stream twice on dev with a line that was no post.delete event. Its form was not
+    # seen, so the note names the keys it had, and never a value from it.
+    note = deletions.handle(db, json.dumps({"errors": [{"title": "A made-up title", "detail": "Secret-ish words."}]}))
+
+    assert "errors" in note
+    assert "Secret-ish" not in note and "made-up title" not in note

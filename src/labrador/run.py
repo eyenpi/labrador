@@ -40,8 +40,6 @@ def _not_for_a_case(channel, on) -> str | None:
     A watched page and a listing page have no past to read. And what such a poll stored
     of them would be the next regular poll's to find: a change to the page, or a new post.
     """
-    if channel["connector"] == "x":
-        return "a poll for a case does not ask X, which costs money"
     if channel["connector"] == "page":
         return "a watched page has no past to read"
     if channel["via"] == "listing":
@@ -50,6 +48,9 @@ def _not_for_a_case(channel, on) -> str | None:
         return "it is paused"
     if channel["connector"] not in on:
         return f"it reads {channel['connector']}, which is switched off in the settings"
+    if channel["connector"] == "x" and "user_id" not in channel["memory"]:
+        # The deletion service subscribes by the account's id, which the first poll finds.
+        return "its first poll has not found its account on X yet, so the deletion service would not watch what it stored"
     return None
 
 
@@ -65,7 +66,7 @@ def _case(conn, number, on) -> tuple[Window, list[int]]:
         )
     events = conn.execute("SELECT * FROM case_event WHERE case_id = %s", (number,)).fetchall()
     channels = conn.execute(
-        "SELECT id, connector, via, address, paused FROM channel WHERE id = ANY(%s) ORDER BY id",
+        "SELECT id, connector, via, address, paused, memory FROM channel WHERE id = ANY(%s) ORDER BY id",
         ([event["channel_id"] for event in events if event["channel_id"]],),
     ).fetchall()
     if not channels:
@@ -193,18 +194,21 @@ def run(
 def x_money(conn, settings, now) -> dict[bool, Purse]:
     """What X may still spend now, by whether a poll is a first poll.
 
-    A poll was a first poll when its channel had no poll that worked before it. Every other
-    poll, and the deletion service's look-ups of held posts, pay from the cap of the day.
-    The day is the UTC day, which is also the day X counts in.
+    A poll was a first poll when its channel had no regular poll that worked before it. A poll
+    for a case is a first poll too, whenever it runs. Every other poll, and the deletion
+    service's look-ups of held posts, pay from the cap of the day. The day is the UTC day,
+    which is also the day X counts in.
     """
     day = utc_day(now)
     spent = conn.execute(
-        "SELECT coalesce(sum(f.cost) FILTER (WHERE f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
-        "       coalesce(sum(f.cost) FILTER (WHERE f.started_at > w.first_ok AND f.started_at >= %s), 0)"
+        "SELECT coalesce(sum(f.cost) FILTER (WHERE f.case_from IS NOT NULL"
+        "                                     OR f.started_at <= coalesce(w.first_ok, 'infinity')), 0) AS first,"
+        "       coalesce(sum(f.cost) FILTER (WHERE f.case_from IS NULL AND f.started_at > w.first_ok"
+        "                                     AND f.started_at >= %s), 0)"
         "       + (SELECT coalesce(sum(cost), 0) FROM x_lookup WHERE at >= %s) AS day"
         ' FROM "fetch" f JOIN channel c ON c.id = f.channel_id'
         ' LEFT JOIN (SELECT channel_id, min(started_at) AS first_ok FROM "fetch" WHERE status = %s'
-        "            GROUP BY channel_id) w USING (channel_id)"
+        "            AND case_from IS NULL GROUP BY channel_id) w USING (channel_id)"
         " WHERE c.connector = 'x'",
         (day, day, "ok"),
     ).fetchone()
@@ -285,6 +289,8 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
     first = for_a_case or channel["last_ok_at"] is None
     # A paid poll spends from its purse alone, from its first request to its write.
     purse = x_purses[first] if channel["connector"] == "x" else None
+    # How far back a first poll reaches. X has a reach of its own.
+    reach = settings.x_first_poll_days if channel["connector"] == "x" else settings.first_poll_days
     # A request may go only to the channel's own host and the connector's short list.
     hosts = {urlsplit(channel["address"]).hostname, *connector.HOSTS} - {None}
     asked = False
@@ -319,7 +325,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                 channel={**channel, "memory": {}} if for_a_case else channel,
                 settings=settings,
                 started=started,
-                since=case_from or started - timedelta(days=settings.first_poll_days),
+                since=case_from or started - timedelta(days=reach),
                 first=first,
                 key=os.environ.get(connector.KEY) if connector.KEY else None,
                 get=get,
@@ -328,6 +334,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                     for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
                 },
                 purse=purse,
+                until=window.end if for_a_case else None,
             )
             result = connector.poll(poll)
             if for_a_case:
@@ -428,7 +435,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
     in case_from, stops there: its row says what it was, and the channel is left as it
     was, with its failures in a row and its own problems.
     """
-    failures = channel["failures"] + 1 if result.failed else 0
+    failures = channel["failures"] + 1 if result.failed else channel["failures"] if result.untried else 0
     with conn.transaction():
         new = 0
         # In the order of their keys, so two polls that store the same new things at
@@ -482,13 +489,15 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
             " WHERE id = %s",
             (
                 started,
-                channel["last_ok_at"] if result.failed else started,
+                channel["last_ok_at"] if result.failed or result.untried else started,
                 failures,
                 Jsonb(_clean(channel["memory"] if result.memory is None else result.memory)),
                 channel["id"],
             ),
         )
-        if not result.failed:
+        if result.untried:
+            pass
+        elif not result.failed:
             problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
             problems.cleared(conn, problems.KEY_REFUSED, ended, connector=channel["connector"])
         elif failures >= settings.failures_before_problem:

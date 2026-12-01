@@ -1,16 +1,16 @@
 """The X connector, against made-up answers in the shape of the X API v2."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlencode
 
 import pytest
 
 from labrador.connectors import x
-from labrador.run import run
+from labrador.run import CantPoll, run
 from labrador.settings import Settings
-from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, keys, one, polls
+from tests.made_up import NOON, UTC, Clock, Net, add_case, add_channel, count, keys, one, polls
 
 API = "https://api.x.com/2"
 JSON = "application/json; charset=utf-8"
@@ -572,3 +572,201 @@ def test_a_run_of_chosen_channels_leaves_the_money_problems_as_they_are(db, dsn)
     run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), only=[feed])
 
     assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'x_daily_cap'")["cleared_at"] is None
+
+
+def snowflake(time):
+    """An id as X makes one, which carries the time it was made."""
+    return str((int(time.timestamp() * 1000) - 1288834974657) << 22)
+
+
+def test_an_edited_post_is_dated_by_when_it_was_first_published_not_by_its_edit(db, dsn):
+    # Seen on dev: X gives an edited post as its newest version. Its created_at is the edit's
+    # time, and its edit history names the post as first published, whose id carries that time.
+    first = snowflake(datetime(2026, 11, 27, 9, 30, 0, tzinfo=UTC))
+    edited = snowflake(datetime(2026, 11, 27, 9, 41, 12, tzinfo=UTC))
+    add_channel(db, "x", "LabOne")
+    net = Net()
+    lookup(net, "LabOne", LAB)
+    timeline(net, LAB, [[post(edited, "2026-11-27T09:41:12.000Z", "A post, fixed.", LAB["id"],
+                              edit_history_tweet_ids=[first, edited])]], **WEEK_BACK)
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON))
+
+    assert one(db, "SELECT published_at FROM item")["published_at"] == datetime(2026, 11, 27, 9, 30, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "settings, start",
+    [
+        # X's timeline gives only an account's newest posts, so a long first poll could not reach far.
+        ({"first_poll_days": 110}, "2026-11-22T12:00:00Z"),
+        ({"first_poll_days": 110, "x_first_poll_days": 3}, "2026-11-26T12:00:00Z"),
+    ],
+)
+def test_xs_first_poll_reaches_back_as_far_as_its_own_setting_and_not_the_others(db, dsn, settings, start):
+    add_channel(db, "x", "LabOne")
+    net = Net()
+    lookup(net, "LabOne", LAB)
+    timeline(net, LAB, [[post("1862000000000000400", "2026-11-28T10:00:00.000Z", "Model Seven is out.", LAB["id"])]],
+             start_time=start)
+
+    run(dsn, Settings(**{**X_ON.model_dump(), **settings}), transport=net.transport, clock=Clock(NOON))
+
+    assert keys(db) == ["x:post:1862000000000000400"]
+    assert polls(db) == [("ok", 1)]
+
+
+def test_what_a_poll_for_a_case_paid_counts_against_the_budget_for_first_polls_and_not_the_days_cap(db, dsn):
+    held = add_channel(db, "x", "LabOne")
+    add_channel(db, "x", "AdaExample")
+    yesterday = NOON - timedelta(days=1)
+    # LabOne's first poll worked yesterday, for $0.015. A poll for a case read it again an hour ago, for $0.040.
+    db.execute(
+        "UPDATE channel SET last_polled_at = %s, last_ok_at = %s, memory = %s WHERE id = %s",
+        (yesterday, yesterday, json.dumps({"user_id": LAB["id"], "last_post_id": "1862000000000000400"}), held),
+    )
+    db.execute(
+        'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, cost)'
+        " VALUES (%s, %s, %s, 'ok', 1, 0.015)",
+        (held, yesterday, yesterday),
+    )
+    db.execute(
+        'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, cost, case_from)'
+        " VALUES (%s, %s, %s, 'ok', 8, 0.040, %s)",
+        (held, NOON - timedelta(hours=1), NOON - timedelta(hours=1), datetime(2026, 10, 5, tzinfo=UTC)),
+    )
+    net = Net()
+    lookup(net, "AdaExample", ADA)
+    new = post("1862000000000000900", "2026-11-29T11:00:00.000Z", "A made-up talk.", LAB["id"])
+    timeline(net, LAB, [[new]], size=7, since_id="1862000000000000400")
+    budgets = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.06, "x_daily_cap_usd": 0.035})
+
+    run(dsn, budgets, transport=net.transport, clock=Clock(NOON))
+
+    # The day's cap is untouched by the poll for the case: LabOne's regular poll reads a page of seven.
+    assert "x:post:1862000000000000900" in keys(db)
+    # The budget for first polls has $0.005 left, too little for AdaExample's look-up and a page.
+    assert net.asked(lookup_address("AdaExample")) == 0
+
+
+# A made-up case: a week of October, to the US market's open.
+CASE_START, CASE_END = datetime(2026, 10, 5, tzinfo=UTC), datetime(2026, 10, 12, 14, 30, tzinfo=UTC)
+
+
+def search_address(size=100, token=None):
+    """One page of X's full-archive search for LabOne's posts in the case's window. X's end is
+    exclusive, so it is a second after the window's end."""
+    address = (
+        f"{API}/tweets/search/all?query=from:LabOne%20-is:retweet%20-is:reply"
+        f"&start_time=2026-10-05T00:00:00Z&end_time=2026-10-12T14:30:01Z&max_results={size}&tweet.fields={POST_FIELDS}"
+    )
+    return address + (f"&next_token={token}" if token else "")
+
+
+def search(net, pages, size=100):
+    """X's answers to the search, a page at a time, newest first. Each page but the last points to the next."""
+    for n, posts in enumerate(pages):
+        meta = {"result_count": len(posts)}
+        if posts:
+            meta |= {"newest_id": posts[0]["id"], "oldest_id": posts[-1]["id"]}
+        if n + 1 < len(pages):
+            meta["next_token"] = f"search{n + 2}token"
+        put(net, search_address(size, f"search{n + 1}token" if n else None), {"data": posts, "meta": meta} if posts else {"meta": meta})
+
+
+def quoting(post_id, created_at, text, **more):
+    """A quote post of LabOne's, the form most posts of a person's week took in the real search."""
+    return post(post_id, created_at, text, LAB["id"], referenced_tweets=[{"type": "quoted", "id": "2110400000000000001"}], **more)
+
+
+def test_a_poll_for_a_case_reads_x_by_full_archive_search_and_takes_only_what_lies_inside_its_window(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    remembered = {"user_id": LAB["id"], "last_post_id": "1862000000000000400"}
+    db.execute("UPDATE channel SET last_polled_at = %s, last_ok_at = %s, memory = %s WHERE id = %s",
+               (NOON, NOON, json.dumps(remembered), channel))
+    add_case(db, 1, CASE_START, CASE_END, (channel, None))
+    long_text = "A slower pace is the safer path. " + "A made-up sentence of a long post. " * 8
+    # A post in the second after the window's end comes with X's exclusive end, and is left out.
+    after = quoting("2111000000000000900", "2026-10-12T14:30:00.500Z", "One more thought.")
+    at_end = quoting("2111000000000000800", "2026-10-12T14:30:00.000Z", "Right at the open.")
+    agrees = quoting("2110500000000000300", "2026-10-10T09:15:20.000Z", "Lab One is right https://t.co/madeup3",
+                     lang="art")
+    own = post("2110500000000000400", "2026-10-10T11:40:05.000Z", "A slower pace is the safer path…", LAB["id"],
+               note_tweet={"text": long_text})
+    first = quoting("2110000000000000100", "2026-10-05T00:00:00.000Z", "A start of the week.")
+    search(net := Net(), [[after, at_end, agrees], [own, first]])
+
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), case=1)
+
+    assert keys(db) == [
+        "x:post:2110000000000000100",
+        "x:post:2110500000000000300",
+        "x:post:2110500000000000400",
+        "x:post:2111000000000000800",
+    ]
+    assert items(db)["x:post:2110500000000000400"]["text"] == long_text
+    # Only the search was asked, a page at a time. The account's id is not looked up.
+    assert net.requests == [search_address(), search_address(token="search2token")]
+    row = one(db, 'SELECT status, new_items, cost, case_from FROM "fetch"')
+    assert row == {"status": "ok", "new_items": 4, "cost": Decimal("0.025"), "case_from": CASE_START}
+    assert {s["first_poll"] for s in db.execute("SELECT first_poll FROM sighting")} == {True}
+    # The channel is as its regular polls left it.
+    left = one(db, "SELECT last_polled_at, memory FROM channel")
+    assert left == {"last_polled_at": NOON, "memory": remembered}
+    assert count(db, "problem") == 0
+
+
+def found_on_x(db, channel):
+    """The channel's first poll found its account, so the deletion service watches its posts."""
+    db.execute("UPDATE channel SET last_polled_at = %s, last_ok_at = %s, memory = %s WHERE id = %s",
+               (NOON, NOON, json.dumps({"user_id": LAB["id"]}), channel))
+
+
+def test_a_poll_for_a_case_leaves_alone_an_x_channel_whose_account_no_poll_has_found_yet(db, dsn):
+    # The deletion service subscribes by the account's id, which the first poll finds. Posts stored
+    # before it would go unwatched, and X's terms want a deleted post gone within a day.
+    channel = add_channel(db, "x", "LabOne")
+    add_case(db, 1, CASE_START, CASE_END, (channel, None))
+    net = Net()
+
+    with pytest.raises(CantPoll, match="no channel that a poll for a case can read"):
+        run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), case=1)
+    assert net.requests == []
+
+    found_on_x(db, channel)
+    search(net, [[quoting("2110500000000000300", "2026-10-10T09:15:20.000Z", "Lab One is right.")]])
+    run(dsn, X_ON, transport=net.transport, clock=Clock(NOON), case=1)
+    assert keys(db) == ["x:post:2110500000000000300"]
+
+
+def test_a_poll_for_a_case_on_x_stops_when_the_money_for_first_polls_runs_out_and_keeps_what_it_read(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    add_case(db, 1, CASE_START, CASE_END, (channel, None))
+    # $0.10 pays for one page of 20 posts. Then not even X's least page of a search, 10 posts, is left.
+    budget = X_ON.model_copy(update={"x_first_poll_budget_usd": 0.10})
+    twenty = [quoting(f"21105500000000001{n:02}", f"2026-10-11T{n:02}:00:00.000Z", f"Post {n}.") for n in range(20, 0, -1)]
+    search(net := Net(), [twenty, [quoting("2110200000000000100", "2026-10-08T08:00:00.000Z", "Older.")]], size=20)
+
+    run(dsn, budget, transport=net.transport, clock=Clock(NOON), case=1)
+
+    assert count(db, "item") == 20
+    assert net.requests == [search_address(size=20)]
+    row = one(db, 'SELECT status, cost, error FROM "fetch"')
+    assert (row["status"], row["cost"]) == ("ok", Decimal("0.10"))
+    # Its row says that it was cut short, so the case's missing posts have a reason.
+    assert row["error"] == "The money for first polls ran out after 20 posts. What was read is kept."
+    # A poll for a case opens no problem, also when the money runs out.
+    assert count(db, "problem") == 0
+
+    # With $0.045 left, which can't pay for 10 posts, a second poll for the case asks nothing.
+    run(dsn, budget.model_copy(update={"x_first_poll_budget_usd": 0.145}), transport=net.transport,
+        clock=Clock(NOON), case=1)
+    assert net.requests == [search_address(size=20)]
+    assert count(db, "fetch") == 1
+
+
+def test_a_time_goes_to_x_in_utc_whatever_zone_it_was_read_in():
+    # A database session in another zone gives a case's start in that zone. X reads the Z as UTC.
+    two_ahead = timezone(timedelta(hours=2))
+    assert x.iso(datetime(2026, 10, 5, 2, 0, tzinfo=two_ahead)) == "2026-10-05T00:00:00Z"

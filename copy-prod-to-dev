@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Copies prod's data into dev, so dev has real data and nothing is paid for twice. It replaces
+# everything in dev's database. Prod is read and not changed. Ask before running it.
+#   copy-prod-to-dev --yes
+set -euo pipefail
+cd "$(dirname "$0")"
+if [ "${1:-}" != "--yes" ]; then
+    echo "This replaces all of dev's data with prod's. Run it as: copy-prod-to-dev --yes" >&2
+    exit 2
+fi
+bucket=$(infra/tf prod output -raw bucket)
+# The copy holds posts on X, which must leave every store within a day of being deleted on X. So it
+# goes as soon as dev has read it, and the bucket's own rule removes it if this stops before.
+trap 'AWS_PROFILE=${AWS_PROFILE:-labrador} aws s3 rm --only-show-errors "s3://$bucket/copy/prod.dump"' EXIT
+deploy/remote prod deploy/dump-on-server.sh "$bucket"
+deploy/remote dev deploy/restore-on-server.sh "$bucket"

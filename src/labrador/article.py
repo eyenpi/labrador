@@ -2,11 +2,12 @@
 
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 import trafilatura
 
+from labrador.clock import waited
 from labrador.http import Failed, HostLeft, Skipped
 from labrador.poll import Found, Poll, Result
 
@@ -176,7 +177,9 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
     can't be had: at once when it was skipped, and after the tries when it failed.
     what names the things in the poll's error.
 
-    The channel remembers the things that failed or wait, with a count for each. With
+    The channel remembers the things that failed or wait, with a count for each and the time
+    of the last try. A thing that failed is tried again at most once in article_try_every_hours,
+    however often its channel is read, so its tries are not used up in a few hours. With
     remember(thing) and recall(kept), it also keeps what it takes to read the thing later,
     so a thing that waits is still found when the listing has stopped listing it.
     """
@@ -191,7 +194,22 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
     failed = {key: before for key, before in memory.items() if key in new}
 
     def waits(one, tries: int, first_poll: bool) -> dict:
-        return {"tries": tries, "first_poll": first_poll, **({"kept": remember(one)} if remember else {})}
+        return {
+            "tries": tries,
+            "first_poll": first_poll,
+            # What a 429 cut off used up no try, and is read at the next poll.
+            **({"tried_at": poll.started.isoformat()} if tries else {}),
+            **({"kept": remember(one)} if remember else {}),
+        }
+
+    def its_day_has_come(before: dict) -> bool:
+        tried = before.get("tried_at")
+        return not tried or waited(
+            datetime.fromisoformat(tried),
+            poll.started,
+            timedelta(hours=poll.settings.article_try_every_hours),
+            poll.settings.run_every_hours,
+        )
 
     result = Result(
         seen=sorted(known),
@@ -199,9 +217,13 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         # stored meanwhile, still counts as found on the first poll.
         seen_on_first_poll=[key for key in known if memory.get(key, {}).get("first_poll")],
     )
-    worked, failures, left = 0, [], None
+    worked, failures, left, waiting = 0, [], None, 0
     for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
+        if not its_day_has_come(before):
+            # It waits as it is, and neither works nor fails in this poll.
+            waiting += 1
+            continue
         try:
             found = read(key, one)
             worked += 1
@@ -236,6 +258,15 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         found.first_poll = before["first_poll"]
         result.found.append(found)
     notes = [left] if left else []
+    if waiting:
+        notes.append(
+            f"1 {what.removesuffix('s')} waits for its next try"
+            if waiting == 1
+            else f"{waiting} {what} wait for their next try"
+        )
+    # A poll whose things all wait for their next try shows neither that the channel works nor
+    # that it fails, so the channel's count of failures stays as it was.
+    result.untried = bool(waiting) and not worked and not failures and left is None
     if failures:
         # A thing that failed counts against the channel only when every one failed.
         # What a 429 cut off did not fail, so then not every one did.

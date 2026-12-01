@@ -106,3 +106,15 @@ variable "command_output_days" {
   type        = number
   default     = 7
 }
+
+variable "copy_to" {
+  description = "The environment copy-prod-to-dev fills from this one. Its server may read the copy of this database. Empty for none"
+  type        = string
+  default     = ""
+}
+
+variable "copy_days" {
+  description = "How many days a copy of the database for the other environment stays in the bucket"
+  type        = number
+  default     = 1
+}

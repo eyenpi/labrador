@@ -1,16 +1,21 @@
 # Prod. A setting that is not here has the default in src/labrador/settings.py.
 
-# Far enough back to hold the known events and the cases.
-first_poll_days = 100
+# Far enough back to hold the known events and the cases from a first poll on any day to the deadline.
+first_poll_days = 110
+# X's timeline gives only an account's newest posts. Older posts a case needs come by a poll for the case.
+x_first_poll_days = 7
 
-# X stays off until Ali gives prod's budgets for it.
-connectors_on = ["web", "page", "openalex", "github", "huggingface"]
+# X is on, within the budgets Ali gave on 1 December 2026: $4 for first polls and polls for
+# cases, and $1 for each UTC day after them.
+connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
+x_first_poll_budget_usd = 4
+x_daily_cap_usd = 1
 
 # The filter of step 2 stays off on prod until Ali turns it on.
 filter_on = false
 
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time
-# is then exact to the hour.
+# is then exact to the hour. An article that fails is tried again a day later, so it is late.
 web = 0.041666666666666664
 page = 0.041666666666666664

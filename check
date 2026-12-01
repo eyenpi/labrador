@@ -2,10 +2,11 @@
 # check: pass or fail, with an exit code.
 #   check        runs the code tests against a throwaway PostgreSQL in Docker
 #   check dev    reads the dev environment and changes nothing in it
-# check dev fails when dev does not run the commit that was pushed to main, when no run
-# started by the timer has finished within the late-run limit, when a channel that is
-# on has never been polled, or when items have waited for the filter longer than that limit
-# and Jev has answered none within it. It prints the open problems.
+#   check prod   the same for prod
+# check dev and check prod fail when the environment does not run the commit that was pushed
+# to main (dev) or shipped (prod), when no run started by the timer has finished within the
+# late-run limit, when a channel that is on has never been polled, or when items have waited for
+# the filter longer than that limit and Jev has answered none within it. They print the open problems.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,8 +17,15 @@ case "${1:-}" in
         pushed=${LABRADOR_EXPECT:-$(git ls-remote origin refs/heads/main | cut -f1)}
         exec deploy/remote dev deploy/check-on-server.sh "$pushed"
         ;;
+    prod)
+        # The commit that was shipped: the last ship that worked on GitHub is named after it.
+        shipped=$(gh run list --workflow ship.yml --status success --limit 1 --json displayTitle \
+            --jq '.[0].displayTitle // empty' | cut -d' ' -f2)
+        [ -n "$shipped" ] || { echo "check prod: nothing has been shipped yet" >&2; exit 1; }
+        exec deploy/remote prod deploy/check-on-server.sh "$shipped"
+        ;;
     *)
-        echo "usage: check [dev]" >&2
+        echo "usage: check [dev|prod]" >&2
         exit 2
         ;;
 esac
