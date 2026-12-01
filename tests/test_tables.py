@@ -98,11 +98,15 @@ def test_a_problem_can_open_again_after_it_cleared(db):
 # Going back is shipping the version before again, and the database changes only go forward. So
 # a migration may not take away what the version before it reads, nor refuse what it writes.
 # This reads the SQL of each change. It does not run the version before on the new tables.
-DROPS_A_THING = re.compile(r"DROP (TABLE|VIEW|MATERIALIZED VIEW|TYPE|SCHEMA|FUNCTION|SEQUENCE)\b", re.IGNORECASE)
-ALTERS_A_TABLE = re.compile(r"ALTER TABLE (IF EXISTS )?(ONLY )?\S+ (.*)", re.IGNORECASE | re.DOTALL)
+# A unique index or a constraint dropped can break what the version before relies on, such as an
+# ON CONFLICT, so those count too.
+DROPS_A_THING = re.compile(
+    r"\bDROP (TABLE|VIEW|MATERIALIZED VIEW|TYPE|SCHEMA|FUNCTION|SEQUENCE|INDEX)\b", re.IGNORECASE
+)
+ALTERS_A_TABLE = re.compile(r"\bALTER TABLE (IF EXISTS )?(ONLY )?\S+ (.*)", re.IGNORECASE | re.DOTALL)
 UNSAFE_ACTIONS = re.compile(
-    # A column dropped. A constraint dropped only lets more through.
-    r"^DROP (?!CONSTRAINT\b)"
+    # A column or a constraint dropped.
+    r"^DROP "
     # A column's type changed, made NOT NULL, or left without the default the version before relies on.
     r"|^ALTER .*\b(TYPE|SET NOT NULL|DROP DEFAULT)\b"
     # A new rule can refuse a row the version before writes.
@@ -128,12 +132,13 @@ def actions(text: str) -> list[str]:
 
 def takes_away(sql: str) -> list[str]:
     # Comments say what a file does, and may name what it must not do.
-    code = re.sub(r"--[^\n]*", "", sql)
+    code = re.sub(r"--[^\n]*|/\*.*?\*/", "", sql, flags=re.DOTALL)
     found = []
+    # A statement inside a block such as DO $$ ... $$ is read as one of its own.
     for statement in (" ".join(one.split()) for one in code.split(";")):
-        if DROPS_A_THING.match(statement) or re.search(r"\bRENAME\b", statement, re.IGNORECASE):
+        if DROPS_A_THING.search(statement) or re.search(r"\bRENAME\b", statement, re.IGNORECASE):
             found.append(statement)
-        elif altered := ALTERS_A_TABLE.match(statement):
+        elif altered := ALTERS_A_TABLE.search(statement):
             found += [action for action in actions(altered.group(3)) if UNSAFE_ACTIONS.search(action)]
     return found
 
@@ -162,6 +167,11 @@ def test_no_migration_takes_away_what_the_version_before_it_reads_or_refuses_wha
         "ALTER TABLE item ADD COLUMN lang text, ADD COLUMN size int NOT NULL;",
         "ALTER TABLE item ADD CONSTRAINT short CHECK (length(title) < 80);",
         "ALTER TABLE item ALTER COLUMN title DROP DEFAULT;",
+        "/* made up */ ALTER TABLE item DROP COLUMN title;",
+        "DO $$ BEGIN ALTER TABLE item DROP COLUMN title; END $$;",
+        # The version before relies on a unique index for ON CONFLICT, and on its constraints.
+        "DROP INDEX problem_one_open;",
+        "ALTER TABLE item DROP CONSTRAINT item_key_key;",
     ],
 )
 def test_a_change_the_version_before_could_not_run_on_is_seen(sql):
@@ -177,7 +187,6 @@ def test_a_change_the_version_before_could_not_run_on_is_seen(sql):
         "-- Never DROP TABLE item here.\nCREATE INDEX ON item (published_at);",
         "ALTER TABLE item ADD COLUMN price numeric(10,2), ADD COLUMN size int NOT NULL DEFAULT 0;",
         "ALTER TABLE item ALTER COLUMN title DROP NOT NULL;",
-        "DROP INDEX item_old_idx;",
     ],
 )
 def test_a_change_the_version_before_still_runs_on_passes(sql):

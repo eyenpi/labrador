@@ -40,6 +40,9 @@ class Result:
     seen_on_first_poll: list[str] = field(default_factory=list)
     # A failed poll counts against its channel. It may still have found things.
     failed: bool = False
+    # The poll tried nothing that shows whether the channel works, since all it had waits for a
+    # later try. The channel's count of failures, and its problems, stay as they were.
+    untried: bool = False
     error: str | None = None
     # A page that loaded and gave the parser nothing, kept for inspection.
     kept_page: bytes | None = None

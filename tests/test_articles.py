@@ -394,8 +394,9 @@ def test_an_article_that_failed_is_tried_again_once_a_day_however_often_its_chan
     # The first try, a day later the second, and nothing in between.
     assert net.asked(POST) == 2
     assert keys(db) == [FINE]
-    # An article that waits for its day neither works nor fails, and the channel is fine.
-    assert one(db, "SELECT failures FROM channel")["failures"] == 0
+    # An article that waits for its day neither works nor fails. The second try failed, and it was
+    # all that poll tried, so it counts once against the channel, too few for a problem.
+    assert one(db, "SELECT failures FROM channel")["failures"] == 1
     assert count(db, "problem") == 0
 
     hour(48)
@@ -427,3 +428,23 @@ def test_an_article_that_a_429_cut_off_is_read_at_the_next_poll_and_not_a_day_la
     clock.forward(hours=1)
     run(dsn, HOURLY, transport=net.transport, clock=clock)
     assert keys(db) == [FINE, POST]
+
+
+def test_a_channel_whose_articles_all_fail_opens_its_problem_though_they_wait_a_day_between_tries(db, dsn):
+    # Read every hour, the polls between two tries try nothing. They must not count as polls that
+    # worked, or the count of failures would start again each hour and no problem would ever open.
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    lab(net, post(net, "/news/new-model"))
+    net.put(POST, status=500)
+
+    for n in range(49):
+        clock.time = NOON + timedelta(hours=n, seconds=9 if n % 2 else 2)
+        run(dsn, HOURLY, transport=net.transport, clock=clock)
+
+    assert net.asked(POST) == 3
+    problem = one(db, "SELECT kind, times, cleared_at FROM problem")
+    assert (problem["kind"], problem["times"], problem["cleared_at"]) == ("channel_failing", 3, None)
+    # A poll between two tries says what waits.
+    between = one(db, 'SELECT status, error FROM "fetch" ORDER BY id OFFSET 1 LIMIT 1')
+    assert between["status"] == "ok" and "1 article waits for its next try" in between["error"]

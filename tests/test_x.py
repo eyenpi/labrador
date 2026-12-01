@@ -752,7 +752,10 @@ def test_a_poll_for_a_case_on_x_stops_when_the_money_for_first_polls_runs_out_an
 
     assert count(db, "item") == 20
     assert net.requests == [search_address(size=20)]
-    assert one(db, 'SELECT status, cost FROM "fetch"') == {"status": "ok", "cost": Decimal("0.10")}
+    row = one(db, 'SELECT status, cost, error FROM "fetch"')
+    assert (row["status"], row["cost"]) == ("ok", Decimal("0.10"))
+    # Its row says that it was cut short, so the case's missing posts have a reason.
+    assert row["error"] == "The money for first polls ran out after 20 posts. What was read is kept."
     # A poll for a case opens no problem, also when the money runs out.
     assert count(db, "problem") == 0
 

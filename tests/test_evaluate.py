@@ -796,3 +796,27 @@ def test_a_known_post_on_x_that_is_missed_is_judged_by_how_far_xs_own_first_poll
         " Inside the first-poll window, which reaches back to 2026-08-09 from the first poll made here."
         " Older than X's first poll, which reaches back to 2026-11-21 from the first poll of X made here.",
     ]
+
+
+def test_an_article_stored_a_day_after_it_failed_is_not_counted_as_a_second_find(db, dsn):
+    # Read every hour, an article that fails is tried again a day later. The polls between say it waits.
+    add_web_channel(db, FEED)
+    net, clock = Net(), Clock(NOON)
+    fine = post(net, "/news/fine", "A fine post", "Sat, 28 Nov 2026 09:00:00 GMT")
+    lab(net, fine)
+    hourly = Settings(retry_waits_seconds=[], read_every_days=ReadEvery(web=1 / 24))
+    run(dsn, hourly, transport=net.transport, clock=clock)
+    office = post(net, "/news/office", "Lab One opens an office", "Sun, 29 Nov 2026 12:30:00 GMT")
+    net.put("https://lab.example/news/office", status=500)
+    lab(net, office, fine)
+    for _ in range(24):
+        clock.forward(hours=1)
+        run(dsn, hourly, transport=net.transport, clock=clock)
+    post(net, "/news/office", "Lab One opens an office", "Sun, 29 Nov 2026 12:30:00 GMT")
+    clock.forward(hours=1)
+    run(dsn, hourly, transport=net.transport, clock=clock)
+    assert count(db, "item") == 2
+
+    lines = section(report(dsn, hourly, clock=clock, transport=net.transport), "Items added by a second poll")
+    assert lines[0] == "Items added by a second poll of the same window: 0"
+    assert any("news/office" in line and "Its note: 1 article waits for its next try" in line for line in lines)

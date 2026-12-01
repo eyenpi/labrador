@@ -435,7 +435,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
     in case_from, stops there: its row says what it was, and the channel is left as it
     was, with its failures in a row and its own problems.
     """
-    failures = channel["failures"] + 1 if result.failed else 0
+    failures = channel["failures"] + 1 if result.failed else channel["failures"] if result.untried else 0
     with conn.transaction():
         new = 0
         # In the order of their keys, so two polls that store the same new things at
@@ -489,13 +489,15 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
             " WHERE id = %s",
             (
                 started,
-                channel["last_ok_at"] if result.failed else started,
+                channel["last_ok_at"] if result.failed or result.untried else started,
                 failures,
                 Jsonb(_clean(channel["memory"] if result.memory is None else result.memory)),
                 channel["id"],
             ),
         )
-        if not result.failed:
+        if result.untried:
+            pass
+        elif not result.failed:
             problems.cleared(conn, problems.CHANNEL_FAILING, ended, channel_id=channel["id"])
             problems.cleared(conn, problems.KEY_REFUSED, ended, connector=channel["connector"])
         elif failures >= settings.failures_before_problem:

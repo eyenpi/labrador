@@ -217,11 +217,12 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         # stored meanwhile, still counts as found on the first poll.
         seen_on_first_poll=[key for key in known if memory.get(key, {}).get("first_poll")],
     )
-    worked, failures, left = 0, [], None
+    worked, failures, left, waiting = 0, [], None, 0
     for position, (key, one) in enumerate(new.items()):
         before = failed.get(key) or {"tries": 0, "first_poll": poll.first}
         if not its_day_has_come(before):
             # It waits as it is, and neither works nor fails in this poll.
+            waiting += 1
             continue
         try:
             found = read(key, one)
@@ -257,6 +258,15 @@ def read_each(poll: Poll, listed: dict, read, without, what: str, remember=None,
         found.first_poll = before["first_poll"]
         result.found.append(found)
     notes = [left] if left else []
+    if waiting:
+        notes.append(
+            f"1 {what.removesuffix('s')} waits for its next try"
+            if waiting == 1
+            else f"{waiting} {what} wait for their next try"
+        )
+    # A poll whose things all wait for their next try shows neither that the channel works nor
+    # that it fails, so the channel's count of failures stays as it was.
+    result.untried = bool(waiting) and not worked and not failures and left is None
     if failures:
         # A thing that failed counts against the channel only when every one failed.
         # What a 429 cut off did not fail, so then not every one did.

@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 commit=${1:-}
 if [ -z "$commit" ]; then
     # The first line of status is "labrador <commit>".
-    commit=$(./lab dev status | head -1 | cut -d' ' -f2)
+    commit=$(./lab dev status | sed -n 1p | cut -d' ' -f2)
 fi
 if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
     echo "ship: '$commit' is not a whole commit, 40 characters" >&2

@@ -21,7 +21,7 @@ dump=$(mktemp -p /var/tmp labrador-copy.XXXXXX)
 trap 'rm -f "$dump"' EXIT
 aws s3 cp --region "$REGION" --only-show-errors "s3://$bucket/copy/prod.dump" "$dump"
 docker run --rm --log-driver none --volume "$dump:/copy.dump:ro" postgres:17-alpine \
-    pg_restore --list /copy.dump >/dev/null
+    pg_restore --file /dev/null /copy.dump
 
 # Nothing may use the database while its data is replaced: no run, no status page, no deletion
 # service. They start again however this ends, and the timer starts a run on dev's version at once.
@@ -34,14 +34,8 @@ again() {
     rm -f "$dump"
 }
 trap again EXIT
-systemctl stop labrador-fetch.timer labrador-status.service labrador-deletions.service
-# A run that is going is waited for. A oneshot service is activating while it runs.
-while :; do
-    case $(systemctl show --property=ActiveState --value labrador-fetch.service) in
-        inactive | failed) break ;;
-        *) sleep 5 ;;
-    esac
-done
+# A run that is going is stopped too. A run stopped in the middle loses nothing.
+systemctl stop labrador-fetch.timer labrador-fetch.service labrador-status.service labrador-deletions.service
 
 # The tables are dropped whole and made again from the copy, so a table that only dev's newer
 # version has is made again, empty, by its migration below.
