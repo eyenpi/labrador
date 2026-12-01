@@ -653,12 +653,12 @@ def test_what_a_poll_for_a_case_paid_counts_against_the_budget_for_first_polls_a
 CASE_START, CASE_END = datetime(2026, 10, 5, tzinfo=UTC), datetime(2026, 10, 12, 14, 30, tzinfo=UTC)
 
 
-def search_address(size=100, token=None):
+def search_address(size=100, token=None, end="2026-10-12T14:30:01Z"):
     """One page of X's full-archive search for LabOne's posts in the case's window. X's end is
     exclusive, so it is a second after the window's end."""
     address = (
         f"{API}/tweets/search/all?query=from:LabOne%20-is:retweet%20-is:reply"
-        f"&start_time=2026-10-05T00:00:00Z&end_time=2026-10-12T14:30:01Z&max_results={size}&tweet.fields={POST_FIELDS}"
+        f"&start_time=2026-10-05T00:00:00Z&end_time={end}&max_results={size}&tweet.fields={POST_FIELDS}"
     )
     return address + (f"&next_token={token}" if token else "")
 
@@ -764,6 +764,47 @@ def test_a_poll_for_a_case_on_x_stops_when_the_money_for_first_polls_runs_out_an
         clock=Clock(NOON), case=1)
     assert net.requests == [search_address(size=20)]
     assert count(db, "fetch") == 1
+
+
+def test_in_cases_mode_a_pair_on_x_that_the_money_cut_short_goes_on_from_where_it_stopped(db, dsn):
+    channel = add_channel(db, "x", "LabOne")
+    found_on_x(db, channel)
+    add_case(db, 1, CASE_START, CASE_END, (channel, None))
+    # $0.10 pays for one page of 20 posts, the newest of the window. Then nothing is left.
+    budget = X_ON.model_copy(update={"run_polls": "cases", "x_first_poll_budget_usd": 0.10})
+    twenty = [quoting(f"21105500000000001{n:02}", f"2026-10-11T{n:02}:00:00.000Z", f"Post {n}.") for n in range(20, 0, -1)]
+    older = quoting("2110200000000000100", "2026-10-08T08:00:00.000Z", "Older.")
+    search(net := Net(), [twenty, [older]], size=20)
+    clock = Clock(NOON)
+
+    run(dsn, budget, transport=net.transport, clock=clock, started_by="timer")
+
+    # Its row says it read back from the window's end to the oldest post it reached.
+    row = one(db, 'SELECT case_id, case_from, case_until FROM "fetch"')
+    assert row == {"case_id": 1, "case_from": datetime(2026, 10, 11, 1, tzinfo=UTC), "case_until": CASE_END}
+    assert count(db, "item") == 20
+    # The timer's run says the budget for first polls ran out, so a person can raise it.
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'x_first_poll_budget'")["cleared_at"] is None
+
+    # With no money left, the next run asks nothing and writes no poll.
+    clock.forward(hours=1)
+    run(dsn, budget, transport=net.transport, clock=clock, started_by="timer")
+    assert (len(net.requests), count(db, "fetch")) == (1, 1)
+
+    # With the budget raised, the next run reads the rest: from the window's start to the oldest post it read.
+    rest = search_address(size=100, end="2026-10-11T01:00:01Z")
+    put(net, rest, {"data": [twenty[-1], older], "meta": {"result_count": 2}})
+    raised = budget.model_copy(update={"x_first_poll_budget_usd": 1})
+    clock.forward(hours=1)
+    run(dsn, raised, transport=net.transport, clock=clock, started_by="timer")
+    assert net.requests[1:] == [rest]
+    assert count(db, "item") == 21
+    assert one(db, "SELECT cleared_at FROM problem WHERE kind = 'x_first_poll_budget'")["cleared_at"] == clock.now()
+
+    # The pair is done, and the next run asks X nothing.
+    clock.forward(hours=1)
+    run(dsn, raised, transport=net.transport, clock=clock, started_by="timer")
+    assert len(net.requests) == 2
 
 
 def test_a_time_goes_to_x_in_utc_whatever_zone_it_was_read_in():

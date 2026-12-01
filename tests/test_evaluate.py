@@ -635,6 +635,12 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
         "    2026-11-13 09:00 UTC. Lab One opens an office",
         "      Held, with 13 characters of text. Its time is 2026-11-13 09:00 UTC, its published time. Inside the window.",
         "  Items in the window: 6.",
+        "  Events on a source we follow, held: 2 of 3.",
+        # No poll for the case has read its channels yet.
+        "  Pairs of the case and a channel, read over its whole window: 0 of 3.",
+        "    web https://lab.example/sitemap.xml: waiting, not polled yet.",
+        "    web https://lab.example/feed.xml: waiting, not polled yet.",
+        "    x LabOne: can't, it is paused.",
         "  Can run: yes.",
     ]
     assert blocks[2] == [
@@ -645,6 +651,8 @@ def test_one_block_for_each_case_says_what_we_hold_of_its_events_and_whether_it_
         "    2026-11-19. Check Co announces a model. Not on a channel we follow",
         "      No channel.",
         "  Items in the window: 0.",
+        "  Events on a source we follow, held: 0 of 0.",
+        "  Pairs of the case and a channel, read over its whole window: 0 of 0.",
         "  Can run: no. It has no channel.",
     ]
 
@@ -696,6 +704,11 @@ def test_a_case_cant_run_while_an_event_on_our_channels_is_not_held_has_no_text_
         "    2026-11-12. A post on X",
         "      Not held. Its channel, x LabOne, reads x, which is switched off in the settings.",
         "  Items in the window: 3.",
+        "  Events on a source we follow, held: 0 of 7.",
+        "  Pairs of the case and a channel, read over its whole window: 0 of 3.",
+        "    web https://lab.example/feed.xml: waiting, not polled yet.",
+        "    web https://lab.example/sitemap.xml: waiting, not polled yet.",
+        "    x LabOne: can't, it reads x, which is switched off in the settings.",
         "  Can run: no. 6 of its 6 events on channels that are on are not ready.",
     ]
 
@@ -720,7 +733,14 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
     cases(dsn, seed_folder)
     # The first poll reached back 90 days, which is not as far as the summer.
     before = case_blocks(report(dsn, ONE_TRY, clock=clock, transport=net.transport))[3]
-    assert before[-3:] == ["      Not held.", "  Items in the window: 0.", "  Can run: no. 1 of its 1 event on channels that are on is not ready."]
+    assert before[-6:] == [
+        "      Not held.",
+        "  Items in the window: 0.",
+        "  Events on a source we follow, held: 0 of 1.",
+        "  Pairs of the case and a channel, read over its whole window: 0 of 1.",
+        "    web https://lab.example/feed.xml: waiting, not polled yet.",
+        "  Can run: no. 1 of its 1 event on channels that are on is not ready.",
+    ]
 
     clock.forward(hours=1)
     run(dsn, ONE_TRY, transport=net.transport, clock=clock, case=3)
@@ -733,11 +753,18 @@ def test_a_poll_for_a_case_brings_its_event_and_the_block_then_says_the_case_can
     text = report(dsn, ONE_TRY, clock=clock, transport=net.transport)
 
     block = case_blocks(text)[3]
-    assert block[-4] == "    2026-08-01 09:00 UTC. Lab One's post of the summer"
-    assert block[-3].startswith("      Held, with ") and block[-3].endswith(
+    assert block[-7] == "    2026-08-01 09:00 UTC. Lab One's post of the summer"
+    assert block[-6].startswith("      Held, with ") and block[-6].endswith(
         " characters of text. Its time is 2026-08-01 09:00 UTC, its published time. Inside the window."
     )
-    assert block[-2:] == ["  Items in the window: 1.", "  Can run: yes."]
+    # The pair is done by the poll that worked. The one that failed after it takes nothing away.
+    assert block[-5:] == [
+        "  Items in the window: 1.",
+        "  Events on a source we follow, held: 1 of 1.",
+        "  Pairs of the case and a channel, read over its whole window: 1 of 1.",
+        "    web https://lab.example/feed.xml: done.",
+        "  Can run: yes.",
+    ]
     # The one regular poll worked. The polls for the case are not counted with it.
     assert "  web: 0 of 1 (0.0%)" in section(text, "Polls that failed")
     assert "  Channels that are on: 1. With no poll that worked yet: 0. With no second poll that worked yet: 1." in section(
@@ -766,6 +793,9 @@ def test_the_time_a_case_gives_by_hand_counts_however_by_hand_is_written(db, dsn
         "    2026-11-14 16:20 UTC. An essay",
         "      Held, with 13 characters of text. Its time is 2026-11-14 16:20 UTC, given by the case. Inside the window.",
         "  Items in the window: 1.",
+        "  Events on a source we follow, held: 1 of 1.",
+        "  Pairs of the case and a channel, read over its whole window: 0 of 1.",
+        "    web https://lab.example/feed.xml: waiting, not polled yet.",
         "  Can run: yes.",
     ]
 
@@ -823,13 +853,14 @@ def test_an_article_stored_a_day_after_it_failed_is_not_counted_as_a_second_find
     assert any("news/office" in line and "Its note: 1 article waits for its next try" in line for line in lines)
 
 
-CANONICAL_KNOWN = """list,event,title,date,primary_address,other_addresses
-investment,1,Lab One opens an office,2026-11-13,https://lab.example/news/office,
-investment,2,Lab One hires,2026-11-02,https://lab.example/news/hires,
-investment,3,Lab One's old prize,2026-07-01,https://lab.example/news/prize,
-investment,4,A made-up report,2026-11-20,https://news.example/report,
-investment,5,Lab One posts a note,2026-11-14,https://lab.example/news/note,
-engineering,E1,Lab One ships a tool,,,
+CANONICAL_KNOWN = """list,event,title,date,primary_address,other_addresses,out_of_reach
+investment,1,Lab One opens an office,2026-11-13,https://lab.example/news/office,,
+investment,2,Lab One hires,2026-11-02,https://lab.example/news/hires,,
+investment,3,Lab One's old prize,2026-07-01,https://lab.example/news/prize,,
+investment,4,A made-up report,2026-11-20,https://news.example/report,,
+investment,5,Lab One posts a note,2026-11-14,https://lab.example/news/note,,
+investment,6,A paper of a broad institute,2026-11-10,https://lab.example/research/broad,,"OpenAlex files it only under a made-up broad institute, which the register leaves out as too broad"
+engineering,E1,Lab One ships a tool,,,,
 """
 
 
@@ -855,6 +886,12 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
     top = report(dsn, Settings(), clock=Clock(NOON), transport=net.transport).split("\n\n")[0].splitlines()
 
     assert top == [
+        # The run was a regular one, so no pair is read yet. The channels are in the order of their numbers.
+        "Pairs of a case and a channel of its events, read over the case's whole window: 0 of 3",
+        "  Not done:",
+        "    Case 1, web https://lab.example/feed.xml: waiting, not polled yet.",
+        "    Case 1, web https://lab.example/sitemap.xml: waiting, not polled yet.",
+        "    Case 1, x LabOne: can't, it is paused.",
         "Events of the cases on a source we follow, held with their text and a time inside their window: 1 of 3",
         "  Not held:",
         '    Case 1, 2026-11-14 16:20 UTC, "Lab One\'s essay asks for a slower pace". Not held.',
@@ -877,6 +914,9 @@ def test_the_canonical_test_is_three_lines_at_the_top_with_the_misses_named_and_
         "What fetch can't reach, by name. It is no failure:",
         '    Case 2, 2026-11-19, "Check Co announces a model. Not on a channel we follow". On no source we follow.',
         '    investment 4, 2026-11-20, "A made-up report". On no source we follow: news.example.',
+        # A person decided that fetch can't reach it, and wrote why in the list.
+        '    investment 6, 2026-11-10, "A paper of a broad institute". OpenAlex files it only under a made-up'
+        " broad institute, which the register leaves out as too broad.",
         '    engineering E1, no date, "Lab One ships a tool". The list gives no address.',
     ]
 

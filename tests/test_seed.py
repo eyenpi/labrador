@@ -101,6 +101,23 @@ def test_known_again_replaces_what_the_table_held(db, dsn, seed_folder):
     ]
 
 
+def test_known_takes_why_fetch_cant_reach_an_item_when_the_file_says_so(db, dsn, seed_folder):
+    # The column is optional: a file without it loads as before, with no reason.
+    known(dsn, seed_folder)
+    assert {row[0] for row in rows(db, "SELECT out_of_reach FROM known_item")} == {None}
+
+    (seed_folder / "known_items.csv").write_text(
+        "list,event,title,date,primary_address,other_addresses,out_of_reach\n"
+        "engineering,B1,A paper,2026-11-19,https://arxiv.org/abs/2611.00001,,Filed under an institute the register leaves out\n"
+        "engineering,B2,Another paper,2026-11-20,https://arxiv.org/abs/2611.00002,,\n"
+    )
+    known(dsn, seed_folder)
+    assert rows(db, "SELECT event, out_of_reach FROM known_item ORDER BY id") == [
+        ("B1", "Filed under an institute the register leaves out"),
+        ("B2", None),
+    ]
+
+
 KNOWN_HEADER = "list,event,title,date,primary_address,other_addresses\n"
 # Each file that can't be loaded, with what the error names.
 REFUSED_KNOWN_FILES = {

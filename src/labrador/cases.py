@@ -6,6 +6,7 @@ channels published inside its window, and this says when an item counts as publi
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import takewhile
 
 from labrador.article import DAY_ZONES, as_read, as_written, stated
 from labrador.keys import forms, item_key
@@ -121,3 +122,102 @@ def window_of(case, events, zones=DAY_ZONES) -> Window:
         for key in forms(item_key(event["address"])) if event["address"] else ():
             named[key] = given_by(event)
     return Window(case["starts_at"], case["ends_at"] or case["fact_at"], named, tuple(zones))
+
+
+# What a pair of a case and a channel of its events is: read over the case's whole window, still
+# to read, or out of reach of a poll for a case.
+DONE, WAITING, CANT = "done", "waiting", "can't"
+
+
+def why_not_read(channel, on) -> str | None:
+    """Why a poll for a case leaves this channel alone, or None when it reads it. on is the connectors that are on.
+
+    A watched page and a listing page have no past to read. And what such a poll stored
+    of them would be the next regular poll's to find: a change to the page, or a new post.
+    """
+    if channel["connector"] == "page":
+        return "a watched page has no past to read"
+    if channel["via"] == "listing":
+        return "a listing page has no past to read"
+    if channel["paused"]:
+        return "it is paused"
+    if channel["connector"] not in on:
+        return f"it reads {channel['connector']}, which is switched off in the settings"
+    if channel["connector"] == "x" and "user_id" not in channel["memory"]:
+        # The deletion service subscribes by the account's id, which the first poll finds.
+        return "its first poll has not found its account on X yet, so the deletion service would not watch what it stored"
+    return None
+
+
+@dataclass
+class Pair:
+    """A case and one channel of its events, and how far the polls for the case have read the channel."""
+
+    case: int
+    channel: dict
+    window: Window
+    # DONE, WAITING or CANT.
+    state: str
+    # Why it can't be done, or what it waits for. None when it is done.
+    why: str | None = None
+    # For a pair that waits: the end its next poll reads to. The window's end, or the oldest post
+    # that a poll cut short by X's money reached.
+    until: datetime | None = None
+    # Its polls that failed since the last one that worked, and when its last poll started.
+    failures: int = 0
+    last_at: datetime | None = None
+
+
+def pairs(conn, settings) -> list[Pair]:
+    """Each pair of a loaded case and a channel of its events, in the order of the cases and the channels.
+
+    A pair is done when its polls for the case that worked have read the whole window. A poll
+    reads from the window's end back to its start. One that X's money cut short read back to the
+    oldest post it reached, and the next one reads on from there. A poll that failed read
+    nothing. A pair can't be done when a poll for a case can't read its channel, or when the
+    case's window has no start.
+
+    It is read from the polls' own rows, so a case loaded again, or a window that grew, is
+    judged by what was read of the window it has now.
+    """
+    found = []
+    for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
+        events = conn.execute("SELECT * FROM case_event WHERE case_id = %s ORDER BY id", (case["id"],)).fetchall()
+        window = window_of(case, events, settings.day_zones)
+        channels = conn.execute(
+            "SELECT id, connector, via, address, paused, memory FROM channel WHERE id = ANY(%s) ORDER BY id",
+            ([event["channel_id"] for event in events if event["channel_id"]],),
+        ).fetchall()
+        for channel in channels:
+            why = why_not_read(channel, settings.connectors_on)
+            if why is None and window.start is None:
+                why = "the case's window has no start, so it begins at the oldest item we hold"
+            if why:
+                found.append(Pair(case["id"], channel, window, CANT, why))
+                continue
+            polls = conn.execute(
+                'SELECT started_at, status, error, case_from, case_until FROM "fetch"'
+                " WHERE case_id = %s AND channel_id = %s ORDER BY started_at",
+                (case["id"], channel["id"]),
+            ).fetchall()
+            # How far back from the window's end the polls that worked have read it, with no gap.
+            reached = window.end
+            for poll in sorted((p for p in polls if p["status"] == "ok"), key=lambda p: p["case_until"], reverse=True):
+                if poll["case_until"] < reached:
+                    break
+                reached = min(reached, poll["case_from"])
+            if reached <= window.start:
+                found.append(Pair(case["id"], channel, window, DONE))
+                continue
+            failed = list(takewhile(lambda p: p["status"] != "ok", reversed(polls)))
+            if failed:
+                why = f"its last poll failed: {failed[0]['error']}"
+            elif reached < window.end:
+                why = f"X's money ran out, and its polls have read back to {reached:%Y-%m-%d %H:%M UTC}"
+            elif polls:
+                why = "its window reaches further than its polls read"
+            else:
+                why = "not polled yet"
+            last = polls[-1]["started_at"] if polls else None
+            found.append(Pair(case["id"], channel, window, WAITING, why, reached, len(failed), last))
+    return found

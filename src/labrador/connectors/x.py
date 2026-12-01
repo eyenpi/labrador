@@ -112,16 +112,19 @@ def _search(poll: Poll, handle: str) -> Result:
         query = {**window, "max_results": size, "tweet.fields": POST_FIELDS, **({"next_token": token} if token else {})}
         return f"{API}/tweets/search/all?" + urlencode(query, safe=",:", quote_via=quote)
 
-    posts, failure, note = [], None, None
+    posts, failure, note, reached = [], None, None, None
     try:
         if not _read(poll, bill, page, posts, pause=poll.settings.x_search_pause_seconds):
             note = f"The money for first polls ran out after {len(posts)} posts. What was read is kept."
+            # The search reads newest first, so it read back to its oldest post. The rest is still to read.
+            reached = min((datetime.fromisoformat(one["created_at"]) for one in posts), default=poll.until)
     except Exception as error:
         if not bill.answers:
             raise
         failure = str(error) if isinstance(error, FetchError) else f"{type(error).__name__}: {error}"
     result = _result(poll, handle, posts, failure, None)
     result.error = result.error or note
+    result.reached = reached
     return result
 
 

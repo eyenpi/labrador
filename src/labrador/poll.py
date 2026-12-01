@@ -50,6 +50,9 @@ class Result:
     memory: dict | None = None
     # What the poll cost, in dollars.
     cost: float = 0
+    # A poll for a case that X's money cut short: the oldest time it read back to. What lies
+    # between the window's start and it is still to read.
+    reached: datetime | None = None
 
 
 class NothingFound(Exception):

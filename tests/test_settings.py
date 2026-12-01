@@ -129,16 +129,25 @@ def test_the_defaults_are_the_numbers_on_the_page():
     assert {name: got[name] for name in PAGE_DEFAULTS} == PAGE_DEFAULTS
 
 
-def test_prod_reaches_back_110_days_reads_web_articles_and_watched_pages_every_hour_x_within_alis_budgets_and_the_filter_off():
-    # X's first poll reaches back 7 days. Ali's budgets for X on prod, 1 December 2026: $4 for first
-    # polls and polls for cases, and $1 for each UTC day.
+def test_a_run_polls_the_regular_way_unless_a_settings_file_says_cases_only():
+    assert Settings().run_polls == "regular"
+    assert Settings(run_polls="cases").run_polls == "cases"
+    with pytest.raises(ValueError):
+        Settings(run_polls="sometimes")
+
+
+def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_budgets_and_the_filter_off():
+    # X's first poll reaches back 7 days. Ali's budgets for X on prod, 1 December 2026: $6 for first
+    # polls and polls for cases, raised from $4 so the cases' X events fit, and $1 for each UTC day.
     prod, default = load(ROOT / "settings/prod.toml").model_dump(), Settings().model_dump()
     changed = {name: prod[name] for name in prod if prod[name] != default[name]}
     assert changed == {
+        # Ali, 1 December 2026: only the cases for now. A run polls what the cases need, and no channel the regular way.
+        "run_polls": "cases",
         "first_poll_days": 110,
         "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1},
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
-        "x_first_poll_budget_usd": 4,
+        "x_first_poll_budget_usd": 6,
         "x_daily_cap_usd": 1,
         # The filter of step 2 is off on prod until Ali turns it on.
         "filter_on": False,
@@ -152,6 +161,7 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
     dev, default = load(ROOT / "settings/dev.toml").model_dump(), Settings().model_dump()
     changed = {name: dev[name] for name in dev if dev[name] != default[name]}
     assert changed == {
+        "run_polls": "cases",
         "first_poll_days": 7,
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         "x_first_poll_budget_usd": 3,

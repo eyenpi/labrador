@@ -33,11 +33,12 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
         last_answer = labrador_filter.last_answer(conn)
         recent = last_answer is not None and last_answer >= limit
         unfiltered = labrador_filter.waiting(conn, settings, load(), seen_before=limit) if settings.filter_on and not recent else []
+        # When a run gathers only what the cases need, a channel that no case reads only waits.
         never = conn.execute(
             "SELECT connector, address FROM channel"
             " WHERE NOT paused AND connector = ANY(%s) AND last_polled_at IS NULL ORDER BY id",
             (settings.connectors_on,),
-        ).fetchall()
+        ).fetchall() if settings.run_polls == "regular" else []
     if unfiltered:
         since = f"since {last_answer:%Y-%m-%d %H:%M UTC}" if last_answer else "yet"
         reasons.append(

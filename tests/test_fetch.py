@@ -75,8 +75,9 @@ def test_a_run_right_after_a_run_polls_nothing(db, dsn):
 
 
 def test_on_prod_a_web_channel_is_read_again_at_the_next_run_of_the_timer(db, dsn):
-    # Prod reads web articles every hour, and the timer starts a run every hour.
-    prod = load(Path(__file__).parent.parent / "settings/prod.toml")
+    # Prod reads web articles every hour, and the timer starts a run every hour. Since 1 December 2026
+    # prod gathers for the cases only; this is how it reads once it polls the regular way again.
+    prod = load(Path(__file__).parent.parent / "settings/prod.toml").model_copy(update={"run_polls": "regular"})
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"))

@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from labrador import problems
-from labrador.cases import TIMED, Window, not_stored_yet, window_of
+from labrador.cases import TIMED, WAITING, Window, not_stored_yet, pairs, why_not_read, window_of
 from labrador.clock import Clock, utc_day, waited
 from labrador.connectors import CONNECTORS
 from labrador.connectors.x import handle_and_id, id_time
@@ -34,26 +34,6 @@ X_MONEY = 1_260_612
 X_PROBLEMS = {True: problems.X_FIRST_POLL_BUDGET, False: problems.X_DAILY_CAP}
 
 
-def _not_for_a_case(channel, on) -> str | None:
-    """Why a poll for a case leaves this channel alone, or None when it reads it.
-
-    A watched page and a listing page have no past to read. And what such a poll stored
-    of them would be the next regular poll's to find: a change to the page, or a new post.
-    """
-    if channel["connector"] == "page":
-        return "a watched page has no past to read"
-    if channel["via"] == "listing":
-        return "a listing page has no past to read"
-    if channel["paused"]:
-        return "it is paused"
-    if channel["connector"] not in on:
-        return f"it reads {channel['connector']}, which is switched off in the settings"
-    if channel["connector"] == "x" and "user_id" not in channel["memory"]:
-        # The deletion service subscribes by the account's id, which the first poll finds.
-        return "its first poll has not found its account on X yet, so the deletion service would not watch what it stored"
-    return None
-
-
 def _lookups(conn, addresses, on, most) -> dict[int, list[str]]:
     """The ids of the posts to look up, by the X channel of each post's account."""
     wanted = {}
@@ -69,7 +49,7 @@ def _lookups(conn, addresses, on, most) -> dict[int, list[str]]:
         ).fetchone()
         if channel is None:
             raise CantPoll(f"No X channel follows {handle}.")
-        if why := _not_for_a_case(channel, on):
+        if why := why_not_read(channel, on):
             raise CantPoll(f"Channel {channel['id']} {channel['address']} can't look up its posts: {why}.")
         ids = wanted.setdefault(channel["id"], [])
         if post_id not in ids:
@@ -99,7 +79,7 @@ def _case(conn, number, on, zones) -> tuple[Window, list[int]]:
         raise CantPoll(f"Case {number} has no channel.")
     reads = []
     for channel in channels:
-        if why := _not_for_a_case(channel, on):
+        if why := why_not_read(channel, on):
             log.info("channel %s %s: left alone, %s", channel["id"], channel["address"], why)
         else:
             reads.append(channel["id"])
@@ -135,6 +115,10 @@ def run(
     X channel of its account, paid from the budget for first polls. Like a poll for a case it reads
     the past by hand: what it stores is marked as found on a first poll, and the channels and the
     problems are left as they were.
+
+    When the setting run_polls is cases, a run polls no channel the regular way. It makes a poll
+    for a case for each pair of a case and a channel that waits and is due, through the same code,
+    until the pair is done: see cases.pairs. With every, each pair that waits, due or not.
     """
     clock = clock or Clock()
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -142,12 +126,16 @@ def run(
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
-        window, lookups = None, {}
+        # A poll for a case and a lookup are readings of the past by hand.
+        by_hand = case is not None or posts is not None
+        # What the run polls: each channel's number with what it reads of it. None polls each
+        # channel that is due, the regular way.
+        asks = None
         if case is not None:
-            window, only = _case(conn, case, on, settings.day_zones)
+            window, chosen = _case(conn, case, on, settings.day_zones)
+            asks = [(number, {"window": window, "case": case, "until": window.end}) for number in chosen]
         elif posts is not None:
-            lookups = _lookups(conn, posts, on, settings.x_page_size)
-            only = list(lookups)
+            asks = [(number, {"ids": ids}) for number, ids in _lookups(conn, posts, on, settings.x_page_size).items()]
         elif only is not None:
             # Said before the run starts, so that a channel that can't be polled leaves no run.
             asked_for = {
@@ -167,6 +155,13 @@ def run(
                 if connector not in on:
                     raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
                 only.append(number)
+            asks = [(number, {}) for number in only]
+        elif settings.run_polls == "cases":
+            asks = [
+                (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until})
+                for pair in pairs(conn, settings)
+                if pair.state == WAITING and (every or _pair_due(pair, clock.now(), settings))
+            ]
         now = clock.now()
         this_run = conn.execute(
             "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
@@ -179,22 +174,30 @@ def run(
                 (problems.KEY_REFUSED,),
             )
         }
-        channels = []
-        for channel in conn.execute(
-            "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
-            " AND (%s::int[] IS NULL OR id = ANY(%s)) ORDER BY id",
-            (on, only, only),
-        ):
-            if not every and only is None and not due(channel, now, settings):
+        numbers = None if asks is None else [number for number, _ in asks]
+        on_now = {
+            channel["id"]: channel
+            for channel in conn.execute(
+                "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
+                " AND (%s::int[] IS NULL OR id = ANY(%s)) ORDER BY id",
+                (on, numbers, numbers),
+            )
+        }
+        if asks is None:
+            asks = [(number, {}) for number, channel in on_now.items() if every or due(channel, now, settings)]
+        jobs = []
+        for number, how in asks:
+            channel = on_now.get(number)
+            if channel is None:
                 continue
             # A connector whose key was refused stays paused. One channel tries the key.
-            if channel["connector"] in paused and any(c["connector"] == channel["connector"] for c in channels):
+            if channel["connector"] in paused and any(c["connector"] == channel["connector"] for c, _ in jobs):
                 continue
-            channels.append(channel)
+            jobs.append((channel, how))
         fetcher = Fetcher(settings, clock, transport)
         x_is_on = "x" in settings.connectors_on and "x" in CONNECTORS
         x_purses = {}
-        if any(c["connector"] == "x" for c in channels):
+        if any(c["connector"] == "x" for c, _ in jobs):
             # Held until the run ends, with the connection.
             conn.execute("SELECT pg_advisory_lock(%s)", (X_MONEY,))
             x_purses = x_money(conn, settings, now)
@@ -202,17 +205,15 @@ def run(
         refused, saying_so = set(), threading.Lock()
         with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
             polls = [
-                pool.submit(
-                    _poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window,
-                    lookups.get(channel["id"]),
-                )
-                for channel in channels
+                pool.submit(_poll, dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, **how)
+                for channel, how in jobs
             ]
             for poll in polls:
                 poll.result()
         conn.execute("SET TIME ZONE 'UTC'")
-        # A poll for a case and a lookup are readings of the past, by hand. They open and close no problem.
-        if window is None and not lookups:
+        # A poll for a case and a lookup by hand open and close no problem. A run of the cases does,
+        # as the regular runs do: it is the timer's own work.
+        if not by_hand:
             problems.quiet_sites(conn, settings, clock.now())
             # A money problem is open while a channel waits for that money. A channel that waits
             # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
@@ -282,18 +283,28 @@ def due(channel, now, settings) -> bool:
     last = channel["last_polled_at"]
     if last is None:
         return True
-    run_every = timedelta(hours=settings.run_every_hours)
     if channel["failures"]:
-        longest = timedelta(hours=settings.longest_wait_hours)
-        wait = run_every
-        for _ in range(channel["failures"] - 1):
-            if wait >= longest:
-                break
-            wait *= 2
-        wait = min(wait, longest)
+        wait = _retry_wait(channel["failures"], settings)
     else:
         wait = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
     return waited(last, now, wait, settings.run_every_hours)
+
+
+def _pair_due(pair, now, settings) -> bool:
+    """A pair that waits for its first poll, or for the rest that X's money cut short, is due at every
+    run. A run with no money left asks X nothing. A pair whose poll failed waits as a channel that failed does."""
+    return not pair.failures or waited(pair.last_at, now, _retry_wait(pair.failures, settings), settings.run_every_hours)
+
+
+def _retry_wait(failures: int, settings) -> timedelta:
+    """The wait after this many failures in a row: one run, doubled after each further one, up to the longest wait."""
+    longest = timedelta(hours=settings.longest_wait_hours)
+    wait = timedelta(hours=settings.run_every_hours)
+    for _ in range(failures - 1):
+        if wait >= longest:
+            break
+        wait *= 2
+    return min(wait, longest)
 
 
 def _only_the_window(conn, result: Result, window: Window) -> None:
@@ -304,11 +315,14 @@ def _only_the_window(conn, result: Result, window: Window) -> None:
     result.seen = [key for key in result.seen if key in held and window.takes(key, held[key])]
 
 
-def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window=None, ids=None) -> None:
+def _poll(
+    dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, window=None, ids=None, case=None, until=None
+) -> None:
     """One poll of one channel: all its requests first, then one short transaction.
 
-    With window, it is a poll for a case: a first poll that starts where the case's window
-    starts, and takes only what lies inside it. With ids, it is a lookup of those posts on X.
+    With window, it is a poll for the case numbered case: a first poll that starts where the
+    case's window starts, reads to until, and takes only what lies inside the window. With ids,
+    it is a lookup of those posts on X.
     """
     connector = CONNECTORS[channel["connector"]]
     if channel["connector"] in refused:
@@ -366,7 +380,7 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                     for row in conn.execute("SELECT key FROM item WHERE key = ANY(%s)", (list(keys),))
                 },
                 purse=purse,
-                until=window.end if for_a_case else None,
+                until=until,
                 ids=ids,
             )
             result = connector.poll(poll)
@@ -388,6 +402,8 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
                         # A poll for a case or a lookup opens no problem.
                         opens_problem=first_to_say and case_from is None,
                         case_from=case_from,
+                        case=case,
+                        until=until,
                     )
                     log.warning("channel %s %s: refused, %s", channel["id"], channel["address"], refusal)
             return
@@ -409,14 +425,16 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
             result = Result(failed=True, error=f"{type(error).__name__}: {error}")
         if purse:
             result.cost = cost()
+        # A poll for a case that X's money cut short read back only to the oldest post it reached.
+        read_from = result.reached or case_from
         try:
-            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from, looking_up)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, read_from, looking_up, case, until)
         except Exception as error:
             # What could not be stored fails its own poll, and the transaction took nothing.
             # So what the channel remembers stays as it was, and the next poll reads the same
             # things again. Only the cost is kept: a paid source was paid all the same.
             result = Result(failed=True, error=f"the poll could not be stored: {error}", cost=result.cost)
-            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from, looking_up)
+            new = _write(conn, channel, result, started, clock.now(), first, settings, case_from, looking_up, case, until)
     log.info(
         "channel %s %s: %s, %s new%s",
         channel["id"],
@@ -427,13 +445,15 @@ def _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, 
     )
 
 
-def _write_refused(conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None):
+def _write_refused(
+    conn, channel, key_name, error, started, ended, cost, opens_problem=True, case_from=None, case=None, until=None
+):
     """A refused key is the connector's problem. The channel's own count is left alone."""
     with conn.transaction():
         conn.execute(
-            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost, case_from)'
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (channel["id"], started, ended, "refused", error, cost, case_from),
+            'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, error, cost, case_from, case_id, case_until)'
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (channel["id"], started, ended, "refused", error, cost, case_from, case, until),
         )
         if not opens_problem:
             return
@@ -461,12 +481,15 @@ def _clean(value):
     return value
 
 
-def _write(conn, channel, result: Result, started, ended, first, settings, case_from=None, looked_up=False) -> int:
+def _write(
+    conn, channel, result: Result, started, ended, first, settings, case_from=None, looked_up=False, case=None,
+    until=None,
+) -> int:
     """The items, the sightings and the poll's own row, in one short transaction.
 
     Returns the number of new items. A poll for a case, which has the time it read from
-    in case_from, stops there: its row says what it was, and the channel is left as it
-    was, with its failures in a row and its own problems.
+    in case_from, its case and the end it read to, stops there: its row says what it was,
+    and the channel is left as it was, with its failures in a row and its own problems.
     """
     # A poll that tried nothing leaves the count as it was.
     if result.failed:
@@ -508,7 +531,7 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
         )
         conn.execute(
             'INSERT INTO "fetch" (channel_id, started_at, ended_at, status, new_items, error, cost, kept_page,'
-            " case_from, looked_up) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " case_from, looked_up, case_id, case_until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 channel["id"],
                 started,
@@ -520,6 +543,8 @@ def _write(conn, channel, result: Result, started, ended, first, settings, case_
                 result.kept_page,
                 case_from,
                 looked_up,
+                case,
+                until,
             ),
         )
         if case_from:

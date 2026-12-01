@@ -42,6 +42,10 @@ class Settings(_Strict):
     read_every_days: ReadEvery = ReadEvery()
     # How often the timer starts a run.
     run_every_hours: float = 1
+    # What a run polls. regular: each channel when it is due. cases: only what the loaded cases still
+    # need, a poll for a case for each pair of a case and a channel of its events, until the pair is
+    # done, and no channel the regular way.
+    run_polls: Literal["regular", "cases"] = "regular"
     # X costs money, so it is on only where a settings file turns it on, with its budgets.
     connectors_on: list[Connector] = ["web", "page", "openalex", "github", "huggingface"]
     openalex_window_days: float = 30

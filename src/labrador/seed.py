@@ -206,8 +206,8 @@ def known(dsn: str, folder: Path) -> int:
                     if address:
                         item_key(address)
                 conn.execute(
-                    "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses)"
-                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO known_item (list, event, title, date, primary_address, other_addresses, out_of_reach)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s)",
                     (
                         row["list"],
                         row["event"],
@@ -215,6 +215,8 @@ def known(dsn: str, folder: Path) -> int:
                         date.fromisoformat(row["date"]) if row["date"] else None,
                         row["primary_address"] or None,
                         row["other_addresses"].split(),
+                        # Optional: why fetch can't reach it, when a person decided so.
+                        row.get("out_of_reach") or None,
                     ),
                 )
             except (psycopg.Error, KeyError, ValueError) as refused:

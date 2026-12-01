@@ -2,6 +2,10 @@
 
 first_poll_days = 7
 
+# As on prod, from 1 December 2026: a run gathers what the loaded cases need, and polls no channel
+# the regular way.
+run_polls = "cases"
+
 # X is on, within the budgets Ali gave on 30 November 2026: $3 for all first polls, and $1
 # for each UTC day after them.
 connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]

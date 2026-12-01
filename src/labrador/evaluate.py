@@ -8,7 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from labrador.article import as_read
-from labrador.cases import TIMED, given_by, item_time, window_of
+from labrador.cases import DONE, TIMED, given_by, item_time, pairs, window_of
 from labrador.clock import Clock
 from labrador.connectors import web, web_feed
 from labrador.connectors.x import POST_KEY
@@ -147,6 +147,11 @@ def _known(conn, settings, now) -> tuple[list[str], dict]:
         day = event["date"]
         name = f'{event["list"]} {event["event"]}, {day or "no date"}, "{event["title"]}".'
         item = _stored(conn, keys)
+        if not item and event["out_of_reach"]:
+            # A person decided that fetch can't reach it, and the list says why.
+            missed.append(f"{name} {event['out_of_reach'].rstrip('.')}.")
+            facts["cant"].append(missed[-1])
+            continue
         if item:
             facts["found"].append(name)
             if _looked_up(conn, item["id"]):
@@ -324,6 +329,9 @@ def _canonical(known, cases) -> list[str]:
     reachable = len(known["found"]) + len(known["missed"])
     right = len(known["found"]) - len(known["why_not"])
     lines = [
+        f"Pairs of a case and a channel of its events, read over the case's whole window:"
+        f" {cases['pairs'] - len(cases['pairs_not'])} of {cases['pairs']}",
+        *(["  Not done:", *(f"    {line}" for line in cases["pairs_not"])] if cases["pairs_not"] else []),
         f"Events of the cases on a source we follow, held with their text and a time inside their window:"
         f" {cases['ready']} of {on_a_source}",
         *(["  Not held:", *(f"    {line}" for line in cases["not"])] if cases["not"] else []),
@@ -649,8 +657,13 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
     A case can run when it has an event on a channel that is on, and each such event is
     held through that channel, as an item with its text and a time inside the window.
     """
-    blocks, facts = [], {"ready": 0, "not": [], "cant": [], "time_why": []}
+    blocks, facts = [], {"ready": 0, "not": [], "cant": [], "time_why": [], "pairs": 0, "pairs_not": []}
+    # Each pair of a case and a channel of its events, by case: how far the polls for the case read it.
+    by_case = {}
+    for pair in pairs(conn, settings):
+        by_case.setdefault(pair.case, []).append(pair)
     for case in conn.execute('SELECT * FROM "case" ORDER BY id').fetchall():
+        not_before = len(facts["not"])
         events = conn.execute(
             "SELECT e.*, c.connector, c.address AS channel, c.paused FROM case_event e"
             " LEFT JOIN channel c ON c.id = e.channel_id WHERE e.case_id = %s ORDER BY e.id",
@@ -733,6 +746,14 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
                 f"no. {missing} of its {numbered(ours, 'event')} on channels that are on"
                 f" {'is' if missing == 1 else 'are'} not ready."
             )
+        mine = by_case.get(case["id"], [])
+        done = sum(pair.state == DONE for pair in mine)
+        states = [
+            f"{pair.channel['connector']} {pair.channel['address']}: {pair.state}" + (f", {pair.why}." if pair.why else ".")
+            for pair in mine
+        ]
+        facts["pairs"] += len(mine)
+        facts["pairs_not"] += [f"Case {case['id']}, {said}" for pair, said in zip(mine, states) if pair.state != DONE]
         opens = "from the oldest item we hold" if start is None else _when(start)
         closes = _when(window.end) + ("" if case["ends_at"] else ", the time of the fact")
         must = f"It must name: {' | '.join(case['must_name'])}." if case["must_name"] else "What it must name is left to a person."
@@ -743,6 +764,9 @@ def _cases(conn, settings) -> tuple[list[list[str]], dict]:
                 "  Its events:",
                 *lines,
                 f"  Items in the window: {in_window}.",
+                f"  Events on a source we follow, held: {ready} of {ready + len(facts['not']) - not_before}.",
+                f"  Pairs of the case and a channel, read over its whole window: {done} of {len(mine)}.",
+                *(f"    {said}" for said in states),
                 f"  Can run: {can_run}",
             ]
         )

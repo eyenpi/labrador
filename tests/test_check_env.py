@@ -62,6 +62,14 @@ def test_it_is_wrong_when_a_channel_that_is_on_has_never_been_polled(db, dsn):
     assert len(reasons) == 1 and "1 channel" in reasons[0] and "https://lab.example/research/feed.xml" in reasons[0]
 
 
+def test_in_cases_mode_a_channel_never_polled_the_regular_way_is_no_fault(db, dsn):
+    # A run gathers only what the cases need, so a channel no case reads is never polled, and only waits.
+    healthy(db)
+    add_web_channel(db, "https://lab.example/research/feed.xml")
+
+    assert wrong(dsn, Settings(run_polls="cases"), running=COMMIT, expected=COMMIT, now=NOON) == []
+
+
 def test_it_is_wrong_when_the_pushed_version_is_set_up_but_no_timer_run_of_it_has_finished(db, dsn):
     healthy(db)   # its timer run finished an hour ago, on the commit before
     new = "9d8c7b6"

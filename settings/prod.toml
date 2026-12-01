@@ -5,10 +5,14 @@ first_poll_days = 110
 # X's timeline gives only an account's newest posts. Older posts a case needs come by a poll for the case.
 x_first_poll_days = 7
 
-# X is on, within the budgets Ali gave on 1 December 2026: $4 for first polls and polls for
-# cases, and $1 for each UTC day after them.
+# Ali, 1 December 2026: only the cases for now. A run gathers what the loaded cases need, and
+# polls no channel the regular way.
+run_polls = "cases"
+
+# X is on, within the budgets Ali gave on 1 December 2026: $6 for first polls and polls for
+# cases, raised from $4 so the cases' X events fit, and $1 for each UTC day after them.
 connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
-x_first_poll_budget_usd = 4
+x_first_poll_budget_usd = 6
 x_daily_cap_usd = 1
 
 # OpenAlex adds an author's institution to a work weeks later. Every poll reads as far back as a
