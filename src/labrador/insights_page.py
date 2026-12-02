@@ -13,7 +13,9 @@ from psycopg.rows import dict_row
 
 # /day, /day/<run>, /threads/<n>, /readings/<n>, /items/<n>, /sources/<n>, each also under /api/.
 PATH = re.compile(r"/(api/)?(day|threads|readings|items|sources)(?:/(\d{1,9}))?")
-TITLE = "(SELECT title FROM thread_state WHERE thread_id = {} ORDER BY id DESC LIMIT 1)"
+# A thread's title as of a time: its newest state written by a run of that time or before.
+TITLE = """(SELECT s.title FROM thread_state s JOIN day_run d ON d.id = s.run_id
+            WHERE s.thread_id = {} AND d.at <= {} ORDER BY d.at DESC, s.id DESC LIMIT 1)"""
 OWNER = """(SELECT coalesce(o.name, p.name) FROM sighting s JOIN channel c ON c.id = s.channel_id
             LEFT JOIN org o ON o.id = c.org_id LEFT JOIN person p ON p.id = c.person_id
             WHERE s.item_id = {} ORDER BY s.seen_at, s.channel_id LIMIT 1)"""
@@ -46,10 +48,12 @@ def run(dsn, run_id: int) -> dict | None:
             (run_id,)).fetchone()
         if brief:
             for entry in brief["moved"] + brief["closed"]:
-                entry["title"] = conn.execute(f"SELECT {TITLE.format('%s')} AS t", (entry["thread"],)).fetchone()["t"]
+                entry["title"] = conn.execute(f"SELECT {TITLE.format('%s', '%s')} AS t",
+                                              (entry["thread"], found["at"])).fetchone()["t"]
         readings = conn.execute(
-            f"SELECT x.id AS reading, x.thread_id AS thread, {TITLE.format('x.thread_id')} AS title, x.agent, x.alert,"
-            " x.confidence, x.companies FROM reading x WHERE x.run_id = %s ORDER BY x.id", (run_id,)).fetchall()
+            f"SELECT x.id AS reading, x.thread_id AS thread, {TITLE.format('x.thread_id', '%s')} AS title, x.agent,"
+            " x.alert, x.confidence, x.companies FROM reading x WHERE x.run_id = %s ORDER BY x.id",
+            (found["at"], run_id)).fetchall()
     return found | {"brief": brief, "readings": readings}
 
 
@@ -78,7 +82,7 @@ def thread(dsn, thread_id: int) -> dict | None:
 def reading(dsn, reading_id: int) -> dict | None:
     with _connect(dsn) as conn:
         return conn.execute(
-            f"SELECT x.id AS reading, x.run_id AS run, r.at, x.thread_id AS thread, {TITLE.format('x.thread_id')}"
+            f"SELECT x.id AS reading, x.run_id AS run, r.at, x.thread_id AS thread, {TITLE.format('x.thread_id', 'r.at')}"
             " AS title, x.agent, x.what_changed, x.shown_by, x.chain_link, x.companies, x.claims, x.objection,"
             " x.confidence, x.not_known, x.alert, x.alert_why, x.written_at"
             " FROM reading x JOIN day_run r ON r.id = x.run_id WHERE x.id = %s", (reading_id,)).fetchone()
