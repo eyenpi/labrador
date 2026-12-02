@@ -8,7 +8,7 @@ from html import escape
 
 from labrador import app_page
 from labrador.insights_page import _connect
-from labrador.ui import IMPACT, a, day_name, page, pct, short_day, tag
+from labrador.ui import IMPACT, a, day_name, page, pct, plural, short_day, tag
 
 # Biggest impact first, among calls as sure.
 SIZE_ORDER = {"large": 0, "some": 1, "small": 2}
@@ -117,13 +117,13 @@ def company(c: dict) -> str:
 def call_row(c: dict, href: str | None = None) -> str:
     """One company's call as a table row. On the board its line leads to its story."""
     line = escape(c.get("what_changes") or "")
-    why = f'<a class="why" href="{escape(href)}">{line}</a>' if href else f'<span class="why">{line}</span>'
+    why = f'<a class="why clamp" href="{escape(href)}">{line}</a>' if href else f'<span class="why">{line}</span>'
     if "probability" in c and c.get("direction") in ("up", "down"):
         sure = f'<td class="num">{pct(c["probability"])}<small>sure</small></td>'
         size = f'<td class="num">{escape(IMPACT.get(c.get("size"), c.get("size") or ""))}<small>impact</small></td>'
     else:
         sure, size = '<td class="num" colspan="2"><small>No clear call</small></td>', ""
-    when = f'<td class="small muted">{escape(short_day(c["at"]))}</td>' if "at" in c else ""
+    when = f'<td class="small muted when">{escape(short_day(c["at"]))}</td>' if "at" in c else ""
     return f'<tr class="call"><td>{company(c)}{why}</td>{sure}{size}{when}</tr>'
 
 
@@ -135,9 +135,9 @@ def _calls(which: str, calls: list[dict]) -> str:
 
 def _try_row(t: dict) -> str:
     return (f'<tr class="call"><td>{tag(t["what_to_do"])} <a href="/ai/readings/{t["reading"]}"><b>{escape(t["what_it_is"])}</b></a>'
-            f'<span class="why">First step: {escape(t["first_step"])}</span></td>'
+            f'<span class="why clamp">First step: {escape(t["first_step"])}</span></td>'
             f'<td class="num">{pct(t["confidence"])}<small>sure</small></td>'
-            f'<td class="small muted">{escape(short_day(t["at"]))}</td></tr>')
+            f'<td class="small muted when">{escape(short_day(t["at"]))}</td></tr>')
 
 
 def _alert_card(reader: str, alert: dict, bar: float) -> str:
@@ -212,7 +212,7 @@ def days_page(d: dict, bar: float) -> str:
         for r in d["days"]:
             pms = _alert_chips(r["alerts"], "investment", bar) or '<span class="muted">No alert</span>'
             devs = _alert_chips(r["ai_alerts"], "ai", bar) or '<span class="muted">No alert</span>'
-            calls = f'{r["calls"]} call{"s" if r["calls"] != 1 else ""}'
+            calls = plural(r["calls"], "call")
             body.append(f"<tr><td>{a(f'/day/{r['run']}', short_day(r['at']))}</td>"
                         f'<td>{pms}<div class="small muted">{calls}</div></td>'
                         f'<td>{devs}<div class="small muted">{r["tries"]} to adopt or try</div></td></tr>')

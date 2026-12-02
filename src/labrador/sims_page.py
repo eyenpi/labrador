@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 from labrador import app_page, sims
 from labrador.day_page import IS_CALL, _alert_chips
 from labrador.insights_page import _connect
-from labrador.ui import a, badge, day_name, from_this_site, page, short_day
+from labrador.ui import a, badge, day_name, from_this_site, page, plural, short_day
 
 # How often a simulation's page looks again by itself while its days run, in seconds.
 REFRESH = 20
@@ -98,7 +98,7 @@ NOTE = ('<p class="note">A simulation replays a past period one day at a time, a
 def _progress(s: dict) -> str:
     width = round(100 * s["done"] / s["days"]) if s["days"] else 0
     return (f'<div class="bar" title="{s["done"]} of {s["days"]} days"><span style="width:{width}%"></span></div>'
-            f'<div class="small muted">{s["done"]} of {s["days"]} days</div>')
+            f'<div class="small muted">{s["done"]} of {plural(s["days"], "day")}</div>')
 
 
 def _form(password: str, given: dict, error: str | None) -> str:
@@ -145,7 +145,7 @@ def one_page(s: dict, password: str, bar: float) -> str:
     head = [f'<div class="crumbs">{a("/sims", "Simulations")} · #{s["id"]}</div>',
             f"<h1>{escape(s['title'] or f'Simulation {s['id']}')}</h1>",
             f'<p class="sub">{escape(day_name(s["starts_on"]))} → {escape(day_name(s["ends_on"]))} · {badge(label[:120], kind)}'
-            f" · {s['alerts']} alerts for PMs, {s['ai_alerts']} for devs</p>",
+            f" · {plural(s['alerts'], 'alert')} for PMs, {s['ai_alerts']} for devs</p>",
             _progress(s)]
     if s["asked_at"] and label == "Queued" and s["ahead"]:
         head.append(f'<p class="small muted">{s["ahead"]} simulation{"s" if s["ahead"] != 1 else ""} ahead of it.</p>')
@@ -171,7 +171,7 @@ def one_page(s: dict, password: str, bar: float) -> str:
             ai_note = "" if r["ai_status"] in (None, "finished") else f'<div class="small muted">{escape(r["ai_status"])}</div>'
             pms = _alert_chips(r["alerts"], "investment", bar) or '<span class="muted">No alert</span>'
             devs = _alert_chips(r["ai_alerts"], "ai", bar) or '<span class="muted">No alert</span>'
-            cells = (f'<td>{pms}<div class="small muted">{r["calls"]} call{"s" if r["calls"] != 1 else ""}</div></td>'
+            cells = (f'<td>{pms}<div class="small muted">{plural(r["calls"], "call")}</div></td>'
                      f'<td>{devs}{ai_note}<div class="small muted">{r["tries"]} to adopt or try</div></td>'
                      f'<td>{a(f"/day/{r['run']}", "Open the day →")}</td>')
         rows.append(f"<tr><td><b>{escape(short_day(d['on']))}</b><div>{status}</div></td>{cells}</tr>")

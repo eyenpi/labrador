@@ -66,7 +66,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
 .empty{color:var(--muted);padding:6px 0 12px}
 details{margin:10px 0}details summary{cursor:pointer;color:var(--muted)}
-.bar{height:7px;background:var(--line);border-radius:99px;overflow:hidden;min-width:120px}
+.bar{margin-top:8px;height:7px;background:var(--line);border-radius:99px;overflow:hidden;min-width:120px}
 .bar span{display:block;height:100%;background:var(--accent)}
 .note{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:10px 14px;color:var(--muted);font-size:14px}
 .error{background:var(--alert-bg);border:1px solid var(--alert);border-radius:10px;padding:10px 14px;margin:10px 0}
@@ -78,7 +78,8 @@ font-weight:700;letter-spacing:.04em;color:#fff;background:var(--muted)}
 .ticker{font-weight:700;margin-left:4px}.name{color:var(--muted)}
 .held{font-size:12px;color:var(--alert);white-space:nowrap}
 table.calls td{vertical-align:middle}table.calls .why{display:block;font-size:13px;color:var(--muted);margin-top:2px}
-table.calls a.why:hover{color:var(--accent)}
+table.calls a.why:hover{color:var(--accent)}td.when{white-space:nowrap}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .num{text-align:right;white-space:nowrap;font-weight:600}.num small{display:block;font-weight:400;color:var(--muted)}
 .act{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:16px 0 8px}
 .act>h2{margin:0 0 12px}
@@ -149,6 +150,10 @@ def tag(way: str) -> str:
     """A call or a to-do as one word: BUY, SELL, ADOPT, TRY. A company with no clear way gets a dash."""
     text, kind = TAGS.get(way, ("—", "none"))
     return f'<span class="tag {kind}">{text}</span>'
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 def pct(p) -> str:
