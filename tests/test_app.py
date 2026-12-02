@@ -149,3 +149,14 @@ def test_a_cases_page_shows_its_events_then_its_threads_and_their_readings_with_
         "2026-09-28 13:00 UTC, before the fact, an alert", "Data Store Inc closed 18% below its benchmark.")]
     assert order == sorted(order)
     assert "a record of what happened, not a forecast" in shown
+
+
+def test_a_runs_page_leads_to_the_ai_teams_brief_of_the_same_run_with_its_alerts_first(db, dsn, page):
+    run_id, _, _, _, _ = day_with_an_alert(db, dsn)
+    _, ai_reading_id, _ = ai_alert(db, dsn, run_id)
+
+    run_page, ai_page = page(f"/day/{run_id}").text, page(f"/ai/{run_id}").text
+
+    assert f'<a href="/ai/{run_id}">' in run_page
+    assert ai_page.index("<h2>Alerts</h2>") < ai_page.index(f'href="/ai/readings/{ai_reading_id}"') < ai_page.index(
+        "<h2>Threads that moved</h2>")

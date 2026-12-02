@@ -405,7 +405,7 @@ def person_page(data) -> str:
 def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
     """The kind and body that answer a path of the app, or None to leave it to the other pages."""
     html = "text/html; charset=utf-8"
-    found = re.fullmatch(r"/(api/)?(?:(sim|ai|ai/readings|threads|readings|orgs|people)/(\d{1,9})|(register|contributors))?", path)
+    found = re.fullmatch(r"/(api/)?(?:(sim|ai|ai/readings|threads|readings|orgs|people|day)/(\d{1,9})|(register|contributors))?", path)
     if not found:
         return None
     api, kind, number, named = found.groups()
@@ -428,6 +428,17 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
     if kind == "ai/readings":
         data = ai_reading(dsn, number)
         return None if data is None else ("application/json", as_json(data)) if api else (html, ai_reading_page(data, password))
+    if kind == "day":
+        # The investment team's run page is step 3's; it gains a link to the AI team's brief of the same run.
+        if api:
+            return None
+        from labrador.insights_page import answer as investment_page
+        shown = investment_page(dsn, path)
+        if shown is None:
+            return None
+        body = shown[1].replace("<h2>The brief</h2>", f"<p>{_a(f'/ai/{number}', "The AI team's brief of this run")}.</p>"
+                                "<h2>The brief</h2>", 1)
+        return shown[0], body
     if kind == "threads":
         # An AI team thread shows the AI team's readings. The investment team's threads are step 3's page.
         with _connect(dsn) as conn:
