@@ -187,3 +187,35 @@ def test_a_filing_read_with_words_to_find_gives_the_passages_around_them(db, dsn
     stored = db.execute("SELECT id FROM source").fetchone()["id"]
     assert (found["source"], found["matches"]) == (stored, 1)
     assert found["passages"][0]["page"] == 1 and "she will resign as Chief Executive Officer" in found["passages"][0]["text"]
+
+
+SEARCHED = ("https://efts.sec.gov/LATEST/search-index?q=%22chief+executive%22&dateRange=custom&startdt=2001-01-01"
+            "&enddt=2026-09-28&forms=8-K&entityName=Data+Store")
+
+
+def test_a_search_the_sec_answers_with_an_error_is_asked_again_after_the_waits_of_the_setting(db, dsn):
+    # On dev, 39 of 326 searches came back 500, and the same searches worked when asked again later.
+    from tests.made_up import answer as made_up
+
+    net, clock = sec_net(), Clock()
+    net.put_all(SEARCHED, [made_up(status=500), made_up(status=503), made_up(SEARCH, type="application/json")])
+    with sim_run(dsn, settings=Settings(sec_retry_seconds=[2, 10])) as run:
+        found = answer(with_sec(run, net, clock), "analyst", "search_filings",
+                       {"words": '"chief executive"', "company": "Data Store", "forms": ["8-K"]})
+
+    assert not found.is_error, found.text
+    assert net.asked(SEARCHED) == 3
+    assert [s for s in clock.sleeps if s >= 2] == [2, 10]
+
+
+def test_a_search_that_keeps_failing_is_refused_after_the_last_wait(db, dsn):
+    from tests.made_up import answer as made_up
+
+    net = sec_net()
+    net.put(SEARCHED, status=500)
+    with sim_run(dsn, settings=Settings(sec_retry_seconds=[1])) as run:
+        refused = answer(with_sec(run, net), "analyst", "search_filings",
+                         {"words": '"chief executive"', "company": "Data Store", "forms": ["8-K"]})
+
+    assert refused.is_error and "500" in refused.text
+    assert net.asked(SEARCHED) == 2

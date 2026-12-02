@@ -271,6 +271,9 @@ class Settings(_Strict):
     reread_budget_usd: float = Field(1, gt=0)
     # Requests to the SEC each second. The SEC allows ten.
     sec_per_second: float = Field(2, gt=0, le=10)
+    # Seconds to wait before asking the SEC again after it answered with an error of its own (5xx),
+    # one try after each. Its full-text search fails now and then and works when asked again.
+    sec_retry_seconds: list[float] = [2, 10]
     # Hits one search of filings returns, each checked against its time of acceptance.
     sec_hits: int = Field(20, ge=1, le=100)
     # A brief is late this many hours after the run's hour.

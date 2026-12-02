@@ -77,20 +77,28 @@ class Sec:
     def get(self, address: str, params: dict | None = None) -> httpx.Response:
         if urlsplit(address).hostname not in HOSTS:
             raise SecFailed(f"{address} is not on the SEC's hosts.")
+        # An error of the SEC's own is asked again after each wait of the setting, as its search fails now and then.
+        for wait in [*self.settings.sec_retry_seconds, None]:
+            response = self._get_once(address, params)
+            if response.status_code < 500 or wait is None:
+                break
+            self.clock.sleep(wait)
+        if response.status_code != 200:
+            raise SecFailed(f"The SEC answered {response.status_code} for {address}.")
+        if len(response.content) > self.settings.largest_body_mb * 1_000_000:
+            raise SecFailed(f"{address} is larger than {self.settings.largest_body_mb:g} MB.")
+        return response
+
+    def _get_once(self, address: str, params: dict | None) -> httpx.Response:
         if self._last is not None:
             wait = (self._last - self.clock.now()).total_seconds() + 1 / self.settings.sec_per_second
             if wait > 0:
                 self.clock.sleep(wait)
         self._last = self.clock.now()
         try:
-            response = self.http.get(address, params=params)
+            return self.http.get(address, params=params)
         except httpx.HTTPError as error:
             raise SecFailed(f"The SEC did not answer: {type(error).__name__}.") from None
-        if response.status_code != 200:
-            raise SecFailed(f"The SEC answered {response.status_code} for {address}.")
-        if len(response.content) > self.settings.largest_body_mb * 1_000_000:
-            raise SecFailed(f"{address} is larger than {self.settings.largest_body_mb:g} MB.")
-        return response
 
     def accepted(self, filing: Filing) -> tuple[datetime, str]:
         """When the SEC accepted a filing, in UTC, and its form."""
