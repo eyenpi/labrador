@@ -244,8 +244,10 @@ class Settings(_Strict):
     day_run_hour: int = Field(13, ge=0, le=23)
     # The most one run may spend, in dollars. Anthropic stops the session there.
     day_budget_usd: float = Field(5, gt=0)
-    # Most custom tool calls in one run. Past it, every call but the brief's is answered with an error.
-    day_tool_calls: int = Field(300, ge=1)
+    # Most custom tool calls in one run. Past it, every call but the brief's is answered with an error. A guard
+    # against a run that loops: the budget bounds the money. 300 stopped the heaviest simulated day of
+    # September at $2.23, before the analyst's reading of its main thread came back.
+    day_tool_calls: int = Field(600, ge=1)
     # Rows one query returns, and the seconds it may take.
     query_rows: int = Field(200, ge=1)
     query_seconds: float = Field(10, gt=0)
