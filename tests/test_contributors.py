@@ -187,3 +187,20 @@ def test_a_marked_file_is_counted_on_a_machine_with_no_database(tmp_path, monkey
 
     assert main(["marked", str(path)]) == 0
     assert "Precision of the alerts: 1 useful of 2 (50%)." in capsys.readouterr().out
+
+
+def test_the_timer_runs_contributors_when_the_newest_full_run_is_older_than_the_setting(db, dsn):
+    def full_run(at, status="finished", owners=None):
+        db.execute("INSERT INTO contributor_run (at, window_days, model, owners, started_at, status)"
+                   " VALUES (%s, 90, 'm', %s, %s, %s)", (at, owners, at, status))
+
+    now = AT + 30 * DAY
+    never = contributors.due(dsn, now, Settings())
+    full_run(now - 8 * DAY)
+    full_run(now - DAY, owners='["org-1"]')   # a sample of the model's measure is no full run
+    after_eight_days = contributors.due(dsn, now, Settings())
+    full_run(now - 2 * DAY)
+    after_two_days = contributors.due(dsn, now, Settings())
+    off = contributors.due(dsn, now + 30 * DAY, Settings(contributors_every_days=None))
+
+    assert (never, after_eight_days, after_two_days, off) == (True, True, False, False)

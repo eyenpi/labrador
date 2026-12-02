@@ -306,6 +306,9 @@ class Settings(_Strict):
     contributors_model: str = "claude-haiku-5-5"
     contributors_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     contributors_max_tokens: int = Field(8000, ge=1000)
+    # Days between two runs of all owners that the timer starts, each with its window ending then. Empty: the timer
+    # starts none.
+    contributors_every_days: float | None = Field(7, gt=0)
     # Days after a run's window in which the proxy counts other owners naming a contribution.
     contributors_proxy_days: int = Field(30, ge=1)
     # Anthropic's list prices, dollars per million tokens: input, output, cached read, cached write. As of 3

@@ -277,3 +277,15 @@ def sample(dsn: str, run_id: int, n: int, seed: int) -> list[dict]:
     return [{"contribution": r["id"], "owner": r["owner"], "name": r["name"], "what": r["what"], "kind": r["kind"],
              "date": str(r["on_date"]), "items": " ".join(str(i["item"]) for i in r["items"]),
              "score": str(r["score"]), "key": ""} for r in drawn]
+
+
+def due(dsn: str, now: datetime, settings: Settings) -> bool:
+    """Whether the timer runs contributors now: the setting is on, and the newest run of all owners, finished or still
+    running, is older than contributors_every_days. A run that never finished counts as finished after a day."""
+    if settings.contributors_every_days is None:
+        return False
+    with psycopg.connect(dsn) as conn:
+        newest = conn.execute(
+            "SELECT max(at) FROM contributor_run WHERE owners IS NULL AND (status = 'finished' OR started_at > %s)",
+            (now - timedelta(days=1),)).fetchone()[0]
+    return newest is None or newest <= now - timedelta(days=settings.contributors_every_days)

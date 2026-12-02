@@ -130,6 +130,8 @@ def main(argv=None) -> int:
     scoring = commands.add_parser(
         "contributors", help="each lab's and person's key contributions of a window, with a score for each")
     scoring.add_argument("--at", type=datetime.fromisoformat, help="the end of the window, in UTC")
+    scoring.add_argument("--timer", action="store_true",
+                         help="started by the timer: a run of all owners, ending now, when contributors_every_days have passed")
     scoring.add_argument("--model", help="the model, in place of the setting contributors_model")
     scoring.add_argument("--only", nargs="*", help="only these owners, as org-<id> or person-<id>")
     scoring.add_argument("--proxy", type=int, help="print the check of a run against the proxy, after its window")
@@ -376,10 +378,13 @@ def main(argv=None) -> int:
         until = _at(argparse.Namespace(at=args.until)) if args.until else at + timedelta(days=loaded.contributors_proxy_days)
         echoes = contributors.proxy(dsn, args.proxy, until)
         print(json.dumps(contributors.proxy_numbers(echoes), indent=1))
+    elif args.command == "contributors" and args.timer and not contributors.due(
+            dsn, datetime.now(timezone.utc), _settings()):
+        print("Contributors are not due.")
     elif args.command == "contributors":
         key = os.environ.get("ANTHROPIC_API_KEY")
-        if not key or not args.at:
-            print("contributors: give --at, with ANTHROPIC_API_KEY set", file=sys.stderr)
+        if not key or not (args.at or args.timer):
+            print("contributors: give --at or --timer, with ANTHROPIC_API_KEY set", file=sys.stderr)
             return 1
         loaded = _settings()
         run_id = contributors.run(dsn, _at(args), loaded, labels.Batches(key), model=args.model, only=args.only)
