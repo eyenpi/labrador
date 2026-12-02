@@ -18,7 +18,7 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador import sight
+from labrador import day, sight
 from labrador.clock import Clock
 from labrador.settings import Settings
 from labrador.tools import uniform
@@ -30,11 +30,12 @@ logger = logging.getLogger(__name__)
 
 # Each item in a window with its owner, by the channel of its first sighting, and the filter's newest result.
 ITEMS = """
-    SELECT i.id, i.title, i.text, t.at, c.connector, c.org_id, c.person_id, f.result, f.total
+    SELECT i.id, i.title, i.text, t.at, c.connector, c.org_id, c.person_id, f.result, f.total, o.kind AS org_kind
     FROM item i JOIN item_time t ON t.item_id = i.id
     JOIN LATERAL (SELECT s.channel_id FROM sighting s WHERE s.item_id = i.id ORDER BY s.seen_at, s.channel_id
                   LIMIT 1) first ON true
     JOIN channel c ON c.id = first.channel_id
+    LEFT JOIN org o ON o.id = c.org_id
     LEFT JOIN LATERAL (SELECT result, total FROM filter_result WHERE item_id = i.id
                        ORDER BY decided_at DESC, id DESC LIMIT 1) f ON true
     WHERE t.at > %s AND t.at <= %s"""
@@ -63,7 +64,8 @@ def _owners(conn, start: datetime, end: datetime) -> dict[tuple, list[dict]]:
     """Each owner's items in the window, but those the filter found to be no information or a repeat."""
     owners: dict[tuple, list[dict]] = {}
     for row in conn.execute(ITEMS, (start, end)).fetchall():
-        if row["result"] in ("not information", "repeat"):
+        # A company is followed for a case or a holding, and is no lab: it is no contributor.
+        if row["result"] in ("not information", "repeat") or row["org_kind"] == "company":
             continue
         owner = ("org", row["org_id"]) if row["org_id"] else ("person", row["person_id"])
         owners.setdefault(owner, []).append(row)
@@ -134,8 +136,18 @@ def run(dsn: str, at: datetime, settings: Settings, batches, *, model: str | Non
     owners as org-<id> or person-<id>, for a sample. Returns the run's number."""
     model = model or settings.contributors_model
     start = at - timedelta(days=settings.contributors_window_days)
+    # Each item's time is written under the day's lock, as a run of the day writes it. While a run of the day is
+    # going it holds the lock, and the times it wrote when it began are read as they are.
+    try:
+        lock = day._lock(dsn)
+    except day.Busy:
+        lock = None
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        sight.write_item_times(conn, settings.day_zones)
+        if lock is not None:
+            try:
+                sight.write_item_times(conn, settings.day_zones)
+            finally:
+                lock.close()
         owners = {o: i for o, i in _owners(conn, start, at).items() if not only or _key(o) in only}
         before = _owners(conn, start - timedelta(days=settings.contributors_window_days), start)
         names = _names(conn)

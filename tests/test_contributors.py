@@ -146,3 +146,33 @@ def test_a_marked_sample_gives_the_share_judged_key_by_half_of_the_scores(tmp_pa
 
     assert marks_file.numbers(path) == ["4 of 5 rows marked.", "Judged key: 3 of 4.",
                                         "Upper half of scores: 2 of 2 key. Lower half: 1 of 2 key."]
+
+
+def test_a_company_followed_for_a_case_is_no_contributor(db, dsn):
+    company, feed = channel(db, "org", "Shop Co", "web", "https://shop.example/feed.xml")
+    db.execute("UPDATE org SET kind = 'company' WHERE id = %s", (company,))
+    item(db, "https://shop.example/a", title="Shop Co ties up with a lab", published=AT - DAY, channel=feed)
+    batches = Batches({})
+
+    contributors.run(dsn, AT, Settings(), batches, clock=NoWait())
+
+    assert batches.sent == [] and db.execute("SELECT count(*) AS n FROM contributor").fetchone()["n"] == 0
+
+
+def test_a_run_while_a_day_runs_reads_the_item_times_that_run_wrote_and_writes_none_itself(db, dsn):
+    from labrador import day
+    lab, feed = channel(db, "org", "Lab One", "web", "https://lab.example/feed.xml")
+    launch = item(db, "https://lab.example/model", title="Model Two", text="We release Model Two.",
+                  published=AT - 10 * DAY, channel=feed)
+    db.execute("INSERT INTO item_time (item_id, at, from_what) VALUES (%s, %s, 'its published time')",
+               (launch, AT - 10 * DAY))
+    late = item(db, "https://lab.example/late", title="Model Three", published=AT - 5 * DAY, channel=feed)
+    batches = Batches({})
+    held = day._lock(dsn)   # a run of the day is going: it wrote item_time when it began
+    try:
+        contributors.run(dsn, AT, Settings(), batches, clock=NoWait())
+    finally:
+        held.close()
+
+    sent = json.loads(batches.sent[0][0]["params"]["messages"][0]["content"])
+    assert [i["item"] for i in sent["items"]] == [launch]
