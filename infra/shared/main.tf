@@ -87,8 +87,8 @@ variable "budget_email" {
   sensitive   = true
 }
 
-# The only email the system sends. It is about money: the month's spend passed the amount,
-# or AWS forecasts that it will.
+# The email about money: the month's spend passed the amount, or AWS forecasts that it will.
+# The other email is each environment's alerts, in infra/env.
 resource "aws_budgets_budget" "month" {
   name         = "labrador-month"
   budget_type  = "COST"

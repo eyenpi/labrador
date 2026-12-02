@@ -12,27 +12,38 @@ export AWS_PROFILE=${AWS_PROFILE:-labrador}
 region=$(aws configure get region)
 account=$(aws sts get-caller-identity --query Account --output text)
 
+# The address the system's emails go to: the budget's, and each environment's alerts. It is
+# read from the keys file for this run only, and Terraform hides it as a sensitive value.
+email() {
+    local file email
+    file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
+    email=$(grep -E '^BUDGET_EMAIL=' "$file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)
+    email=$(echo "$email" | sed -E "s/^[[:space:]]*[\"']?//; s/[\"']?[[:space:]]*$//")
+    # One address and nothing else, so that a stray character can't reach an error message.
+    if ! echo "$email" | grep -qE '^[^[:space:]@"'\'']+@[^[:space:]@"'\'']+\.[^[:space:]@"'\'']+$'; then
+        echo "infra/tf: BUDGET_EMAIL in $file is missing or is not one email address" >&2
+        exit 1
+    fi
+    echo "$email"
+}
+
 case "$part" in
     shared)
         dir=shared
         vars=()
-        # The address the budget's email goes to. It is read from the keys file for this run
-        # only, and Terraform hides it as a sensitive value.
-        file=${LABRADOR_KEYS:-$HOME/.labrador/keys.env}
-        email=$(grep -E '^BUDGET_EMAIL=' "$file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)
-        email=$(echo "$email" | sed -E "s/^[[:space:]]*[\"']?//; s/[\"']?[[:space:]]*$//")
-        # One address and nothing else, so that a stray character can't reach an error message.
-        if ! echo "$email" | grep -qE '^[^[:space:]@"'\'']+@[^[:space:]@"'\'']+\.[^[:space:]@"'\'']+$'; then
-            echo "infra/tf: BUDGET_EMAIL in $file is missing or is not one email address" >&2
-            exit 1
-        fi
-        export TF_VAR_budget_email="$email"
-        # Terraform's debug log would print the address.
-        unset TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_LOG_PATH
+        TF_VAR_budget_email=$(email)
+        export TF_VAR_budget_email
         ;;
-    dev | prod) dir=env; vars=(-var-file="../$part.tfvars") ;;
+    dev | prod)
+        dir=env
+        vars=(-var-file="../$part.tfvars")
+        TF_VAR_alert_email=$(email)
+        export TF_VAR_alert_email
+        ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
 esac
+# Terraform's debug log would print the address.
+unset TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_LOG_PATH
 
 # One folder of Terraform's own files for each part, so dev and prod never share a state.
 export TF_DATA_DIR="$PWD/.terraform-$part"

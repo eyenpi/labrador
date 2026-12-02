@@ -118,3 +118,9 @@ variable "copy_days" {
   type        = number
   default     = 1
 }
+
+variable "alert_email" {
+  description = "Where the brief's alerts go. infra/tf reads it from BUDGET_EMAIL in the keys file"
+  type        = string
+  sensitive   = true
+}

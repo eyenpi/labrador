@@ -269,6 +269,9 @@ class Settings(_Strict):
     quote_refusals: int = Field(3, ge=1)
     # An alert needs a company whose lean is at least this likely and touches a large part of what it earns.
     alert_probability: float = Field(0.7, ge=0.5, le=1)
+    # The newest live run's alerts are mailed when the run is at most this many hours old, so a server's first
+    # send is not a pile of old alerts.
+    alert_mail_hours: float = Field(24, gt=0)
     # The most one reread of a thread may spend, in dollars.
     reread_budget_usd: float = Field(1, gt=0)
     # Requests to the SEC each second. The SEC allows ten.

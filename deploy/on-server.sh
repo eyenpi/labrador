@@ -97,6 +97,39 @@ next migrate
 mv /etc/labrador/server.next /etc/labrador/server
 mv /usr/local/bin/labrador.next /usr/local/bin/labrador
 
+# The email of the day's alerts. The program writes it, and the server sends it to the
+# environment's topic through its role, which the program's container can't reach. A
+# brief's alerts go once: the stamp keeps the last run sent.
+cat > /usr/local/bin/labrador-mail <<'MAIL'
+#!/bin/bash
+#   labrador-mail             the newest live brief with alerts that was not sent, as the timer runs it
+#   labrador-mail --run <n>   run n's alerts, of any scope, to try the way. It keeps no stamp
+set -euo pipefail
+. /etc/labrador/server
+folder=/var/lib/labrador
+stamp=$folder/mailed
+if [ "${1:-}" = --run ]; then
+    email=$(/usr/local/bin/labrador mail --run "${2:?labrador-mail --run <run>}")
+else
+    email=$(/usr/local/bin/labrador mail --after "$(cat "$stamp" 2>/dev/null || echo 0)")
+fi
+[ -n "$email" ] || exit 0
+run=$(head -n 1 <<<"$email")
+if ! [[ $run =~ ^[0-9]+$ ]]; then
+    echo "labrador-mail: the program's email does not start with its run" >&2
+    exit 1
+fi
+# The image's registry is named by the account: <account>.dkr.ecr.<region>.amazonaws.com.
+aws sns publish --region "$REGION" --topic-arn "arn:aws:sns:$REGION:${IMAGE%%.*}:labrador-$ENV-alerts" \
+    --subject "$(sed -n 2p <<<"$email")" --message "$(tail -n +3 <<<"$email")" >/dev/null
+echo "labrador-mail: sent the alerts of run $run"
+if [ "${1:-}" != --run ]; then
+    mkdir -p "$folder"
+    echo "$run" > "$stamp"
+fi
+MAIL
+chmod 755 /usr/local/bin/labrador-mail
+
 # A run is marked as the timer's only when the timer started it. systemd names the unit
 # that started a service in TRIGGER_UNIT, and a run a person starts has none.
 cat > /etc/systemd/system/labrador-fetch.service <<'UNIT'
@@ -111,7 +144,8 @@ Type=oneshot
 # The filter runs after fetch in the same run, also when fetch failed. Then the day's run, which starts
 # only when it is due, and opens a problem when its brief is late. Then the AI team's session on today's live run,
 # when the day's run worked and the AI team's session is due, and contributors when their days have passed.
-ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; /usr/local/bin/labrador day --timer && /usr/local/bin/labrador ai-team --timer && exec /usr/local/bin/labrador contributors --timer'
+# The alerts are mailed after the day's run, whether or not the AI team's session runs.
+ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; /usr/local/bin/labrador day --timer && { /usr/local/bin/labrador-mail; /usr/local/bin/labrador ai-team --timer && exec /usr/local/bin/labrador contributors --timer; }'
 UNIT
 
 timer=/etc/systemd/system/labrador-fetch.timer

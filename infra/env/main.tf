@@ -372,6 +372,11 @@ data "aws_iam_policy_document" "server" {
     resources = [aws_s3_bucket.private.arn]
   }
   statement {
+    sid       = "SendItsAlerts"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+  }
+  statement {
     sid       = "WriteItsOwnLogs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.program.arn}:*"]
@@ -419,6 +424,21 @@ resource "aws_instance" "server" {
   tags = { Name = local.name, "labrador-env" = var.env }
   # A newer system image must not replace a running server by itself.
   lifecycle { ignore_changes = [ami] }
+}
+
+# ---------- Alerts ----------
+
+# The alerts of the day's live brief, by email. The server sends each brief's once, through its
+# role: deploy/on-server.sh writes labrador-mail, which names the topic as labrador-<env>-alerts.
+# AWS emails the address once to ask it to confirm, and sends nothing to it before that.
+resource "aws_sns_topic" "alerts" {
+  name = "${local.name}-alerts"
+}
+
+resource "aws_sns_topic_subscription" "alerts" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
 }
 
 # ---------- GitHub ----------
