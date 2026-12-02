@@ -11,7 +11,8 @@ ROOT = Path(__file__).parent.parent
 PAGE_DEFAULTS = {
     "first_poll_days": 90,
     "x_first_poll_days": 7,
-    "read_every_days": {c: 1 for c in ("web", "page", "openalex", "github", "huggingface", "x")},
+    # The press is read every hour: GDELT writes a file every quarter hour.
+    "read_every_days": {c: 1 for c in ("web", "page", "openalex", "github", "huggingface", "x")} | {"press": 1 / 24},
     "run_every_hours": 1,
     "connectors_on": ["web", "page", "openalex", "github", "huggingface"],
     "openalex_window_days": 30,
@@ -150,7 +151,8 @@ def test_prod_runs_live_reaches_back_110_days_x_within_alis_budgets_and_the_filt
     # day runs, both by the defaults.
     assert changed == {
         "first_poll_days": 110,
-        "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1},
+        "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1,
+                            "press": 1 / 24},
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         "x_first_poll_budget_usd": 8,
         "x_daily_cap_usd": 1,
