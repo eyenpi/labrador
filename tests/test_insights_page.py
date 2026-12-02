@@ -144,3 +144,26 @@ def test_the_status_page_leads_to_the_days_and_the_cases(page):
     home = page("/status").text
 
     assert '<a href="/day">' in home and '<a href="/cases">' in home
+
+
+def test_a_runs_readings_lead_with_its_alerts_then_its_surest_leans(db, dsn, page):
+    # Most leans sit between 0.52 and 0.62, so the reader is shown the few strong ones first.
+    post = setup(db)
+    lean = lambda p: [LEANING | {"probability": p, "size": "some"}]  # noqa: E731
+    with sim_run(dsn) as run:
+        written = []
+        for title, companies, alert in (("Weak", lean(0.55), False), ("None", [], False), ("Strong", lean(0.75), False),
+                                        ("Alert", [LEANING], True)):
+            thread_id = json.loads(answer(run, "lead", "thread", {
+                "action": "open", "title": title, "summary": "s", "items": [{"item": post, "why": "w"}],
+                "reason": "r"}).text)["id"]
+            found = answer(run, "analyst", "write_reading", reading(
+                thread_id, post, claim({"item": post}, QUOTE), companies=companies, alert=alert))
+            assert not found.is_error, found.text
+            written.append(json.loads(found.text)["reading"])
+
+    shown = page(f"/day/{run.id}").text
+    order = sorted(written, key=lambda n: shown.index(f'href="/readings/{n}"'))
+
+    weak, none, strong, alert = written
+    assert order == [alert, strong, weak, none]

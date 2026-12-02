@@ -52,7 +52,10 @@ def run(dsn, run_id: int) -> dict | None:
                                               (entry["thread"], found["at"])).fetchone()["t"]
         readings = conn.execute(
             f"SELECT x.id AS reading, x.thread_id AS thread, {TITLE.format('x.thread_id', '%s')} AS title, x.agent,"
-            " x.alert, x.confidence, x.companies FROM reading x WHERE x.run_id = %s ORDER BY x.id",
+            " x.alert, x.confidence, x.companies FROM reading x WHERE x.run_id = %s"
+            # The alerts first, then the surest lean of each reading, so the few strong ones lead.
+            " ORDER BY x.alert DESC, (SELECT max((c->>'probability')::float) FROM jsonb_array_elements(x.companies) c)"
+            " DESC NULLS LAST, x.id",
             (found["at"], run_id)).fetchall()
     return found | {"brief": brief, "readings": readings}
 
