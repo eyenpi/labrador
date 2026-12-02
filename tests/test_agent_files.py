@@ -53,7 +53,9 @@ def test_the_committed_lock_names_no_organization_or_workspace(path):
     assert not re.search(r"\b(org|wrkspc)_\w+|organization|workspace", json.dumps(lock))
 
 
-def test_a_runs_agents_are_the_leads_latest_version_the_analyst_its_roster_names_and_the_environment(tmp_path):
+def test_a_runs_agents_are_the_lead_at_the_locks_version_the_analyst_its_roster_names_and_the_environment(tmp_path):
+    # The lock is committed with the code, so prod runs the version it was shipped with, and ant apply
+    # on another branch changes nothing that runs until its lock is pushed or shipped.
     from types import SimpleNamespace
 
     from anthropic.types.beta import BetaManagedAgentsAgent
@@ -66,12 +68,16 @@ def test_a_runs_agents_are_the_leads_latest_version_the_analyst_its_roster_names
         "./agents/lead.md": {"kind": "agent", "id": "agent_lead", "version": "3"},
         "./agents/analyst.md": {"kind": "agent", "id": "agent_analyst", "version": "1"},
         "./environments/run.yaml": {"kind": "environment", "id": "env_run"}}}))
-    lead = BetaManagedAgentsAgent.model_validate(LEAD | {
-        "created_at": "2026-12-01T21:01:00Z", "updated_at": "2026-12-01T21:01:00Z", "metadata": {},
-        "multiagent": {"type": "multiagent_20261001", "advisor": {"type": "disabled"}, "workflows": {"type": "disabled"},
-                       "subagents": {"type": "enabled", "inline_agents": {"type": "disabled"},
-                                     "predefined_agents": [{"type": "agent", "id": "agent_analyst", "version": 2}]}}})
-    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(retrieve=lambda agent_id: {"agent_lead": lead}[agent_id])))
+    def lead(version, analyst):
+        return BetaManagedAgentsAgent.model_validate(LEAD | {
+            "version": version, "created_at": "2026-12-01T21:01:00Z", "updated_at": "2026-12-01T21:01:00Z", "metadata": {},
+            "multiagent": {"type": "multiagent_20261001", "advisor": {"type": "disabled"}, "workflows": {"type": "disabled"},
+                           "subagents": {"type": "enabled", "inline_agents": {"type": "disabled"},
+                                         "predefined_agents": [{"type": "agent", "id": "agent_analyst", "version": analyst}]}}})
+    # Version 4 was applied after the lock was committed. Without a version, the API gives the latest.
+    versions = {3: lead(3, 2), 4: lead(4, 5), None: lead(4, 5)}
+    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(
+        retrieve=lambda agent_id, version=None: {"agent_lead": versions}[agent_id][version])))
 
     assert day.agents_now(client, lock) == {
         "lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2}, "environment": "env_run"}
@@ -97,7 +103,7 @@ def test_a_trial_lock_with_agents_alone_runs_in_the_main_locks_environment(tmp_p
         "metadata": {}, "multiagent": {"type": "multiagent_20261001", "advisor": {"type": "disabled"}, "workflows": {"type": "disabled"},
                                        "subagents": {"type": "enabled", "inline_agents": {"type": "disabled"},
                                                      "predefined_agents": [{"type": "agent", "id": "agent_trial_analyst", "version": 1}]}}})
-    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(retrieve=lambda agent_id: {"agent_trial_lead": lead}[agent_id])))
+    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(retrieve=lambda agent_id, version=None: {"agent_trial_lead": lead}[agent_id])))
 
     assert day.agents_now(client, trial) == {
         "lead": {"id": "agent_trial_lead", "version": 1}, "analyst": {"id": "agent_trial_analyst", "version": 1},

@@ -72,6 +72,36 @@ def test_a_reading_with_its_quotes_found_is_written_and_code_marks_the_holdings(
     assert [(c["ticker"], c["holding"]) for c in json.loads(companies)] == [("DATA", False), ("CHIP", True)]
 
 
+LEANING = {"name": "Data Store Inc", "ticker": "DATA", "direction": "down", "probability": 0.8, "tie": "named",
+           "size": "large", "how_it_earns": "Subscriptions to its database.", "what_changes": "It loses its chief executive."}
+
+
+def test_a_company_is_kept_with_its_lean_its_probability_its_tie_and_its_size(db, dsn):
+    post = setup(db)
+    with sim_run(dsn) as run:
+        thread_id = open_thread(run, post)
+        written = answer(run, "analyst", "write_reading", reading(
+            thread_id, post, claim({"item": post}, "who joins us from Data Store Inc"), companies=[LEANING]))
+        stored = rows(answer(run, "lead", "query", {"sql": "SELECT companies FROM reading"}))
+
+    assert not written.is_error, written.text
+    assert json.loads(stored[0][0]) == [LEANING | {"holding": False}]
+
+
+@pytest.mark.parametrize("company", [LEANING | {"probability": 0.6}, LEANING | {"size": "some"}])
+def test_an_alert_needs_a_company_whose_lean_is_sure_and_touches_much_of_what_it_earns(db, dsn, company):
+    # Alerts are rare: a reader asked to look at every possible effect stops looking.
+    post = setup(db)
+    good = claim({"item": post}, "who joins us from Data Store Inc")
+    with sim_run(dsn, settings=Settings(alert_probability=0.7)) as run:
+        thread_id = open_thread(run, post)
+        refused = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company]))
+        quiet = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company], alert=False))
+
+    assert refused.is_error and "alert" in refused.text and "0.7" in refused.text
+    assert not quiet.is_error, quiet.text
+
+
 def test_a_quote_with_other_spacing_and_quote_marks_still_matches(db, dsn):
     post = item(db, "https://lab.example/q", text="He said: “we will  ship\nit soon”.", published=T - HOUR)
     with sim_run(dsn) as run:
@@ -137,6 +167,14 @@ def test_after_the_refusals_of_the_setting_a_thread_gets_no_reading_that_day(db,
         # A company named with no line on how its revenue changes is not named.
         ({"companies": [{"name": "Data Store Inc", "ticker": "DATA", "direction": "down", "how_it_earns": "x"}]}, "what_changes"),
         ({"claims": []}, "claims"),
+        # A probability is how likely the lean is right, so below one half it should have leaned the other way.
+        ({"companies": [LEANING | {"probability": 0.3}]}, "probability"),
+        ({"companies": [LEANING | {"probability": 1.2}]}, "probability"),
+        ({"companies": [LEANING | {"probability": "high"}]}, "probability"),
+        # With a probability, a company leans: an even call is the likelier side at one half.
+        ({"companies": [LEANING | {"direction": "unclear"}]}, "up or down"),
+        ({"companies": [LEANING | {"tie": "cousin"}]}, "tie"),
+        ({"companies": [{k: v for k, v in LEANING.items() if k != "size"}]}, "size"),
     ],
 )
 def test_a_reading_that_lacks_a_field_or_breaks_its_rule_is_refused(db, dsn, changed, said):

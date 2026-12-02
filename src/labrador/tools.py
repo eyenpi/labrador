@@ -253,6 +253,10 @@ def uniform(text: str) -> str:
 
 DIRECTIONS = ("up", "down", "unclear")
 COMPANY = ("name", "ticker", "direction", "how_it_earns", "what_changes")
+# How the news reaches a company, and how much of what it earns the news touches. A company with a
+# probability leans up or down; readings written before probabilities came may say unclear.
+TIES = ("named", "substitute", "supplier", "customer", "rival", "rules")
+SIZES = ("small", "some", "large")
 
 
 def _source_text(conn, run, source) -> str:
@@ -288,10 +292,28 @@ def _companies(given) -> list[dict]:
         try:
             out.append({name: _text(company, name) for name in COMPANY})
         except Refused as refused:
-            raise Refused(f"Company {n}: {refused} Name a company only with a line on how its revenue changes.") from None
+            raise Refused(f"Company {n}: {refused} Name a company only with a line on what the news changes for what it earns.") from None
         if out[-1]["direction"] not in DIRECTIONS:
             raise Refused(f"Company {n}: direction is one of {', '.join(DIRECTIONS)}.")
+        if "probability" in company:
+            out[-1] |= _lean(n, company)
     return out
+
+
+def _lean(n, company) -> dict:
+    """A company's lean: up or down, the probability it is right, how the news reaches it and how much."""
+    probability = company["probability"]
+    if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not 0.5 <= probability <= 1:
+        raise Refused(f"Company {n}: probability is how likely its direction is right, from 0.5 to 1. Below 0.5,"
+                      " the other direction is the likelier one.")
+    if company["direction"] not in ("up", "down"):
+        raise Refused(f"Company {n}: direction is up or down, the likelier side. When it could fairly go either way,"
+                      " give a probability near 0.5.")
+    if company.get("tie") not in TIES:
+        raise Refused(f"Company {n}: tie is one of {', '.join(TIES)}.")
+    if company.get("size") not in SIZES:
+        raise Refused(f"Company {n}: size is one of {', '.join(SIZES)}: how much of what it earns the news touches.")
+    return {"probability": probability, "tie": company["tie"], "size": company["size"]}
 
 
 def _claims(given) -> list[dict]:
@@ -314,6 +336,11 @@ def _write_reading(run, agent, given) -> Answer:
     if not isinstance(given.get("alert"), bool):
         raise Refused("alert is true or false.")
     companies, claims = _companies(given), _claims(given)
+    bar = run.settings.alert_probability
+    leaning = [c for c in companies if "probability" in c]
+    if given["alert"] and leaning and not any(c["probability"] >= bar and c["size"] == "large" for c in leaning):
+        raise Refused(f"An alert needs a company whose direction has a probability of at least {bar:g} and whose"
+                      " size is large. Set alert to false, or say why a company's lean is that sure.")
     refusals = run.quote_refusals.get(thread_id, 0)
     if refusals >= run.settings.quote_refusals:
         raise Refused(f"Thread {thread_id} gets no reading today: {refusals} readings were refused for their quotes."

@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # The settings that decide what a run does, kept with the run.
 RUN_SETTINGS = (
     "day_run_hour", "day_budget_usd", "day_tool_calls", "query_rows", "query_seconds", "query_value_chars",
-    "page_chars", "screen_items", "quote_refusals", "sec_per_second", "sec_hits", "day_zones",
+    "page_chars", "screen_items", "quote_refusals", "alert_probability", "sec_per_second", "sec_hits", "day_zones",
 )
 
 
@@ -139,14 +139,17 @@ class Run:
 
 
 def agents_now(client, lock_file: Path = LOCK_FILE) -> dict:
-    """The agents a run uses now: the lead's latest version, the analyst's version its roster names, and the environment.
+    """The agents a run uses now: the lead at the version its lock names, the analyst's version that lead's
+    roster names, and the environment. The lock is committed with the code, so a changed prompt runs on dev
+    when its lock is pushed, and on prod when it is shipped.
 
     A trial lock holds a second pair of agents and no environment: it runs in the main lock's."""
     lock = json.loads(lock_file.read_text())
     resources = lock["resources"]
     environment = resources.get("./environments/run.yaml") or json.loads(LOCK_FILE.read_text())["resources"][
         "./environments/run.yaml"]
-    lead = client.beta.agents.retrieve(agent_id=resources["./agents/lead.md"]["id"])
+    named = resources["./agents/lead.md"]
+    lead = client.beta.agents.retrieve(agent_id=named["id"], version=int(named["version"]))
     analyst_id = resources["./agents/analyst.md"]["id"]
     roster = lead.multiagent.subagents.predefined_agents
     analyst = next(a for a in roster if getattr(a, "id", None) == analyst_id)
@@ -207,7 +210,7 @@ DROPS = (anthropic.APIConnectionError, anthropic.APITimeoutError, anthropic.Inte
 class Driver:
     """Reads a session's events and answers each custom tool call once, until the session ends."""
 
-    def __init__(self, client, run: Run, session_id: str, clock):
+    def __init__(self, client, run: Run, session_id: str, clock, probe: bool = False):
         self.client, self.run, self.session_id, self.clock = client, run, session_id, clock
         self.sessions = client.beta.sessions
         self.seen: set[str] = set()
@@ -215,6 +218,10 @@ class Driver:
         self.agents: dict[str, str] = {}
         self.calls = 0
         self.reminded = False
+        # A probe is the analyst alone, reading a thread again: it records no call and ends with its turn.
+        self.probe = probe
+        self.kept: dict[str, tools.Answer] = {}
+        self.readings: list[dict] = []
 
     def go(self, message: str) -> tuple[str, str | None]:
         """Send the first message and follow the session. Returns the run's status and a note."""
@@ -266,6 +273,8 @@ class Driver:
         return None if answered_now else last
 
     def _ended(self, why: str) -> tuple[str, str | None] | None:
+        if why == "end_turn" and self.probe:
+            return "finished", None
         if why == "end_turn":
             if self._brief_written():
                 return "finished", None
@@ -304,13 +313,15 @@ class Driver:
 
     def _agent(self, thread: str | None) -> str:
         if not thread:
-            return "lead"
+            return "analyst" if self.probe else "lead"
         if thread not in self.agents:
             found = self.sessions.threads.retrieve(thread, session_id=self.session_id)
             self.agents[thread] = found.agent.name
         return self.agents[thread]
 
     def _answer(self, event) -> None:
+        if self.probe:
+            return self._probe_answer(event)
         agent = self._agent(event.session_thread_id)
         started = time.monotonic()
         with psycopg.connect(self.run.dsn, row_factory=dict_row) as conn:
@@ -342,6 +353,22 @@ class Driver:
                     "UPDATE agent_call SET output = %s, is_error = %s, took_ms = %s, answered_at = %s WHERE event_id = %s",
                     (found.text, found.is_error, round((time.monotonic() - started) * 1000), self.clock.now(), event.id),
                 )
+        self._send(event, found)
+
+    def _probe_answer(self, event) -> None:
+        found = self.kept.get(event.id)
+        if found is None:
+            try:
+                found = tools.answer(self.run, self._agent(event.session_thread_id), event.name, event.input)
+            except Exception as error:  # a fault of ours: the session must still get an answer
+                logger.exception("The tool %s failed", event.name)
+                found = tools.Answer(f"The tool failed: {type(error).__name__}. Try again, or go on without it.", True)
+            self.kept[event.id] = found
+            if event.name == "write_reading" and not found.is_error:
+                self.readings.append(dict(event.input) | {"companies": json.loads(found.text)["companies"]})
+        self._send(event, found)
+
+    def _send(self, event, found: tools.Answer) -> None:
         self.sessions.events.send(session_id=self.session_id, events=[{
             "type": "user.custom_tool_result", "custom_tool_use_id": event.id,
             "content": [{"type": "text", "text": found.text}], "is_error": found.is_error,
@@ -497,6 +524,52 @@ def ask(dsn: str, run_id: int, tool: str, given: dict, settings: Settings) -> to
     with Run(run_id, found["at"], found["simulation_id"], settings, dsn, found["agents"], agent_dsn, lock,
              writes=False) as run:
         return tools.answer(run, "lead", tool, given)
+
+
+# What a reread asks when it is given no question: what the lead asks of a thread that matters.
+QUESTION = "What does this thread's news mean for listed companies, and for the fund's holdings among them?"
+
+
+def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, agents: dict, question: str = QUESTION,
+           clock=Clock()) -> dict:
+    """The analyst reads a thread again as a past run would have had it read: at the run's T, in its scope, with the
+    thread's items at the end of that run and without the reading that run wrote. Nothing is stored. Two versions of
+    the prompts are compared this way on the same inputs.
+
+    Returns the session's status and cost, and each reading the analyst wrote that passed its checks."""
+    lock = _lock(dsn)
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            found = conn.execute("SELECT at, simulation_id FROM day_run WHERE id = %s", (run_id,)).fetchone()
+            if not found:
+                raise ValueError(f"There is no run {run_id}.")
+            sight.write_item_times(conn, settings.day_zones)
+        agent_dsn = sight.open_views(dsn, run_id, found["at"], found["simulation_id"], hide_readings_of=run_id)
+    except BaseException:
+        lock.close()
+        raise
+    with Run(run_id, found["at"], found["simulation_id"], settings, dsn, agents, agent_dsn, lock, writes=False) as run:
+        view = lambda name: sql.Identifier(sight.schema_of(run_id), name)  # noqa: E731
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            thread = conn.execute(sql.SQL("SELECT title FROM {} WHERE id = %s").format(view("thread")), (thread_id,)).fetchone()
+            members = [r["item_id"] for r in conn.execute(sql.SQL(
+                "SELECT item_id FROM {} WHERE thread_id = %s ORDER BY added_at, item_id").format(view("thread_item")), (thread_id,))]
+        if thread is None:
+            raise ValueError(f"Thread {thread_id} is not one run {run_id} could see.")
+        session = client.beta.sessions.create(
+            agent={"type": "agent", "id": agents["analyst"]["id"], "version": agents["analyst"]["version"]},
+            environment_id=agents["environment"],
+            budget={"type": "limit", "max_list_cost": {"amount": str(round(settings.reread_budget_usd * 100)), "currency": "USD"}},
+            title=f"labrador reread of thread {thread_id} as run {run_id}",
+            metadata={"reread_of_run": str(run_id), "thread": str(thread_id)},
+        )
+        logger.info("Reread of thread %s as run %s: session %s", thread_id, run_id, session.id)
+        driver = Driver(client, run, session.id, clock, probe=True)
+        status, note = driver.go(f"Thread {thread_id}, \"{thread['title']}\". Its items: "
+                                 f"{', '.join(str(m) for m in members)}. The question: {question}")
+        usage = client.beta.sessions.retrieve(session_id=session.id).usage
+    cost = float(Decimal(usage.list_cost.amount) / 100) if usage.list_cost else None
+    return {"session": session.id, "status": status, "note": note, "cost": cost, "readings": driver.readings}
 
 
 def late(dsn: str, now: datetime, settings: Settings) -> str | None:

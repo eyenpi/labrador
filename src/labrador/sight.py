@@ -114,7 +114,7 @@ VIEWS = {
         FROM public.reading rd
         JOIN public.thread th ON th.id = rd.thread_id
         JOIN public.day_run r ON r.id = rd.run_id
-        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND r.at <= {t}""",
+        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND r.at <= {t} AND rd.run_id IS DISTINCT FROM {hidden}""",
 }
 
 
@@ -129,11 +129,13 @@ def drop_all(conn) -> None:
     conn.execute(sql.SQL("ALTER ROLE {} NOLOGIN PASSWORD NULL").format(sql.Identifier(ROLE)))
 
 
-def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None) -> str:
-    """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to."""
+def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, hide_readings_of: int | None = None) -> str:
+    """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to.
+
+    A thread read again as a past run had it hides the readings that run wrote, as they were not there yet."""
     schema = schema_of(run_id)
     seen = "t.at <= {t}" if simulation_id is not None else "i.first_seen_at <= {t}"
-    values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id)}
+    values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of)}
     password = secrets.token_urlsafe(32)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         drop_all(conn)

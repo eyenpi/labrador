@@ -152,7 +152,8 @@ def _cost(cost) -> str:
 
 
 def _company(c) -> str:
-    return f"{c['name']} ({c['ticker']}): {c['direction']}{', a holding' if c.get('holding') else ''}"
+    lean = f" {c['probability']:.2f}, {c['tie']}, {c['size']}" if "probability" in c else ""
+    return f"{c['name']} ({c['ticker']}): {c['direction']}{lean}{', a holding' if c.get('holding') else ''}"
 
 
 def runs_page(rows) -> str:

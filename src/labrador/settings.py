@@ -259,6 +259,10 @@ class Settings(_Strict):
     screen_items: int = Field(100, ge=1)
     # Quote refusals before a thread gets no reading that day.
     quote_refusals: int = Field(3, ge=1)
+    # An alert needs a company whose lean is at least this likely and touches a large part of what it earns.
+    alert_probability: float = Field(0.7, ge=0.5, le=1)
+    # The most one reread of a thread may spend, in dollars.
+    reread_budget_usd: float = Field(1, gt=0)
     # Requests to the SEC each second. The SEC allows ten.
     sec_per_second: float = Field(2, gt=0, le=10)
     # Hits one search of filings returns, each checked against its time of acceptance.

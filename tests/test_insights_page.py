@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from labrador.tools import answer
 from tests.made_up_day import HOUR, T, item, sim_run
-from tests.test_readings import claim, open_thread, reading, setup
+from tests.test_readings import LEANING, claim, open_thread, reading, setup
 from tests.test_status_page import page  # noqa: F401, the fixture
 
 QUOTE = "who joins us from Data Store Inc, where she was chief executive"
@@ -25,7 +25,9 @@ def day_with_an_alert(db, dsn):
         thread_id = open_thread(run, post)
         written = answer(run, "analyst", "write_reading", reading(
             thread_id, post, claim({"item": post}, QUOTE),
-            claim({"source": filing}, "Our chief executive has resigned", "She resigned.")))
+            claim({"source": filing}, "Our chief executive has resigned", "She resigned."),
+            # A reading written before probabilities came says unclear; a later one leans, with its probability.
+            companies=[LEANING, reading(0, 0)["companies"][1]]))
         reading_id = json.loads(written.text)["reading"]
         brief = answer(run, "lead", "write_brief", {
             "alerts": [{"reading": reading_id, "line": "Data Store Inc loses its chief executive to a lab."}],
@@ -53,7 +55,7 @@ def test_a_reading_shows_its_companies_and_each_claim_with_its_quote_and_its_sou
     shown = page(f"/readings/{reading_id}").text
 
     # The factsheet that lists Data Store Inc became public after T, so it was no holding then.
-    assert "Data Store Inc (DATA): down" in shown and "Chip Maker Inc (CHIP): unclear, a holding" in shown
+    assert "Data Store Inc (DATA): down 0.80, named, large" in shown and "Chip Maker Inc (CHIP): unclear, a holding" in shown
     assert QUOTE in shown and f'<a href="/items/{post}">' in shown
     assert "Our chief executive has resigned" in shown and f'<a href="/sources/{filing}">' in shown
     assert f'<a href="/threads/{thread_id}">' in shown

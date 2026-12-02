@@ -108,6 +108,13 @@ def main(argv=None) -> int:
     simulating.add_argument("--resume", type=int, help="go on with this simulation from its first day not finished")
     simulating.add_argument("--lock", type=Path, default=day.LOCK_FILE,
                             help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
+    rereading = commands.add_parser(
+        "reread", help="the analyst reads a thread again as a past run had it, at its T, and prints what it wrote. It stores nothing")
+    rereading.add_argument("run", type=int, help="the run's number")
+    rereading.add_argument("thread", type=int, help="the thread's number")
+    rereading.add_argument("--lock", type=Path, default=day.LOCK_FILE,
+                           help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
+    rereading.add_argument("--question", default=day.QUESTION, help="what the analyst is asked")
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
     asking.add_argument("run", type=int, help="the run's number")
     asking.add_argument("tool", help="query, read_item, screen, search_filings, read_filing or write_reading")
@@ -292,7 +299,7 @@ def main(argv=None) -> int:
         print(evaluate.report(dsn, _settings()))
     elif args.command == "day" and args.timer and not _due(dsn, _at(args), _settings()):
         print("The day's run is not due.")
-    elif args.command in ("day", "simulate"):
+    elif args.command in ("day", "simulate", "reread"):
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             print(f"{args.command}: there is no ANTHROPIC_API_KEY", file=sys.stderr)
@@ -300,7 +307,10 @@ def main(argv=None) -> int:
         loaded = _settings()
         client = anthropic.Anthropic(api_key=key)
         try:
-            if args.command == "day":
+            if args.command == "reread":
+                got = day.reread(dsn, args.run, args.thread, loaded, client, day.agents_now(client, args.lock), args.question)
+                print(json.dumps(got, ensure_ascii=False, indent=1))
+            elif args.command == "day":
                 run_id = day.run_day(dsn, _at(args), None, loaded, client, day.agents_now(client))
                 if args.timer:
                     day.brief_problem(dsn, datetime.now(timezone.utc), loaded)
@@ -312,7 +322,7 @@ def main(argv=None) -> int:
             else:
                 print("simulate: give a start and an end, or --resume and a simulation", file=sys.stderr)
                 return 2
-        except (day.Busy, day.RunExists) as refused:
+        except (day.Busy, day.RunExists, ValueError) as refused:
             print(f"{args.command}: {refused}", file=sys.stderr)
             return 1
     elif args.command == "ask":

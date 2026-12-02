@@ -65,8 +65,10 @@ def test_the_commands_say_so_when_there_is_no_key_for_anthropic(dsn, monkeypatch
 
     assert main(["simulate", "2026-09-28", "2026-09-28"]) == 1
     assert main(["day"]) == 1
+    assert main(["reread", "1", "2"]) == 1
 
-    assert capsys.readouterr().err.splitlines() == ["simulate: there is no ANTHROPIC_API_KEY", "day: there is no ANTHROPIC_API_KEY"]
+    assert capsys.readouterr().err.splitlines() == ["simulate: there is no ANTHROPIC_API_KEY", "day: there is no ANTHROPIC_API_KEY",
+                                                    "reread: there is no ANTHROPIC_API_KEY"]
 
 
 def test_a_simulation_refused_while_a_run_is_going_leaves_no_simulation_behind(db, dsn):
