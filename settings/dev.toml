@@ -6,9 +6,10 @@ first_poll_days = 7
 # the regular way.
 run_polls = "cases"
 
+# The press is on, and polls only when the regular polls are back, or by hand with fetch --between.
 # X is on, within the budgets Ali gave: $5 for all first polls (raised from $3 on 1 December 2026,
 # for the cases' company channels), and $1 for each UTC day after them.
-connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
+connectors_on = ["web", "page", "openalex", "github", "huggingface", "x", "press"]
 x_first_poll_budget_usd = 5
 x_daily_cap_usd = 1
 

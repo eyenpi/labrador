@@ -170,7 +170,8 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
     assert changed == {
         "run_polls": "cases",
         "first_poll_days": 7,
-        "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
+        # The press may run on dev. It polls only when dev's regular polls are back, or by hand with --between.
+        "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x", "press"],
         # Ali raised it from $3 on 1 December 2026, for the X polls of the cases' company channels.
         "x_first_poll_budget_usd": 5,
         "x_daily_cap_usd": 1,
