@@ -63,9 +63,11 @@ def first_message(run) -> str:
             new = sql.SQL("i.first_seen_at > %(since)s AND EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id"
                           " AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
         items = conn.execute(sql.SQL(
-            "SELECT v.id, v.time, v.owner, v.connector, v.title, f.result, f.reason FROM {item} v"
+            "SELECT v.id, v.time, v.owner, v.connector, coalesce(v.title, left(v.text, %(chars)s)) AS title, f.result,"
+            " f.reason FROM {item} v"
             " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
-        ).format(item=view("item"), filter=view("filter_result"), new=new), {"since": since}).fetchall()
+        ).format(item=view("item"), filter=view("filter_result"), new=new),
+            {"since": since, "chars": run.settings.first_message_title_chars * 2}).fetchall()
         threads = conn.execute(sql.SQL(
             "SELECT t.id, t.title, t.summary, t.opened_at, t.last_news,"
             " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"

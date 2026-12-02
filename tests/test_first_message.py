@@ -72,3 +72,15 @@ def test_a_long_title_is_cut_at_the_setting_in_the_first_message(db, dsn):
         message = day.first_message(run)
 
     assert "Word Word Word Word " in message and "Word Word Word Word Word" not in message
+
+
+def test_an_item_with_no_title_such_as_a_post_shows_the_start_of_its_text(db, dsn):
+    # X gives a post no title. Without its words the lead can't tell one post from another without reading each.
+    from tests.made_up_day import sim_run
+
+    post = item(db, "https://x.example/lab/status/1", title=None, text="Our agent now books\nand pays for you. " + "More " * 40,
+                published=T - HOUR)
+    with sim_run(dsn, settings=Settings(first_message_title_chars=40)) as run:
+        message = day.first_message(run)
+
+    assert f"[{post}] 2026-09-28 12:00 UTC | Lab One, web | Our agent now books and pays for you. Mo |" in message
