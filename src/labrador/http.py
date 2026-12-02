@@ -86,10 +86,10 @@ class Fetcher:
         GDELT's index of the press is.
         """
         # Where robots rules apply, the host is a site. Anywhere else it is an API.
-        self._zipped = zipped
-        return self._get(address, hosts, robots, bearer, pause, api=not robots)
+        return self._get(address, hosts, robots, bearer, pause, api=not robots, zipped=zipped)
 
-    def _get(self, address: str, hosts: set[str], robots: bool, bearer: str | None, pause: float, api: bool) -> Page:
+    def _get(self, address: str, hosts: set[str], robots: bool, bearer: str | None, pause: float, api: bool,
+             zipped: bool = False) -> Page:
         allowed = {_host(name) for name in hosts}
         for _ in range(self.settings.redirects + 1):
             host = _host(urlsplit(address).hostname or "")
@@ -98,7 +98,7 @@ class Fetcher:
             if robots and not self._robots_for(address, hosts).allows(address):
                 raise Skipped(f"robots.txt of {host} does not allow {address}")
             with self._one_at_a_time(host):
-                response, body = self._ask(address, host, bearer, pause, api)
+                response, body = self._ask(address, host, bearer, pause, api, zipped)
             if not response.has_redirect_location:
                 return Page(address, body)
             address = str(response.next_request.url)
@@ -136,7 +136,7 @@ class Fetcher:
         return rules
 
     def _ask(
-        self, address: str, host: str, bearer: str | None, pause: float, api: bool
+        self, address: str, host: str, bearer: str | None, pause: float, api: bool, zipped: bool = False
     ) -> tuple[httpx.Response, bytes]:
         """One request with its tries. Raises when no try gave an answer to use."""
         for tries, wait in enumerate([*self.settings.retry_waits_seconds, None], start=1):
@@ -149,7 +149,7 @@ class Fetcher:
                 if since_last < pause:
                     self.clock.sleep(pause - since_last)
             try:
-                response, body = self._once(address, bearer)
+                response, body = self._once(address, bearer, zipped)
             except httpx.TimeoutException:
                 why = "timeout"
             except httpx.InvalidURL as error:
@@ -182,14 +182,14 @@ class Fetcher:
                 raise Failed(f"{why} from {address}, after {tries} tries")
             self.clock.sleep(wait)
 
-    def _once(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
+    def _once(self, address: str, bearer: str | None, zipped: bool = False) -> tuple[httpx.Response, bytes]:
         """One request, under the time cap: connecting, the headers and the body together."""
         try:
-            return asyncio.run(asyncio.wait_for(self._read(address, bearer), self.settings.request_seconds))
+            return asyncio.run(asyncio.wait_for(self._read(address, bearer, zipped), self.settings.request_seconds))
         except TimeoutError:
             raise httpx.ReadTimeout(f"{address} took over {self.settings.request_seconds} seconds") from None
 
-    async def _read(self, address: str, bearer: str | None) -> tuple[httpx.Response, bytes]:
+    async def _read(self, address: str, bearer: str | None, zipped: bool = False) -> tuple[httpx.Response, bytes]:
         """The request itself, under the size cap. Only a 2xx body is read."""
         cap = int(self.settings.largest_body_mb * 1024 * 1024)
         over = Skipped(f"{address} is over {self.settings.largest_body_mb} MB")
@@ -202,7 +202,7 @@ class Fetcher:
                 if not response.is_success:
                     return response, b""
                 kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-                if not _known_type(kind) and not (getattr(self, "_zipped", False) and kind == "application/zip"):
+                if not _known_type(kind) and not (zipped and kind == "application/zip"):
                     raise Skipped(f"{address} is of an unknown type, {kind or 'none given'}")
                 if int(response.headers.get("content-length", "0") or 0) > cap:
                     raise over

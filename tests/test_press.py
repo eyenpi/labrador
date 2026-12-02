@@ -52,3 +52,19 @@ def test_the_keep_rule_matches_our_names_as_gdelt_writes_them_and_says_why():
     assert press.matched(row, watch) == [("person", "Sam Altman"), ("holding", "NVIDIA Corporation"),
                                          ("holding", "Alphabet Inc Class A"), ("company", "Oracle"), ("case", "MongoDB")]
     assert press.matched({"persons": ["huang jinkun"], "orgs": ["metaverse technology"]}, watch) == []
+
+
+def test_only_the_request_that_asks_for_a_zip_lets_one_through():
+    import httpx
+    import pytest
+    from labrador.clock import Clock
+    from labrador.http import Fetcher, Skipped
+    from labrador.settings import Settings
+    body = zipped(gkg_row(1, "https://news.example/a", "news.example"))
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body,
+                                                                   headers={"content-type": "application/zip"}))
+    fetcher = Fetcher(Settings(retry_waits_seconds=[]), Clock(), transport=transport)
+
+    assert fetcher.get("https://data.gdeltproject.org/gdeltv2/a.zip", hosts={"data.gdeltproject.org"}, zipped=True).body == body
+    with pytest.raises(Skipped, match="unknown type"):
+        fetcher.get("https://data.gdeltproject.org/gdeltv2/a.zip", hosts={"data.gdeltproject.org"})
