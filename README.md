@@ -71,6 +71,7 @@ The program is one command.
 | `labrador contributors --proxy <run> [--until <time>]` | The score's check against a proxy that is not among its inputs: how many other owners we follow named each contribution after the window. It prints Spearman's rank correlation and the share named in the top and the bottom quarter of scores, with their counts |
 | `labrador contributors --sample <run> [--n 20]`, `ai-team --alerts`, `labrador marked <file>` | A sample of a run's contributions, or every AI team alert, as a CSV for a person to mark yes or no, kept outside the repository. `marked` prints the numbers of a marked file |
 | `labrador press --measure <day>` | Reads a day of GDELT's index and counts what the keep rule keeps and why. It stores nothing |
+| `labrador mail --after <run>`, `mail --run <run>` | Prints the email of the newest live run after the run given whose brief has an alert, no older than `alert_mail_hours`, or of the run given, of any scope: the run, the subject, then the body. The server's `labrador-mail` sends it to the environment's SNS topic after each day's run, once |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It begins with the canonical test of `docs/steps/cases.md`: the events of the cases held, their items' times, the known items found and their dates, each with the misses named, and what fetch can't reach. The canonical test begins with the pairs of a case and a channel that are done, and why each other one is not. Then one block for each case: what we hold of its events, what its window holds, its events held of those on a source we follow, its pairs done, and whether it can run. With `periods` set, a section says how many pairs of a period and an X account are done, what they spent, and why each other one is not. It reads each feed that is on now, and changes nothing in the database |
 | `labrador add-org <name> <kind>`, `add-person <name>` | Adds a lab or an evaluator, or a person to follow |
@@ -105,6 +106,8 @@ A push to `main` runs `./check` on GitHub. When it passes, GitHub builds the ima
 Everything under `infra/` except `plan` changes AWS, so ask first.
 
 Prod is made from the same definition as dev, with `infra/prod.tfvars`. Its GitHub role trusts only runs in the GitHub environment `prod`, which allows `main` only, and the role's name is the environment's secret `PROD_ROLE`. Prod's own settings file turns X on there, with its own budgets. The copy is the one way data crosses: prod's server leaves a dump of its database in prod's bucket under `copy/`, dev's server may read it there, and the bucket removes it after a day.
+
+The day's alerts are mailed to the address in `BUDGET_EMAIL` of the keys file, through each environment's SNS topic, `labrador-<env>-alerts`, which AWS sends only after the address confirms. The server sends through its own role, which the program's container can't reach. On prod, an alarm mails the same topic when no channel has been polled for `quiet_hours`, 2, as when the server or its timer is down, and again when polls come back.
 
 ## The app
 
