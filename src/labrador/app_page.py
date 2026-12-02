@@ -402,17 +402,19 @@ def person_page(data) -> str:
     return _page(data["name"], body + _owner_html(data))
 
 
-def answer(dsn, path: str, password: str, extra=None) -> tuple[str, str] | None:
-    """The kind and body that answer a path of the app, or None to leave it to the other pages. extra(kind, data)
-    may give a section to add to a register page, such as the contributors'."""
+def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
+    """The kind and body that answer a path of the app, or None to leave it to the other pages."""
     html = "text/html; charset=utf-8"
-    found = re.fullmatch(r"/(api/)?(?:(sim|ai|ai/readings|threads|readings|orgs|people)/(\d{1,9})|(register))?", path)
+    found = re.fullmatch(r"/(api/)?(?:(sim|ai|ai/readings|threads|readings|orgs|people)/(\d{1,9})|(register|contributors))?", path)
     if not found:
         return None
     api, kind, number, named = found.groups()
     if kind is None and named is None:
         data = front(dsn, None)
         return ("application/json", as_json(data)) if api else (html, front_page(data, password))
+    if named == "contributors":
+        data = contributors_data(dsn)
+        return ("application/json", as_json(data)) if api else (html, contributors_page(data))
     if named == "register":
         data = register(dsn)
         return ("application/json", as_json(data)) if api else (html, register_page(data))
@@ -454,8 +456,8 @@ def answer(dsn, path: str, password: str, extra=None) -> tuple[str, str] | None:
         data = (org if kind == "orgs" else person)(dsn, number)
         if data is None:
             return None
-        if extra:
-            data["contributions"] = None if api else extra(kind, data)
+        mine = contributions_of(dsn, "org_id" if kind == "orgs" else "person_id", number)
+        data["contributions"] = mine if api else contributions_html(mine, kind)
         return ("application/json", as_json(data)) if api else (html, (org_page if kind == "orgs" else person_page)(data))
     return None
 
@@ -501,3 +503,67 @@ def case_section(dsn, settings, number: int) -> str:
     body += ["<h2>Then the fact</h2>", f"<p>{_when(fact_at)}. {escape(view.case['fact'])}</p>",
              "<p>What the shares did is a record of what happened, not a forecast. The system never sees a price.</p>"]
     return "\n".join(body)
+
+
+# Contributors.
+
+def contributors_data(dsn) -> dict | None:
+    """The newest finished run of all owners, its contributors by score with their inputs, and its contributions."""
+    with _connect(dsn) as conn:
+        found = conn.execute("SELECT id AS run, at, window_days, model, cost, refused FROM contributor_run"
+                             " WHERE status = 'finished' AND owners IS NULL ORDER BY at DESC, id DESC LIMIT 1").fetchone()
+        if not found:
+            return None
+        found["contributors"] = conn.execute(
+            "SELECT c.org_id AS org, c.person_id AS person, coalesce(o.name, p.name) AS name, c.score, c.inputs, c.before"
+            " FROM contributor c LEFT JOIN org o ON o.id = c.org_id LEFT JOIN person p ON p.id = c.person_id"
+            " WHERE c.run_id = %s ORDER BY c.score DESC, name", (found["run"],)).fetchall()
+    return found
+
+
+def contributions_of(dsn, column: str, owner_id: int) -> list[dict]:
+    with _connect(dsn) as conn:
+        return conn.execute(
+            f"SELECT c.id, c.name, c.what, c.kind, c.on_date, c.items, c.why, c.reader, c.score, c.inputs, r.at,"
+            f" r.window_days FROM contribution c JOIN contributor_run r ON r.id = c.run_id WHERE c.{column} = %s AND"
+            " r.id = (SELECT id FROM contributor_run WHERE status = 'finished' AND owners IS NULL ORDER BY at DESC, id DESC"
+            " LIMIT 1) ORDER BY c.score DESC", (owner_id,)).fetchall()
+
+
+SCORE_SAID = ("A contribution's score is the mean of three ranks among all contributions of the run, with equal"
+              " weights: the filter's total for its strongest item, how many of our items show it, and on how many"
+              " kinds of channel. A contributor's score is the sum of its contributions' scores.")
+
+
+def contributors_page(data) -> str:
+    if data is None:
+        return _page("Contributors", ["<p>No run yet.</p>"])
+    body = [f"<p>The window: {data['window_days']} days to {_when(data['at'])}. {escape(SCORE_SAID)}"
+            f" Read by {escape(data['model'])}, {_cost(data['cost'])}; {data['refused']} contributions were dropped"
+            " because a quote was not in its item.</p>",
+            "<table><tr><th>Lab or person</th><th>Score</th><th>Contributions</th><th>Items</th>"
+            "<th>Items in the window before</th></tr>"]
+    for c in data["contributors"]:
+        link = f"/orgs/{c['org']}" if c["org"] else f"/people/{c['person']}"
+        body.append(f"<tr><td>{_a(link, c['name'])}</td><td>{c['score']:g}</td><td>{c['inputs']['contributions']}</td>"
+                    f"<td>{c['inputs']['items']}</td><td>{c['before']['items']}</td></tr>")
+    body.append("</table>")
+    return _page("Contributors", body)
+
+
+def contributions_html(contributions: list[dict], owner_kind: str) -> str:
+    if not contributions:
+        return "<h2>Key contributions</h2><p>None in the newest run.</p>"
+    first = contributions[0]
+    whose = "the lab's own channels" if owner_kind == "orgs" else "the person's own channels"
+    out = [f"<h2>Key contributions, {first['window_days']} days to {_when(first['at'])}</h2>",
+           f"<p>From {whose}. {escape(SCORE_SAID)}</p><ol>"]
+    for c in contributions:
+        quotes = "".join(f"<blockquote>{escape(e['quote'])}</blockquote><p>From {_a(f'/items/{e['item']}', f'item {e['item']}')}.</p>"
+                         for e in c["items"])
+        inputs = c["inputs"]
+        out.append(f"<li><p><strong>{escape(c['name'])}</strong>, a {escape(c['kind'])}, {c['on_date']}, for"
+                   f" {escape(c['reader'])}. {escape(c['what'])}</p><p>{escape(c['why'])}</p>{quotes}"
+                   f"<p>Score {c['score']:g}, from the filter's total {inputs['strength']:g}, {inputs['items']} items,"
+                   f" {inputs['connectors']} kinds of channel.</p></li>")
+    return "\n".join(out + ["</ol>"])

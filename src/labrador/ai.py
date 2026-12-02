@@ -160,3 +160,15 @@ def due(dsn: str, now: datetime, settings: Settings) -> int | None:
             " AND a.status IN ('running', 'finished', 'stopped at budget')) ORDER BY r.at DESC LIMIT 1",
             (hour,)).fetchone()
     return found[0] if found else None
+
+
+def alerts_sample(dsn: str) -> list[dict]:
+    """Every AI team alert, for a person to judge in a private file: would the AI team want it? The person writes yes
+    or no in useful."""
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT x.id, r.id AS run, r.simulation_id, r.at, x.what_it_is, x.what_to_do, x.confidence, x.alert_why"
+            " FROM ai_reading x JOIN day_run r ON r.id = x.run_id WHERE x.alert ORDER BY r.at, x.id").fetchall()
+    return [{"reading": r["id"], "run": r["run"], "scope": f"simulation {r['simulation_id']}" if r["simulation_id"] else "live",
+             "at": f"{r['at']:%Y-%m-%d %H:%M}", "what_it_is": r["what_it_is"], "what_to_do": r["what_to_do"],
+             "confidence": str(r["confidence"]), "why": r["alert_why"], "useful": ""} for r in rows]

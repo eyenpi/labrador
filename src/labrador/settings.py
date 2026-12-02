@@ -290,6 +290,29 @@ class Settings(_Strict):
     web_search_usd: float = Field(0.01, ge=0)
     session_hour_usd: float = Field(0.08, ge=0)
 
+    # Contributors. Its design is docs/prompts/5-contributors.md.
+    # The window's length in days, ending at the time the run is given.
+    contributors_window_days: int = Field(90, ge=1)
+    # The most items of one owner the model reads, the strongest first by the filter's total, and the characters
+    # of each item's text it gets.
+    contributors_items: int = Field(150, ge=1)
+    contributors_item_chars: int = Field(600, ge=50)
+    # The most key contributions of one owner.
+    contributors_per_owner: int = Field(5, ge=1)
+    # The model, its effort, and the most tokens of one answer. The model is Ali's call from the measure of two.
+    contributors_model: str = "claude-sonnet-5-5"
+    contributors_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    contributors_max_tokens: int = Field(8000, ge=1000)
+    # Days after a run's window in which the proxy counts other owners naming a contribution.
+    contributors_proxy_days: int = Field(30, ge=1)
+    # Anthropic's list prices, dollars per million tokens: input, output, cached read, cached write. As of 3
+    # November 2026. The Batch API takes the share batch_discount of them.
+    contributors_prices_usd: dict[str, list[float]] = {
+        "claude-opus-5-5": [4, 20, 0.2, 5], "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+        "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
+    }
+    batch_discount: float = Field(0.5, gt=0, le=1)
+
     # The app. The most bytes a mark's form may send.
     mark_body_bytes: int = Field(2000, ge=100)
 

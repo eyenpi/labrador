@@ -11,11 +11,12 @@ import os
 import sys
 from pathlib import Path
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import anthropic
+import psycopg
 
-from labrador import ai, day, db, deletions, evaluate, settings
+from labrador import ai, contributors, day, db, deletions, evaluate, marks_file, settings
 from labrador import filter as labrador_filter
 from labrador import labels
 from labrador.clock import Clock
@@ -122,6 +123,18 @@ def main(argv=None) -> int:
     teaming.add_argument("run", nargs="?", type=int, help="the run's number")
     teaming.add_argument("--simulation", type=int, help="each finished day of this simulation, in order, not done yet")
     teaming.add_argument("--timer", action="store_true", help="started by the timer: after today's live run, when due")
+    teaming.add_argument("--alerts", action="store_true", help="print every AI team alert as a CSV for a person to judge")
+    scoring = commands.add_parser(
+        "contributors", help="each lab's and person's key contributions of a window, with a score for each")
+    scoring.add_argument("--at", type=datetime.fromisoformat, help="the end of the window, in UTC")
+    scoring.add_argument("--model", help="the model, in place of the setting contributors_model")
+    scoring.add_argument("--only", nargs="*", help="only these owners, as org-<id> or person-<id>")
+    scoring.add_argument("--proxy", type=int, help="print the check of a run against the proxy, after its window")
+    scoring.add_argument("--until", type=datetime.fromisoformat, help="for --proxy: the end of the time after the window")
+    scoring.add_argument("--sample", type=int, help="print a sample of a run's contributions as a CSV for a person to judge")
+    scoring.add_argument("--n", type=int, default=20, help="for --sample: how many")
+    marking = commands.add_parser("marked", help="the numbers of a sample file a person has marked")
+    marking.add_argument("file", type=Path)
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
     asking.add_argument("run", type=int, help="the run's number")
     asking.add_argument("tool", help="query, read_item, screen, search_filings, read_filing or write_reading")
@@ -332,6 +345,31 @@ def main(argv=None) -> int:
         except (day.Busy, day.RunExists, ValueError) as refused:
             print(f"{args.command}: {refused}", file=sys.stderr)
             return 1
+    elif args.command == "marked":
+        print("\n".join(marks_file.numbers(args.file)))
+    elif args.command == "ai-team" and args.alerts:
+        print(marks_file.write(ai.alerts_sample(dsn)), end="")
+    elif args.command == "contributors" and args.sample is not None:
+        print(marks_file.write(contributors.sample(dsn, args.sample, args.n, seed=args.sample)), end="")
+    elif args.command == "contributors" and args.proxy is not None:
+        loaded = _settings()
+        with psycopg.connect(dsn) as conn:
+            at = conn.execute("SELECT at FROM contributor_run WHERE id = %s", (args.proxy,)).fetchone()[0]
+        until = _at(argparse.Namespace(at=args.until)) if args.until else at + timedelta(days=loaded.contributors_proxy_days)
+        echoes = contributors.proxy(dsn, args.proxy, until)
+        print(json.dumps(contributors.proxy_numbers(echoes), indent=1))
+    elif args.command == "contributors":
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key or not args.at:
+            print("contributors: give --at, with ANTHROPIC_API_KEY set", file=sys.stderr)
+            return 1
+        loaded = _settings()
+        run_id = contributors.run(dsn, _at(args), loaded, labels.Batches(key), model=args.model, only=args.only)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SELECT cost, refused, (SELECT count(*) FROM contribution WHERE run_id = r.id),"
+                               " (SELECT count(*) FROM contributor WHERE run_id = r.id) FROM contributor_run r WHERE id = %s",
+                               (run_id,)).fetchone()
+        print(f"run {run_id}: {row[3]} owners, {row[2]} contributions, {row[1]} refused for their quotes, ${row[0]}")
     elif args.command == "ai-team":
         loaded = _settings()
         run_id = ai.due(dsn, datetime.now(timezone.utc), loaded) if args.timer else args.run
