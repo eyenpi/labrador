@@ -21,8 +21,7 @@ openalex_window_days = 110
 
 
 # Step 3: the day's run is on, by the default, from 2 December 2026.
-# The AI team's session after it stays off on prod until Ali turns it on.
-ai_run_on = false
+# The AI team's session runs after it, by the default, and contributors every 7 days, from the first ship of them.
 
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time

@@ -159,8 +159,6 @@ def test_prod_runs_live_reaches_back_110_days_x_within_alis_budgets_and_the_filt
         "x_daily_cap_usd": 1,
         # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
         "openalex_window_days": 110,
-        # The AI team's session after the day's run stays off until Ali turns it on.
-        "ai_run_on": False,
     }
     assert prod["x_first_poll_days"] == 7
 
