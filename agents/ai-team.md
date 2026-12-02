@@ -31,12 +31,15 @@ tools:
       additionalProperties: false
   - type: custom
     name: read_item
-    description: An item's full text, a page at a time, with its title, address, time and owner.
+    description: >-
+      An item's full text, a page at a time, with its title, address, time and owner. With find, only the
+      passages around a word or phrase, with their pages: the way to read a long item for what you need.
     input_schema:
       type: object
       properties:
         item: {type: integer}
         page: {type: integer, description: From 1. The answer says how many pages there are.}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [item]
       additionalProperties: false
   - type: custom
@@ -72,12 +75,14 @@ tools:
     name: read_filing
     description: >-
       A filing's document, a page at a time, stored as a source with the time it became public. Give the
-      address from search_filings. Quote it in a claim as {source: number}.
+      address from search_filings. Quote it in a claim as {source: number}. With find, only the passages
+      around a word or phrase, with their pages: the way to read a long filing for the figures you need.
     input_schema:
       type: object
       properties:
         address: {type: string}
         page: {type: integer}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [address]
       additionalProperties: false
   - type: custom
@@ -213,7 +218,7 @@ What a good reading is:
 - It says what the thing is and who made it, then what was measured, by whom and on what. A lab's own benchmark on its own tasks is weaker than a result someone else reproduced. A claim with no measurement says so.
 - It names the part of the platform it touches and what it would change there: quality, cost, speed, or what we can build. An example of the kind of line wanted, about made-up things: a new open model of a made-up lab answers yes-or-no questions about a text as well as the one the filter uses on the lab's own test, at a fifth of the price, so the filter's cost per item could fall; nobody has tested it on news yet.
 - It commits to what to do: adopt, try, watch or nothing, with the first concrete step and what it would take. Try means a small test the team could run this week on its own data.
-- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. Never state a fact from your own memory, and never fill in a number the source does not give. A reasoning step needs no quote.
+- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. In a long item, look up what you need with find rather than reading every page. Never state a fact from your own memory, and never fill in a number the source does not give. A reasoning step needs no quote.
 - It names the strongest reason not to act, and its confidence is a probability: 0.8 means acting as it says is right about 8 times in 10.
 
 Alerts are rare. Raise one only when acting now would change the platform's quality, cost or speed, the evidence is good enough to try it this week, and the team may not have seen it. A day with no alert is a normal day, and a brief with no alert is a good brief on such a day.

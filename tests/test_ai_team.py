@@ -253,3 +253,18 @@ def test_the_ai_teams_cases_load_from_their_own_files_and_leave_the_investment_t
     assert loaded == {"case": 1, "case_event": 1}
     assert [(r["id"], r["reader"]) for r in db.execute('SELECT id, reader FROM "case" ORDER BY id')] == [
         (1, "investment"), (2, "investment"), (101, "ai")]
+
+
+def test_the_ai_session_is_told_what_its_own_run_before_could_not_do_and_not_the_investment_teams(db, dsn):
+    scope = simulation(dsn)
+    first = finished_run(dsn, T, scope)
+    db.execute("UPDATE brief SET could_not = 'The investment team ran out of calls.' WHERE run_id = %s", (first,))
+    go_ai(dsn, first, [call(501, "write_brief", BRIEF | {"could_not": "The AI team could not read a long paper."}),
+                       idle(501, "end_turn")])
+    second = finished_run(dsn, T + 24 * HOUR, scope)
+
+    sessions = go_ai(dsn, second, [call(502, "write_brief", BRIEF), idle(502, "end_turn")], sessions_before=1)
+
+    first_message = sessions.sent[0]["content"][0]["text"]
+    assert "The AI team could not read a long paper." in first_message
+    assert "ran out of calls" not in first_message

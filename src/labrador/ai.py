@@ -101,7 +101,7 @@ def run_ai(dsn: str, run_id: int, settings: Settings, client, agents: dict, cloc
             session_row = conn.execute(
                 "INSERT INTO ai_session (run_id, agents, started_at, status) VALUES (%s, %s, %s, 'running') RETURNING id",
                 (run_id, json.dumps(agents), clock.now())).fetchone()[0]
-        message = platform_text() + "\n\n" + day.first_message(run)
+        message = platform_text() + "\n\n" + day.first_message(run, briefs="ai_brief")
         scope = f"simulation {run.simulation_id}" if run.simulation_id is not None else "live"
         session = client.beta.sessions.create(
             agent={"type": "agent", "id": agents["ai"]["id"], "version": agents["ai"]["version"]},

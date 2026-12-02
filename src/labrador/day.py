@@ -49,8 +49,9 @@ def _since(conn, run) -> datetime:
     return found or run.at - timedelta(days=1)
 
 
-def first_message(run) -> str:
-    """The first message of the session, written from the database as of the run's time."""
+def first_message(run, briefs: str = "brief") -> str:
+    """The first message of the session, written from the database as of the run's time. The briefs are the
+    table whose run before says what it could not do: the AI team's session reads its own, ai_brief."""
     view = lambda name: sql.Identifier(sight.schema_of(run.id), name)  # noqa: E731
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
         since = _since(conn, run)
@@ -74,10 +75,10 @@ def first_message(run) -> str:
             " FROM {thread} t WHERE t.state = 'open' ORDER BY t.last_news DESC NULLS LAST, t.id"
         ).format(members=view("thread_item"), thread=view("thread"))).fetchall()
         # What the scope's run before this one said it could not do, so this run can take it up.
-        before = conn.execute(
-            "SELECT r.at, b.could_not FROM day_run r JOIN brief b ON b.run_id = r.id"
-            " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at < %s ORDER BY r.at DESC LIMIT 1",
-            (run.simulation_id, run.at)).fetchone()
+        before = conn.execute(sql.SQL(
+            "SELECT r.at, b.could_not FROM day_run r JOIN {} b ON b.run_id = r.id"
+            " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at < %s ORDER BY r.at DESC LIMIT 1").format(
+            sql.Identifier(briefs)), (run.simulation_id, run.at)).fetchone()
         held = conn.execute(sql.SQL(
             "SELECT fund, document, data_as_of, public_at, name, ticker, exchange, weight_pct FROM {h}"
             " WHERE (fund, public_at) IN (SELECT fund, max(public_at) FROM {h} GROUP BY fund)"
