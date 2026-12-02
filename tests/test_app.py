@@ -104,10 +104,13 @@ def test_a_mark_is_refused_from_another_site_without_its_token_or_on_what_is_no_
         "another reading's token": post(page, fields | {"reading": str(reading_id + 1)}).status_code,
         "an unknown mark": post(page, fields | {"mark": "great"}).status_code,
     }
+    # A mark that names another host as where to go back is stored, and goes back to the front page instead.
+    elsewhere = post(page, fields | {"back": "//intranet"})
 
     assert refused == {"another site": 403, "another origin": 403, "no token": 403, "another reading's token": 403,
                        "an unknown mark": 400}
-    assert db.execute("SELECT count(*) AS n FROM mark").fetchone()["n"] == 0
+    assert (elsewhere.status_code, elsewhere.headers["location"]) == (303, "/")
+    assert db.execute("SELECT count(*) AS n FROM mark").fetchone()["n"] == 1
 
 
 def test_the_register_lists_labs_and_people_and_each_page_shows_its_channels_ties_and_recent_items(db, dsn, page, seed_folder):

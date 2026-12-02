@@ -213,7 +213,7 @@ def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
                      (reading_id, kind, datetime.now(timezone.utc)))
     back = fields.get("back", "/")
     # Only a path of this site, so the form can't send a reader elsewhere.
-    return 303, back if re.fullmatch(r"/[A-Za-z0-9/_-]*", back) else "/"
+    return 303, back if re.fullmatch(r"/(?!/)[A-Za-z0-9/_-]*", back) else "/"
 
 
 # The pages.
