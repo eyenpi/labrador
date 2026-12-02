@@ -1,7 +1,8 @@
 """SEC EDGAR, as of a run's time: its full-text search, a filing's time of acceptance, and its documents.
 
 The SEC asks a client to name a contact in its User-Agent and to send at most ten requests a second.
-A filing's time is when the SEC accepted it, which its index headers give in New York time.
+A filing's time is when the SEC accepted it, which its SGML header gives in New York time. The SEC has
+that header for old filings too, where it has no index headers.
 """
 
 import re
@@ -18,7 +19,7 @@ from labrador.clock import Clock
 SEARCH = "https://efts.sec.gov/LATEST/search-index"
 HOSTS = {"efts.sec.gov", "www.sec.gov"}
 ARCHIVE = re.compile(r"^https://www\.sec\.gov/Archives/edgar/data/(\d+)/(\d{18})/([^/?#]+)$")
-ACCEPTED = re.compile(r"ACCEPTANCE-DATETIME(?:>|&gt;)(\d{14})")
+ACCEPTED = re.compile(r"<ACCEPTANCE-DATETIME>(\d{14})")
 TYPE = re.compile(r"<TYPE>([^\s<]+)")
 NEW_YORK = ZoneInfo("America/New_York")
 # Where a block of text ends, so that its words do not run into the next block's.
@@ -94,11 +95,11 @@ class Sec:
     def accepted(self, filing: Filing) -> tuple[datetime, str]:
         """When the SEC accepted a filing, in UTC, and its form."""
         if filing.adsh not in self._accepted:
-            index = f"https://www.sec.gov/Archives/edgar/data/{int(filing.cik)}/{filing.adsh.replace('-', '')}/{filing.adsh}-index-headers.html"
-            text = self.get(index).text
+            header = f"https://www.sec.gov/Archives/edgar/data/{int(filing.cik)}/{filing.adsh.replace('-', '')}/{filing.adsh}.hdr.sgml"
+            text = self.get(header).text
             found = ACCEPTED.search(text)
             if not found:
-                raise SecFailed(f"The index headers of {filing.adsh} give no time of acceptance.")
+                raise SecFailed(f"The header of {filing.adsh} gives no time of acceptance.")
             time = datetime.strptime(found.group(1), "%Y%m%d%H%M%S").replace(tzinfo=NEW_YORK).astimezone(timezone.utc)
             form = TYPE.search(text)
             self._accepted[filing.adsh] = (time, form.group(1) if form else "")

@@ -1,6 +1,6 @@
 """SEC filings as of T: a search drops what the SEC accepted after T, and a document read is stored as a
 source with the time the SEC accepted its filing. The SEC's answers are made up in the shape of real ones
-read on 1 December 2026: the full-text search's JSON, a filing's index headers, an inline XBRL document."""
+read on 1 and 2 December 2026: the full-text search's JSON, a filing's SGML header, an inline XBRL document."""
 
 import json
 
@@ -31,10 +31,11 @@ SEARCH = json.dumps({"took": 12, "timed_out": False, "hits": {"total": {"value":
 ]}})
 
 
-def headers(adsh, accepted):
-    return (f"<html><body><!--\n<SEC-HEADER>{adsh}.hdr.sgml : 20260928\n<ACCEPTANCE-DATETIME>{accepted}\n"
-            f"<ACCESSION-NUMBER>{adsh}\n<TYPE>8-K\n-->\n<PRE>&lt;ACCEPTANCE-DATETIME&gt;{accepted}\n"
-            f"ACCESSION NUMBER:\t\t{adsh}\nCONFORMED SUBMISSION TYPE:\t8-K\n</PRE></body></html>")
+def sgml(adsh, accepted, form="8-K"):
+    return (f"<SEC-HEADER>{adsh}.hdr.sgml : {accepted[:8]}\n<ACCEPTANCE-DATETIME>{accepted}\n"
+            f"<ACCESSION-NUMBER>{adsh}\n<TYPE>{form}\n<PUBLIC-DOCUMENT-COUNT>3\n<FILING-DATE>{accepted[:8]}\n"
+            "<FILER>\n<COMPANY-DATA>\n<CONFORMED-NAME>DATA STORE INC\n<CIK>0000999001\n</COMPANY-DATA>\n</FILER>\n"
+            "</SEC-HEADER>\n")
 
 
 DOCUMENT = ("<?xml version='1.0' encoding='ASCII'?><html xmlns:ix='http://www.xbrl.org/2013/inlineXBRL'><body>"
@@ -52,8 +53,8 @@ def sec_net():
     net = Net()
     net.put("https://efts.sec.gov/LATEST/search-index?q=%22chief+executive%22&dateRange=custom&startdt=2001-01-01"
             "&enddt=2026-09-28&forms=8-K&entityName=Data+Store", SEARCH, type="application/json")
-    net.put(archive(BEFORE, f"{BEFORE}-index-headers.html"), headers(BEFORE, "20260928083044"))
-    net.put(archive(AFTER, f"{AFTER}-index-headers.html"), headers(AFTER, "20260928171525"))
+    net.put(archive(BEFORE, f"{BEFORE}.hdr.sgml"), sgml(BEFORE, "20260928083044"), type="text/sgml")
+    net.put(archive(AFTER, f"{AFTER}.hdr.sgml"), sgml(AFTER, "20260928171525"), type="text/sgml")
     net.put(archive(BEFORE, "data-20260928.htm"), DOCUMENT)
     net.put(archive(AFTER, "later.htm"), DOCUMENT)
     return net
@@ -77,7 +78,7 @@ def test_a_search_drops_a_filing_the_sec_accepted_after_t(db, dsn):
         (archive(BEFORE, "pressrelease.htm"), "2026-09-28T12:30:44+00:00"),
     ]
     # Each filing's time is asked once.
-    assert net.asked(archive(BEFORE, f"{BEFORE}-index-headers.html")) == 1
+    assert net.asked(archive(BEFORE, f"{BEFORE}.hdr.sgml")) == 1
 
 
 def test_a_filing_read_is_stored_with_its_time_and_its_words_can_be_quoted(db, dsn):
@@ -97,6 +98,21 @@ def test_a_filing_read_is_stored_with_its_time_and_its_words_can_be_quoted(db, d
     assert not written.is_error, written.text
     stored = db.execute("SELECT kind, public_at FROM source").fetchall()
     assert [(r["kind"], r["public_at"].isoformat()) for r in stored] == [("filing", "2026-09-28T12:30:44+00:00")]
+
+
+def test_an_old_filing_the_sec_has_no_index_headers_for_is_read_with_its_time(db, dsn):
+    # As the SEC answered on 2 December 2026 for filings of 2010 to 2014: no index headers, but the header.
+    old = "0000999001-10-000109"
+    net = sec_net()
+    net.put(archive(old, f"{old}.hdr.sgml"), sgml(old, "20100414144608", "10-K"), type="text/sgml")
+    net.put(archive(old, "old.htm"), DOCUMENT)
+    with sim_run(dsn) as run:
+        read = answer(with_sec(run, net), "analyst", "read_filing", {"address": archive(old, "old.htm")})
+
+    assert not read.is_error, read.text
+    assert json.loads(read.text)["accepted"] == "2010-04-14T18:46:08+00:00"
+    stored = db.execute("SELECT title, public_at FROM source").fetchone()
+    assert (stored["title"], stored["public_at"].isoformat()) == ("10-K old.htm", "2010-04-14T18:46:08+00:00")
 
 
 def test_a_filing_accepted_after_t_is_not_read_or_stored(db, dsn):
@@ -119,7 +135,7 @@ def test_an_address_off_the_secs_archive_is_refused(db, dsn):
 
 def test_the_sec_refusing_is_said_to_the_agent(db, dsn):
     net = Net()
-    net.put(archive(BEFORE, f"{BEFORE}-index-headers.html"), "Too many requests", status=429)
+    net.put(archive(BEFORE, f"{BEFORE}.hdr.sgml"), "Too many requests", status=429)
     with sim_run(dsn) as run:
         refused = answer(with_sec(run, net), "analyst", "read_filing", {"address": archive(BEFORE, "data-20260928.htm")})
 
@@ -138,7 +154,7 @@ def test_requests_to_the_sec_keep_to_the_rate_of_the_setting(db, dsn):
 
 def test_a_filing_filed_before_ts_day_needs_no_time_and_one_whose_time_cant_be_read_is_dropped(db, dsn):
     # A filing is accepted by the end of its filing day in New York, so one filed before T's day was public at T.
-    # On T's day only the exact time tells. When the SEC has no index headers for it, that hit goes, not the search.
+    # On T's day only the exact time tells. When the SEC can't give it, that hit goes, not the search.
     old, unknown = "0000999001-10-000109", "0000999001-26-000103"
     net = sec_net()
     net.put("https://efts.sec.gov/LATEST/search-index?q=%22chief+executive%22&dateRange=custom&startdt=2001-01-01"
@@ -157,4 +173,4 @@ def test_a_filing_filed_before_ts_day_needs_no_time_and_one_whose_time_cant_be_r
         (archive(old, "old.htm"), "2010-03-05"),
     ]
     assert got["time_unknown"] == 1
-    assert net.asked(archive(old, f"{old}-index-headers.html")) == 0
+    assert net.asked(archive(old, f"{old}.hdr.sgml")) == 0
