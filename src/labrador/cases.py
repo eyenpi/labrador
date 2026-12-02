@@ -18,9 +18,9 @@ TIMED = (
     # An error beside a text says the text is only what the listing gave.
     " i.error IS NOT NULL AS in_place_of_text,"
     # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
-    # Or the time GDELT first saw a press article, which is never before it was public.
-    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated', i.record->'gdelt'->>'seen') AS listing_date,"
-    " i.first_seen_at,"
+    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
+    # The time GDELT first saw a press article, to the quarter hour, which is never before it was public.
+    " i.record->'gdelt'->>'seen' AS index_seen,"
     # The feed's own words for the published time, when it came from a feed.
     " i.record->'feed'->>'published' AS feed_published,"
     # Whether the poll that stored it was not a first poll.
@@ -37,6 +37,7 @@ def not_stored_yet(found) -> dict:
         "published_at": found.published_at,
         "published_date_only": found.published_date_only,
         "listing_date": (record.get("sitemap") or {}).get("lastmod") or (record.get("feed") or {}).get("updated"),
+        "index_seen": (record.get("gdelt") or {}).get("seen"),
         "feed_published": (record.get("feed") or {}).get("published"),
         "first_seen_at": None,
         "seen_live": False,
@@ -49,7 +50,8 @@ def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
     It is the first of these that the item has:
     1. The time the case itself gives for the event, as (time, whether it is a date alone).
     2. Its published time.
-    3. The date its source's listing gave, such as a sitemap's. It is the day of the
+    3. For a press article, the time GDELT first saw it, which is never before it was public.
+       Else the date its source's listing gave, such as a sitemap's. It is the day of the
        last change, so it can be later than the day the page went up, and never earlier.
     4. The time we first saw it, when the poll that stored it was not a first poll.
 
@@ -65,6 +67,9 @@ def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
         # An item stored before today's rules on dates is read by them, from its feed's own words.
         published = as_read(item["published_at"], item["published_date_only"], item.get("feed_published"), zones)
         return end_of_day(*published), "its published time"
+    # A press article that states no time of its own has the time GDELT first saw it, exact to its quarter hour.
+    if item.get("index_seen"):
+        return datetime.fromisoformat(item["index_seen"]), "the time GDELT first saw it"
     listed = as_written(item["listing_date"] or "")
     if listed:
         try:

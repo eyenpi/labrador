@@ -141,3 +141,16 @@ def test_a_holding_or_a_company_alone_keeps_no_article_and_is_named_beside_a_lab
     assert press.kept({"persons": ["ada example"], "orgs": ["shop co"]}, watch) == [
         ("person", "Ada Example"), ("holding", "Shop Co")]
     assert press.kept({"persons": [], "orgs": ["case co"]}, watch) == [("case", "Case Co")]
+
+
+def test_a_press_article_with_no_time_of_its_own_is_in_a_window_by_the_time_gdelt_saw_it():
+    from labrador.cases import Window, not_stored_yet
+    from labrador.poll import Found
+    seen = Found(key="https://news.example/a", address="https://news.example/a",
+                 record={"gdelt": {"seen": "2026-08-05T00:00:00+00:00"}})
+    window = Window(datetime(2026, 8, 4, 23, 0, tzinfo=timezone.utc), datetime(2026, 8, 5, 1, 0, tzinfo=timezone.utc))
+
+    assert window.takes(seen.key, not_stored_yet(seen))
+    # GDELT's quarter hour at midnight is a time, not a date that stands for the whole day.
+    from labrador.cases import item_time
+    assert item_time(not_stored_yet(seen)) == (datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc), "the time GDELT first saw it")
