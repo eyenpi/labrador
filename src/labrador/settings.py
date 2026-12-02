@@ -342,6 +342,13 @@ class Settings(_Strict):
     # An AI team alert needs "adopt" or "try", and a confidence of at least this.
     ai_alert_confidence: float = Field(0.7, ge=0, le=1)
 
+    # Simulations asked from the page. Dev runs them; the page offers its form only where this is on.
+    simulations_from_page: bool = False
+    # The longest period the page asks for, in days, against a slip of the year.
+    simulation_max_days: int = Field(92, ge=1)
+    # How long the worker waits before it looks again when nothing waits, in seconds.
+    simulation_wait_seconds: int = Field(30, ge=1)
+
 
     @field_validator("day_zones")
     @classmethod

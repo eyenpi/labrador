@@ -112,6 +112,8 @@ def main(argv=None) -> int:
     simulating.add_argument("start", nargs="?", type=date.fromisoformat, help="the first day, YYYY-MM-DD")
     simulating.add_argument("end", nargs="?", type=date.fromisoformat, help="the last day, YYYY-MM-DD")
     simulating.add_argument("--resume", type=int, help="go on with this simulation from its first day not finished")
+    simulating.add_argument("--serve", action="store_true",
+                            help="run the simulations asked from the page, one day at a time, until stopped")
     simulating.add_argument("--lock", type=Path, default=day.LOCK_FILE,
                             help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
     rereading = commands.add_parser(
@@ -359,6 +361,12 @@ def main(argv=None) -> int:
                 if args.timer:
                     day.brief_problem(dsn, datetime.now(timezone.utc), loaded)
                 print(f"run {run_id}")
+            elif args.serve:
+                if not loaded.simulations_from_page:
+                    print("Simulations are not started from the page here.")
+                    return 0
+                from labrador import sims
+                sims.serve(dsn, loaded, client, day.agents_now(client), ai.agents_now())
             elif args.resume is not None:
                 print("finished" if day.resume(dsn, args.resume, loaded, client) else "stopped")
             elif args.start and args.end:

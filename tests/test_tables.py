@@ -31,7 +31,7 @@ def test_migrate_applies_each_file_once(blank):
         "0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql", "0004_case.sql",
         "0005_x_deletions.sql", "0006_filter.sql", "0007_cases_and_lookups.sql", "0008_label_sent.sql",
         "0009_pairs.sql", "0010_left_later.sql", "0011_insights.sql", "0012_periods.sql", "0013_removed_run.sql",
-        "0014_ai_team.sql", "0015_marks.sql", "0016_contributors.sql", "0017_press.sql",
+        "0014_ai_team.sql", "0015_marks.sql", "0016_contributors.sql", "0017_press.sql", "0018_simulations_from_the_page.sql",
     ]
     assert labrador_db.migrate(blank) == []
 

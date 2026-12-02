@@ -90,6 +90,10 @@ case $code in
     *) echo "The new version could not say whether it has the deletion service" >&2; exit 1 ;;
 esac
 
+# Simulations asked from the page run where the settings say so, by a worker of their own. A version
+# from before them does not know the setting, and has no worker.
+simulations=$(next setting simulations_from_page 2>/dev/null || true)
+
 # The database changes of the new version, before anything runs on it.
 next migrate
 
@@ -208,6 +212,25 @@ RestartSec=$restart
 WantedBy=multi-user.target
 UNIT
 
+[ "$simulations" != True ] || cat > /etc/systemd/system/labrador-simulations.service <<UNIT
+[Unit]
+Description=Runs the simulations asked from the page, one day at a time
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="DOCKER_ARGS=--name labrador-simulations"
+ExecStartPre=-/usr/bin/docker rm --force labrador-simulations
+ExecStart=/usr/local/bin/labrador simulate --serve
+ExecStop=-/usr/bin/docker stop labrador-simulations
+Restart=on-failure
+RestartSec=${restart:-60}
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 # The timer is always restarted, and starts a run on the new version at once, so check sees
 # that run within minutes and not at the next hour. A plain restart starts one only now and
 # then. The timer keeps the time of its last run in a stamp. Set back by two of its intervals,
@@ -235,6 +258,14 @@ if [ -n "$restart" ]; then
     systemctl restart labrador-deletions.service
 else
     systemctl disable --quiet --now labrador-deletions.service 2>/dev/null || true
+fi
+
+# A day cut off by this restart is run again by the worker.
+if [ "$simulations" = True ]; then
+    systemctl enable --quiet labrador-simulations.service
+    systemctl restart labrador-simulations.service
+else
+    systemctl disable --quiet --now labrador-simulations.service 2>/dev/null || true
 fi
 
 status=$(labrador status)

@@ -26,3 +26,6 @@ day_run_on = false
 # a day before step 3's first day, since a simulated day takes what was published in the day before it.
 periods = [[2026-08-26, 2026-10-02], [2026-10-19, 2026-11-23]]
 x_periods_budget_usd = 20
+
+# Simulations asked from the page run here, by the worker labrador-simulations, as Ali asked on 2 December 2026.
+simulations_from_page = true

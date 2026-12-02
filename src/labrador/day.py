@@ -482,17 +482,22 @@ def resume(dsn: str, simulation_id: int, settings: Settings, client, clock=Clock
                 logger.info("Simulation %s, %s: %s, session %s, $%s", simulation_id, on, run["status"],
                             run["session_id"], run["list_cost"])
                 if run["status"] != "finished":
-                    conn.execute(
-                        "INSERT INTO removed_run (id, at, simulation_id, session_id, agents, started_at, ended_at, status,"
-                        " note, tokens, list_cost, active_seconds, removed_at)"
-                        " SELECT id, at, simulation_id, session_id, agents, started_at, ended_at, status, note, tokens,"
-                        " list_cost, active_seconds, %s FROM day_run WHERE id = %s", (clock.now(), run_id))
-                    conn.execute("DELETE FROM day_run WHERE id = %s", (run_id,))
+                    set_aside(conn, run_id, clock.now())
                     logger.warning("The day %s was removed with what it wrote (%s). Go on with simulate --resume %s.",
                                    on, run["note"] or run["status"], simulation_id)
                     return False
         on += timedelta(days=1)
     return True
+
+
+def set_aside(conn, run_id: int, now: datetime) -> None:
+    """Remove a simulated day that did not finish, with what it wrote, and keep its session and cost."""
+    conn.execute(
+        "INSERT INTO removed_run (id, at, simulation_id, session_id, agents, started_at, ended_at, status,"
+        " note, tokens, list_cost, active_seconds, removed_at)"
+        " SELECT id, at, simulation_id, session_id, agents, started_at, ended_at, status, note, tokens,"
+        " list_cost, active_seconds, %s FROM day_run WHERE id = %s", (now, run_id))
+    conn.execute("DELETE FROM day_run WHERE id = %s", (run_id,))
 
 
 def due(dsn: str, now: datetime, settings: Settings) -> bool:
