@@ -176,3 +176,14 @@ def test_a_run_while_a_day_runs_reads_the_item_times_that_run_wrote_and_writes_n
 
     sent = json.loads(batches.sent[0][0]["params"]["messages"][0]["content"])
     assert [i["item"] for i in sent["items"]] == [launch]
+
+
+def test_a_marked_file_is_counted_on_a_machine_with_no_database(tmp_path, monkeypatch, capsys):
+    from labrador import marks_file
+    from labrador.cli import main
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    path = tmp_path / "alerts.csv"
+    path.write_text(marks_file.write([{"reading": "1", "useful": "yes"}, {"reading": "2", "useful": "no"}]))
+
+    assert main(["marked", str(path)]) == 0
+    assert "Precision of the alerts: 1 useful of 2 (50%)." in capsys.readouterr().out

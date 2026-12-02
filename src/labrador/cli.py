@@ -182,6 +182,10 @@ def main(argv=None) -> int:
     # The same for TypeSafe's library and the HTTP library under it. The filter logs one line a run.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logging.getLogger("typesafe_sdk").setLevel(logging.WARNING)
+    if args.command == "marked":
+        # A marked file is read on a person's own machine, with no database.
+        print("\n".join(marks_file.numbers(args.file)))
+        return 0
     if args.command == "timer":
         print(calendar(_settings()))
         return 0
@@ -361,8 +365,6 @@ def main(argv=None) -> int:
         found = press.measure(args.measure, lambda a: fetcher.get(a, hosts={"data.gdeltproject.org"}, zipped=True).body, watch)
         found["watchlist"] = len(watch)
         print(json.dumps(found, indent=1, default=str))
-    elif args.command == "marked":
-        print("\n".join(marks_file.numbers(args.file)))
     elif args.command == "ai-team" and args.alerts:
         print(marks_file.write(ai.alerts_sample(dsn)), end="")
     elif args.command == "contributors" and args.sample is not None:
