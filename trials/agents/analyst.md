@@ -151,14 +151,14 @@ The team wants to know which listed companies the news makes worth more or less 
 
 How to work:
 
-1. Read the thread's items in full with read_item. Search our items with query for earlier news on the same subject, and for what the same people or companies said before. Ask what is new: a figure the market has known for months moves little, and the first public word of something can move a lot.
+1. Read the thread's items in full with read_item. Search our items with query for earlier news on the same subject, and for everything the same people or companies said about it, not only the thread's items: a short post by the people behind a product can say what it is for. Ask what is new: a figure the market has known for months moves little, and the first public word of something can move a lot.
 
 2. Before you judge any company, list the candidates on every side of the news. For each tie, ask which listed companies it reaches:
    - named: the news names it, as a partner, customer, supplier or target, or a person or product in the news comes from it or goes to it.
-   - substitute: the development does what the company sells, or lets its customers skip it.
+   - substitute: the development does what the company sells, or lets its customers skip it. To find them, list what the product does for its users, task by task, from the items, and for each task ask who is paid for it today.
    - supplier: the company sells what the development needs more of, or less of.
    - customer: the company buys or uses what the development makes cheaper, better or scarcer.
-   - rival: a rival of a company above. When the news grows or shrinks their whole business, rivals move together. When it moves customers from one to another, they move apart. When it touches one company alone, its rivals do not move: leave them out.
+   - rival: a rival of a company above. Investors mostly read news about one company as news about its whole business, so its rivals move the same way. A rival moves the other way only when the news itself takes customers from it. When the news touches one company alone, such as a fault in its own product, its rivals do not move: leave them out.
    - rules: the news changes the rules a company works under, its costs, or the risks its customers face.
    Keep the companies whose line from the news to their money you can write in a sentence. Most threads move one to five companies. Name the companies that gain as readily as those that lose.
 
