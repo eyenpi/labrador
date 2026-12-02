@@ -1,0 +1,132 @@
+"""The look of every page: one stylesheet, the top bar, and the small parts pages share. Text from a source is
+always escaped here too, and only an http or https address becomes a link."""
+
+import re
+from datetime import datetime
+from html import escape
+
+STYLE = """
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1b2230;--muted:#5f6b7d;--line:#e3e6eb;--accent:#2952cc;--up:#0f7a43;
+--down:#c2361f;--alert:#b54708;--alert-bg:#fff7ed;--inv:#2952cc;--ai:#7a3fd1;--ok:#0f7a43}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1117;--card:#161b24;--ink:#e7eaf0;--muted:#9aa4b5;--line:#283041;
+--accent:#7d9cff;--up:#4ade80;--down:#f87171;--alert:#fdba74;--alert-bg:#2a1c10;--inv:#7d9cff;--ai:#c3a6ff;--ok:#4ade80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.top{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top .in{max-width:1240px;margin:0 auto;padding:10px 20px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;font-size:17px;color:var(--ink)}
+.top nav{display:flex;gap:2px;flex-wrap:wrap}
+.top nav a{color:var(--muted);padding:6px 10px;border-radius:8px}
+.top nav a.on{color:var(--ink);background:var(--bg);font-weight:600}
+main{max-width:1240px;margin:0 auto;padding:22px 20px 60px}
+h1{font-size:24px;line-height:1.25;margin:2px 0 6px}
+h2{font-size:18px;margin:26px 0 12px}
+h3{font-size:12px;margin:22px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.sub,.muted{color:var(--muted)}.small{font-size:13px}
+.crumbs{font-size:13px;color:var(--muted);margin-bottom:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start}
+@media (max-width:880px){.grid2{grid-template-columns:1fr}}
+.team>h2{display:flex;align-items:center;gap:8px;margin-top:6px;padding-bottom:8px;border-bottom:3px solid var(--inv)}
+.team.ai>h2{border-color:var(--ai)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:0 0 12px}
+.card p{margin:6px 0}
+.card.alert{border-left:4px solid var(--alert);background:var(--alert-bg)}
+.card .head{font-size:16px;font-weight:600;margin:2px 0 6px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:13px;
+border:1px solid var(--line);margin:2px 4px 2px 0;background:var(--card);white-space:nowrap}
+.chip.up{color:var(--up);border-color:var(--up)}.chip.down{color:var(--down);border-color:var(--down)}
+.chip b{font-weight:600}
+.badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;
+border:1px solid var(--line);color:var(--muted);background:var(--card);white-space:nowrap}
+.badge.alert{color:var(--alert);border-color:var(--alert)}.badge.ok{color:var(--ok);border-color:var(--ok)}
+.badge.run{color:var(--accent);border-color:var(--accent)}.badge.bad{color:var(--down);border-color:var(--down)}
+.strip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px}
+.strip a{flex:0 0 auto;padding:6px 11px;border:1px solid var(--line);border-radius:9px;background:var(--card);
+color:var(--ink);font-size:13px;text-align:center;line-height:1.3}
+.strip a.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:600}
+.strip small{display:block;color:var(--muted);font-weight:400}.strip small.hot{color:var(--alert);font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+tr:last-child td{border-bottom:0}
+ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:7px 0;border-bottom:1px solid var(--line)}
+ul.plain li:last-child{border-bottom:0}
+blockquote{margin:6px 0;padding:7px 12px;border-left:3px solid var(--line);color:var(--ink);background:var(--bg);
+border-radius:0 8px 8px 0}
+.text{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+form.inline{display:inline}
+button,.btn{font:inherit;font-size:14px;padding:6px 13px;border-radius:8px;border:1px solid var(--line);
+background:var(--card);color:var(--ink);cursor:pointer;display:inline-block}
+button:hover,.btn:hover{border-color:var(--accent);text-decoration:none}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.small{font-size:12px;padding:3px 9px}
+input,select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.empty{color:var(--muted);padding:6px 0 12px}
+details{margin:10px 0}details summary{cursor:pointer;color:var(--muted)}
+.bar{height:7px;background:var(--line);border-radius:99px;overflow:hidden;min-width:120px}
+.bar span{display:block;height:100%;background:var(--accent)}
+.note{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:10px 14px;color:var(--muted);font-size:14px}
+.error{background:var(--alert-bg);border:1px solid var(--alert);border-radius:10px;padding:10px 14px;margin:10px 0}
+.red{color:var(--down)}
+"""
+
+NAV = [("/", "Today"), ("/sims", "Simulations"), ("/day", "All days"), ("/cases", "Cases"),
+       ("/register", "Register"), ("/contributors", "Contributors"), ("/status", "Status")]
+
+
+def a(href: str, text) -> str:
+    return f'<a href="{escape(href)}">{escape(str(text))}</a>'
+
+
+def page(title: str, body: list[str], *, active: str | None = None, refresh: int | None = None,
+         heading: bool = True) -> str:
+    """A whole page: the top bar, the title and the body. A page that refreshes itself names the seconds."""
+    nav = "".join(f'<a href="{href}"{" class=\"on\"" if href == active else ""}>{escape(text)}</a>' for href, text in NAV)
+    meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
+    return "\n".join([
+        "<!doctype html>",
+        f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"{meta}<title>{escape(title)} · Labrador</title><style>{STYLE}</style></head><body>",
+        f'<header class="top"><div class="in"><a class="brand" href="/">Labrador</a><nav>{nav}</nav></div></header>',
+        "<main>", *([f"<h1>{escape(title)}</h1>"] if heading else []), *body, "</main></body></html>"])
+
+
+def day_name(on) -> str:
+    """A day as a reader says it: Mon 28 Sep 2026."""
+    on = on.date() if isinstance(on, datetime) else on
+    return f"{on:%a} {on.day} {on:%b %Y}"
+
+
+def short_day(on) -> str:
+    on = on.date() if isinstance(on, datetime) else on
+    return f"{on:%a} {on.day} {on:%b}"
+
+
+def money(cost) -> str:
+    return f"${cost:.2f}" if cost is not None else "—"
+
+
+def lean(c: dict) -> str:
+    """A company the news leans on: which way, how surely, and how much of it the news touches."""
+    way = c.get("direction")
+    arrow = {"up": "▲", "down": "▼"}.get(way, "?")
+    sure = f" {float(c['probability']):.2f}" if c.get("probability") is not None else ""
+    size = f" · {escape(c['size'])}" if c.get("size") else ""
+    held = " ★" if c.get("holding") else ""
+    ticker = f" {escape(c['ticker'])}" if c.get("ticker") else ""
+    kind = way if way in ("up", "down") else ""
+    return (f'<span class="chip {kind}" title="{escape(c.get("tie") or "")}">{arrow} <b>{escape(c["name"])}</b>'
+            f"{ticker}{sure}{size}{held}</span>")
+
+
+def badge(text: str, kind: str = "") -> str:
+    return f'<span class="badge {kind}">{escape(text)}</span>'
+
+
+def from_this_site(headers) -> bool:
+    """Whether a request that changes something came from this site's own pages, by what the browser says."""
+    site, origin = headers.get("Sec-Fetch-Site"), headers.get("Origin")
+    return site in (None, "same-origin") and not (origin and re.sub(r"^https?://", "", origin) != headers.get("Host"))

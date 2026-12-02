@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import parse_qs
 
+from labrador.ui import from_this_site
 from labrador.insights_page import (
     STYLE, TITLE, _a, _connect, _cost, _out, _when, as_json, reading as investment_reading, reading_page,
     thread as investment_thread, thread_page)
@@ -194,9 +195,7 @@ def token(password: str, reader: str, reading_id: int) -> str:
 
 def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
     """Store one mark from a form. Returns the status and, for 303, where to go back; else why it was refused."""
-    site = headers.get("Sec-Fetch-Site")
-    origin = headers.get("Origin")
-    if site not in (None, "same-origin") or (origin and re.sub(r"^https?://", "", origin) != headers.get("Host")):
+    if not from_this_site(headers):
         return 403, "A mark comes only from this site's own pages."
     fields = {name: values[0] for name, values in parse_qs(body.decode(errors="replace")).items()}
     reader, given, kind = fields.get("reader"), fields.get("reading", ""), fields.get("mark")
@@ -222,14 +221,9 @@ NAV = [("/", "Front page"), ("/register", "Register"), ("/day", "The days"), ("/
        ("/contributors", "Contributors"), ("/status", "Status")]
 
 
-def _page(title: str, body: list[str]) -> str:
-    return "\n".join([
-        "<!doctype html>",
-        f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{STYLE}form{{display:inline}}button{{margin:0 0.2em}}"
-        ".alert{border:1px solid #c33;padding:0.5em 0.8em;margin:0.8em 0}</style></head><body>",
-        "<p>" + " · ".join(_a(href, text) for href, text in NAV) + "</p>",
-        f"<h1>{escape(title)}</h1>", *body, "</body></html>"])
+def _page(title: str, body: list[str], active: str | None = None) -> str:
+    from labrador.ui import page
+    return page(title, body, active=active)
 
 
 def _form(password: str, reader: str, reading_id: int, back: str, marks: list[str]) -> str:
@@ -368,7 +362,7 @@ def register_page(data) -> str:
     body += [f"<tr><td>{_a(f'/people/{p['person']}', p['name'])}</td><td>{escape(p['now_at'] or '')}</td>"
              f"<td>{p['channels']}</td></tr>" for p in data["people"]]
     body.append("</table>")
-    return _page("The register", body)
+    return _page("The register", body, active="/register")
 
 
 def _owner_html(data) -> list[str]:
@@ -549,7 +543,7 @@ SCORE_SAID = ("A contribution's score is the mean of three ranks among all contr
 
 def contributors_page(data) -> str:
     if data is None:
-        return _page("Contributors", ["<p>No run yet.</p>"])
+        return _page("Contributors", ["<p>No run yet.</p>"], active="/contributors")
     body = [f"<p>The window: {data['window_days']} days to {_when(data['at'])}. {escape(SCORE_SAID)}"
             f" Read by {escape(data['model'])}, {_cost(data['cost'])}; {data['refused']} contributions were dropped"
             " because a quote was not in its item.</p>",
@@ -560,7 +554,7 @@ def contributors_page(data) -> str:
         body.append(f"<tr><td>{_a(link, c['name'])}</td><td>{c['score']:g}</td><td>{c['inputs']['contributions']}</td>"
                     f"<td>{c['inputs']['items']}</td><td>{c['before']['items']}</td></tr>")
     body.append("</table>")
-    return _page("Contributors", body)
+    return _page("Contributors", body, active="/contributors")
 
 
 def contributions_html(contributions: list[dict], owner_kind: str) -> str:

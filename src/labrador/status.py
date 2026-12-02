@@ -162,12 +162,7 @@ def page(dsn: str, settings, commit: str, now) -> str:
     Every piece of text is escaped: an error may hold words that came from a source.
     """
     status = read(dsn, settings, now)
-    parts = [
-        "<!doctype html>",
-        f'<html lang="en"><head><meta charset="utf-8"><title>labrador status</title><style>{STYLE}</style></head><body>',
-        f"<h1>labrador {escape(commit)}</h1>",
-        '<p><a href="/">The front page</a> · <a href="/day">The days of step 3</a> · <a href="/cases">The cases</a></p>',
-    ]
+    parts = []
     if status.late:
         parts.append(f'<section class="red">{escape(status.late)}</section>')
     if status.problems:
@@ -178,4 +173,5 @@ def page(dsn: str, settings, commit: str, now) -> str:
     else:
         parts.append("<p>No open problems.</p>")
     parts.append("<ul>" + "".join(f"<li>{escape(line)}</li>" for line in status.counts) + "</ul>")
-    return "\n".join([*parts, "</body></html>"])
+    from labrador.ui import page
+    return page(f"labrador {commit}", parts, active="/status")

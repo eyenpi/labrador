@@ -6,9 +6,10 @@ same under /api/ as JSON, with one method, and only to a request that carries th
 
 import base64
 import hmac
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador import app_page, cases_page, insights_page
+from labrador import app_page, cases_page, day_page, insights_page, sims_page
 from labrador.status import page
 
 
@@ -39,6 +40,25 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                     self._answer(303, "Marked.", {"Location": said})
                 else:
                     self._answer(status, said)
+            elif self.path.startswith("/sims/new?"):
+                # A simulation asked from the form. The worker runs it; the page only stores it.
+                status, said = sims_page.start(dsn, settings, password, self.path.partition("?")[2][:2000], self.headers, now())
+                self._answer(303, "Asked.", {"Location": said}) if status == 303 else self._answer(
+                    status, said, kind="text/html; charset=utf-8")
+            elif (acted := re.fullmatch(r"/sim/(\d{1,9})/(stop|again)\?(.{0,500})", self.path)):
+                status, said = sims_page.act(dsn, password, int(acted[1]), acted[2], acted[3], self.headers, now())
+                self._answer(303, "Done.", {"Location": said}) if status == 303 else self._answer(status, said)
+            elif self.path == "/sims":
+                self._answer(200, sims_page.listing_page(sims_page.listing(dsn), password, settings),
+                             kind="text/html; charset=utf-8")
+            elif (one := re.fullmatch(r"/sim/(\d{1,9})", self.path)) and (found := sims_page.one(dsn, int(one[1]))):
+                self._answer(200, sims_page.one_page(found, password), kind="text/html; charset=utf-8")
+            elif self.path == "/":
+                newest = day_page.newest_live(dsn)
+                self._answer(200, day_page.day_page(day_page.data(dsn, newest), password, "/") if newest
+                             else day_page.empty_page(), kind="text/html; charset=utf-8")
+            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := day_page.data(dsn, int(shown[1]))):
+                self._answer(200, day_page.day_page(found, password, f"/day/{shown[1]}"), kind="text/html; charset=utf-8")
             elif self.path == "/status":
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
             elif found := app_page.answer(dsn, self.path, password):

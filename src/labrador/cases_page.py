@@ -28,17 +28,8 @@ def _text(value) -> str:
 
 
 def _page(title: str, body: list[str]) -> str:
-    return "\n".join(
-        [
-            "<!doctype html>",
-            f'<html lang="en"><head><meta charset="utf-8"><title>{_text(title)}</title><style>{STYLE}'
-            "table{border-collapse:collapse}td,th{border-bottom:1px solid #ccc;padding:.3em .6em;text-align:left;vertical-align:top}"
-            "blockquote{margin:.3em 0 1em;color:#444;white-space:pre-wrap}</style></head><body>",
-            '<p><a href="/">front page</a> · <a href="/status">status</a> · <a href="/cases">cases</a></p>',
-            *body,
-            "</body></html>",
-        ]
-    )
+    from labrador.ui import page
+    return page(title, body, active="/cases", heading=False)
 
 
 def listing(dsn, settings) -> str:

@@ -30,16 +30,17 @@ def simulation_of(db, run_id):
     return db.execute("SELECT simulation_id FROM day_run WHERE id = %s", (run_id,)).fetchone()["simulation_id"]
 
 
-def test_the_front_page_leads_with_each_teams_alerts_then_the_brief_then_the_open_threads(db, dsn, page):
+def test_a_days_page_leads_with_each_teams_alerts_then_its_readings_and_threads_side_by_side(db, dsn, page):
+    # The page of one day, live or of a simulation: the investment team's side, then the AI team's.
     run_id, thread_id, reading_id, _, _ = day_with_an_alert(db, dsn)
     ai_thread, ai_reading_id, _ = ai_alert(db, dsn, run_id)
     db.execute("UPDATE day_run SET status = 'finished'")
-    scope = simulation_of(db, run_id)
 
-    live, simulated = page("/"), page(f"/sim/{scope}")
+    live, simulated = page("/"), page(f"/day/{run_id}")
 
     assert live.status_code == simulated.status_code == 200
-    assert "No live run yet." in live.text and f'<a href="/sim/{scope}">' in live.text
+    # With no live day yet, the front page says so and leads to the simulations.
+    assert "No live day yet." in live.text and '<a href="/sims">' in live.text
     shown = simulated.text
     # The investment team's alert comes before its brief's threads, and the AI team's after them.
     order = [shown.index(s) for s in (
@@ -78,26 +79,25 @@ def post(page, fields, **headers):
 def test_a_mark_from_an_alerts_form_is_stored_and_counted_in_the_precision(db, dsn, page):
     run_id, _, reading_id, _, _ = day_with_an_alert(db, dsn)
     _, ai_reading_id, _ = ai_alert(db, dsn, run_id)
-    scope = simulation_of(db, run_id)
-    shown = page(f"/sim/{scope}").text
+    shown = page(f"/day/{run_id}").text
     on_its_page = page(f"/readings/{reading_id}").text
 
     marked = post(page, form_of(shown, "investment", reading_id) | {"mark": "useful"}, **{"Sec-Fetch-Site": "same-origin"})
     post(page, form_of(shown, "ai", ai_reading_id) | {"mark": "late"})
     post(page, form_of(shown, "ai", ai_reading_id) | {"mark": "not useful"})   # the newest mark counts
 
-    assert (marked.status_code, marked.headers["location"]) == (303, f"/sim/{scope}")
+    assert (marked.status_code, marked.headers["location"]) == (303, f"/day/{run_id}")
     assert form_of(on_its_page, "investment", reading_id)["back"] == f"/readings/{reading_id}"
     assert '<form method="get" action="/marks">' in shown
     assert [(r["reading_id"], r["ai_reading_id"], r["mark"]) for r in db.execute("SELECT * FROM mark ORDER BY id")] == [
         (reading_id, None, "useful"), (None, ai_reading_id, "late"), (None, ai_reading_id, "not useful")]
-    after = page(f"/sim/{scope}").text
+    after = page(f"/day/{run_id}").text
     assert "1 useful of 1 marked (100%)" in after and "0 useful of 1 marked (0%): 1 not useful, 0 late" in after
 
 
 def test_a_mark_is_refused_from_another_site_without_its_token_or_on_what_is_no_alert(db, dsn, page):
     run_id, _, reading_id, _, _ = day_with_an_alert(db, dsn)
-    fields = form_of(page(f"/sim/{simulation_of(db, run_id)}").text, "investment", reading_id) | {"mark": "useful"}
+    fields = form_of(page(f"/day/{run_id}").text, "investment", reading_id) | {"mark": "useful"}
 
     refused = {
         "another site": post(page, fields, **{"Sec-Fetch-Site": "cross-site"}).status_code,
