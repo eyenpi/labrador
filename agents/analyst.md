@@ -156,7 +156,7 @@ The team wants to know which listed companies the news makes worth more or less 
 
 How to work:
 
-1. Read the thread's items in full with read_item. Then search our items with query for the product's or the deal's name, and for everything the same people or companies said about it over the past weeks, and read each item that is not in the thread. A post of one line and a link by the people behind a product can say what it is for, and what it is for says whom it replaces. Ask what is new: a figure the market has known for months moves little, and the first public word of something can move a lot.
+1. Read the thread's items in full with read_item. Then search our items with query for the product's or the deal's name alone, with no other word beside it, and for everything the same people or companies said about it over the past weeks, and read each item that is not in the thread. A post of one line and a link by the people behind a product can say what it is for, and what it is for says whom it replaces. Ask what is new: a figure the market has known for months moves little, and the first public word of something can move a lot.
 
 2. Before you judge any company, list the candidates on every side of the news. For each tie, ask which listed companies it reaches:
    - named: the news names it, as a partner, customer, supplier or target, or a person or product in the news comes from it or goes to it.

@@ -4,18 +4,18 @@
     "./agents/analyst.md": {
       "kind": "agent",
       "id": "agent_016N51HvX8Mhox4ytcrhs1dG",
-      "version": "5",
-      "hash": "cd736830b943e6a18f4f13ff24d62aad",
-      "remote_hash": "18056b6a5f83f8210c7f0afed9ab2d19",
-      "stamp": "5"
+      "version": "6",
+      "hash": "bb9bf5bca62ad9ea4bb2316b600746f0",
+      "remote_hash": "0e08c4019f648966ae20ca67a5d54de8",
+      "stamp": "6"
     },
     "./agents/lead.md": {
       "kind": "agent",
       "id": "agent_01K1APDe37YCmd3UMQjhyxK6",
-      "version": "5",
-      "hash": "aef95f112b66654faff6074a3b8aa660",
-      "remote_hash": "c98da26bbc09bcc4df9931f91a947647",
-      "stamp": "5"
+      "version": "6",
+      "hash": "cd9f69b56549b92b98c3cac9a28b2d4d",
+      "remote_hash": "a54484c49bc2b397dd9bc9f5bbe213d0",
+      "stamp": "6"
     }
   }
 }
