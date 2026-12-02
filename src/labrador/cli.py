@@ -133,6 +133,8 @@ def main(argv=None) -> int:
     scoring.add_argument("--until", type=datetime.fromisoformat, help="for --proxy: the end of the time after the window")
     scoring.add_argument("--sample", type=int, help="print a sample of a run's contributions as a CSV for a person to judge")
     scoring.add_argument("--n", type=int, default=20, help="for --sample: how many")
+    pressing = commands.add_parser("press", help="the press, through GDELT's index of articles")
+    pressing.add_argument("--measure", type=date.fromisoformat, help="read a day of the index and count what it keeps. It stores nothing")
     marking = commands.add_parser("marked", help="the numbers of a sample file a person has marked")
     marking.add_argument("file", type=Path)
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
@@ -345,6 +347,16 @@ def main(argv=None) -> int:
         except (day.Busy, day.RunExists, ValueError) as refused:
             print(f"{args.command}: {refused}", file=sys.stderr)
             return 1
+    elif args.command == "press" and args.measure:
+        from labrador import press
+        from labrador.http import Fetcher
+        loaded = _settings()
+        fetcher = Fetcher(loaded, Clock())
+        with psycopg.connect(dsn) as conn:
+            watch = press.watchlist(conn)
+        found = press.measure(args.measure, lambda a: fetcher.get(a, hosts={"data.gdeltproject.org"}, zipped=True).body, watch)
+        found["watchlist"] = len(watch)
+        print(json.dumps(found, indent=1, default=str))
     elif args.command == "marked":
         print("\n".join(marks_file.numbers(args.file)))
     elif args.command == "ai-team" and args.alerts:

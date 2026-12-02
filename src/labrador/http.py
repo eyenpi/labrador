@@ -76,14 +76,17 @@ class Fetcher:
         robots: bool = False,
         bearer: str | None = None,
         pause: float = 0,
+        zipped: bool = False,
     ) -> Page:
         """Read one address.
 
         hosts are the only hosts the request may go to. robots says whether the site's
         robots rules apply. bearer is the source's key. pause is the least time, in
-        seconds, between two requests to the host.
+        seconds, between two requests to the host. zipped lets a zip file through, as
+        GDELT's index of the press is.
         """
         # Where robots rules apply, the host is a site. Anywhere else it is an API.
+        self._zipped = zipped
         return self._get(address, hosts, robots, bearer, pause, api=not robots)
 
     def _get(self, address: str, hosts: set[str], robots: bool, bearer: str | None, pause: float, api: bool) -> Page:
@@ -199,7 +202,7 @@ class Fetcher:
                 if not response.is_success:
                     return response, b""
                 kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-                if not _known_type(kind):
+                if not _known_type(kind) and not (getattr(self, "_zipped", False) and kind == "application/zip"):
                     raise Skipped(f"{address} is of an unknown type, {kind or 'none given'}")
                 if int(response.headers.get("content-length", "0") or 0) > cap:
                     raise over
