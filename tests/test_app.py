@@ -68,10 +68,11 @@ def form_of(html, reader, reading_id):
 
 
 def post(page, fields, **headers):
+    """The form's own way: a GET to /marks with its fields, which CloudFront passes as it is."""
     import httpx
     from tests.test_status_page import PASSWORD
     host = "%s:%s" % page.server
-    return httpx.post(f"http://{host}/marks", data=fields, auth=("labrador", PASSWORD), headers=headers)
+    return httpx.get(f"http://{host}/marks", params=fields, auth=("labrador", PASSWORD), headers=headers)
 
 
 def test_a_mark_from_an_alerts_form_is_stored_and_counted_in_the_precision(db, dsn, page):
@@ -87,6 +88,7 @@ def test_a_mark_from_an_alerts_form_is_stored_and_counted_in_the_precision(db, d
 
     assert (marked.status_code, marked.headers["location"]) == (303, f"/sim/{scope}")
     assert form_of(on_its_page, "investment", reading_id)["back"] == f"/readings/{reading_id}"
+    assert '<form method="get" action="/marks">' in shown
     assert [(r["reading_id"], r["ai_reading_id"], r["mark"]) for r in db.execute("SELECT * FROM mark ORDER BY id")] == [
         (reading_id, None, "useful"), (None, ai_reading_id, "late"), (None, ai_reading_id, "not useful")]
     after = page(f"/sim/{scope}").text

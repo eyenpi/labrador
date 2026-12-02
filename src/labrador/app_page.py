@@ -2,7 +2,7 @@
 
 The front page leads with each team's alerts, then its brief, then its open threads, for live or for one
 simulation. A reader marks an alert useful, not useful, late or a repeat. Each mark is a row, and the marks are
-the only thing the site writes: a form behind the password, with a token made from the password for that alert,
+the only thing the site writes: a GET form behind the password, with a token made from the password for that alert,
 refused from any other origin. Text from a source is always escaped, and only an http or https address becomes a
 link. The same data is JSON under /api/."""
 
@@ -238,7 +238,8 @@ def _form(password: str, reader: str, reading_id: int, back: str, marks: list[st
               f'<input type="hidden" name="token" value="{token(password, reader, reading_id)}">'
               f'<input type="hidden" name="back" value="{escape(back)}">')
     buttons = "".join(f'<button name="mark" value="{m}">{m}</button>' for m in MARKS)
-    return f'<p>Mark this alert: <form method="post" action="/marks">{hidden}{buttons}</form>{now}</p>'
+    # A GET form, which CloudFront passes as it is. The token and the check of the origin guard it as they would a POST.
+    return f'<p>Mark this alert: <form method="get" action="/marks">{hidden}{buttons}</form>{now}</p>'
 
 
 def _precision_line(p: dict) -> str:

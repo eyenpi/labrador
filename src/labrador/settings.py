@@ -321,7 +321,7 @@ class Settings(_Strict):
     press_files_per_poll: int = Field(8, ge=1)
     press_lag: timedelta = timedelta(minutes=20)
 
-    # The app. The most bytes a mark's form may send.
+    # The app. The most bytes of a mark's form that are read.
     mark_body_bytes: int = Field(2000, ge=100)
 
     # The AI team, the second reader of step 3. Its design is docs/prompts/3-ai-team.md.

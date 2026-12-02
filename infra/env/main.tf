@@ -210,9 +210,7 @@ resource "aws_cloudfront_distribution" "status" {
   default_cache_behavior {
     target_origin_id         = "server"
     viewer_protocol_policy   = "redirect-to-https"
-    # POST is for a reader's mark on an alert, the one thing the site writes. CloudFront takes POST only with
-    # all seven methods; the server answers any other with 501, and only to a request with the password.
-    allowed_methods          = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    allowed_methods          = ["GET", "HEAD"]
     cached_methods           = ["GET", "HEAD"]
     cache_policy_id          = data.aws_cloudfront_cache_policy.none.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all.id
