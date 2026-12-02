@@ -23,6 +23,9 @@ openalex_window_days = 110
 # Step 3: the day's run is on, by the default, from 2 December 2026.
 # The AI team's session runs after it, by the default, and contributors every 7 days, from the first ship of them.
 
+# Each problem that opens is mailed to the alerts topic once, as the day's alerts are.
+problem_mail_on = true
+
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time
 # is then exact to the hour. An article that fails is tried again a day later, so it is late.

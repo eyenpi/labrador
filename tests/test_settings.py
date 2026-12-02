@@ -159,6 +159,8 @@ def test_prod_runs_live_reaches_back_110_days_x_within_alis_budgets_and_the_filt
         "x_daily_cap_usd": 1,
         # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
         "openalex_window_days": 110,
+        # Ali, 2 December 2026, "make everything ready": each problem that opens is mailed, as the alerts are.
+        "problem_mail_on": True,
     }
     assert prod["x_first_poll_days"] == 7
 

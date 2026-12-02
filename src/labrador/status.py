@@ -42,6 +42,27 @@ def numbered(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+# Each open problem with its channel, as problem_lines reads it.
+OPEN_PROBLEMS = (
+    "SELECT p.*, c.connector AS channel_connector, c.address FROM problem p"
+    " LEFT JOIN channel c ON c.id = p.channel_id WHERE p.cleared_at IS NULL"
+)
+
+
+def problem_lines(p: dict) -> list[str]:
+    """A problem as a person reads it: where, what, since when and how often, what to try."""
+    return [
+        plain(
+            f"{p['channel_connector']} {p['address']}" if p["channel_id"]
+            else f"connector {p['connector']}" if p["connector"]
+            else PLACES.get(p["kind"], p["kind"])
+        ),
+        plain(p["what"]),
+        f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",
+        plain(f"Try: {p['try']}"),
+    ]
+
+
 def read(dsn: str, settings, now) -> Status:
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TIME ZONE 'UTC'")
@@ -52,10 +73,7 @@ def read(dsn: str, settings, now) -> Status:
         by_timer = conn.execute(
             "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer'"
         ).fetchone()["at"]
-        problems = conn.execute(
-            "SELECT p.*, c.connector AS channel_connector, c.address FROM problem p"
-            " LEFT JOIN channel c ON c.id = p.channel_id WHERE p.cleared_at IS NULL ORDER BY p.since"
-        ).fetchall()
+        problems = conn.execute(OPEN_PROBLEMS + " ORDER BY p.since").fetchall()
         channels = conn.execute(
             "SELECT count(*) AS total,"
             " count(*) FILTER (WHERE is_on) AS is_on,"
@@ -115,19 +133,7 @@ def read(dsn: str, settings, now) -> Status:
         )
     return Status(
         late=late,
-        problems=[
-            [
-                plain(
-                    f"{p['channel_connector']} {p['address']}" if p["channel_id"]
-                    else f"connector {p['connector']}" if p["connector"]
-                    else PLACES.get(p["kind"], p["kind"])
-                ),
-                plain(p["what"]),
-                f"since {_when(p['since'])}, {numbered(p['times'], 'time')}",
-                plain(f"Try: {p['try']}"),
-            ]
-            for p in problems
-        ],
+        problems=[problem_lines(p) for p in problems],
         counts=counts,
     )
 

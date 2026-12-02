@@ -97,36 +97,41 @@ next migrate
 mv /etc/labrador/server.next /etc/labrador/server
 mv /usr/local/bin/labrador.next /usr/local/bin/labrador
 
-# The email of the day's alerts. The program writes it, and the server sends it to the
-# environment's topic through its role, which the program's container can't reach. A
-# brief's alerts go once: the stamp keeps the last run sent.
+# The emails of the day's alerts and of new problems. The program writes each, and the server
+# sends it to the environment's topic through its role, which the program's container can't
+# reach. Each goes once: a stamp keeps the last run sent, and another the newest problem.
 cat > /usr/local/bin/labrador-mail <<'MAIL'
 #!/bin/bash
-#   labrador-mail             the newest live brief with alerts that was not sent, as the timer runs it
+#   labrador-mail             the newest live brief with alerts, then the problems opened, not sent yet, as the timer runs it
 #   labrador-mail --run <n>   run n's alerts, of any scope, to try the way. It keeps no stamp
 set -euo pipefail
 . /etc/labrador/server
 folder=/var/lib/labrador
-stamp=$folder/mailed
+# The program's email: its first line is what the stamp keeps, its second the subject, the rest the body.
+send() {
+    local email=$1 what=$2 stamp=${3:-} first
+    [ -n "$email" ] || return 0
+    first=$(head -n 1 <<<"$email")
+    if ! [[ $first =~ ^[0-9]+$ ]]; then
+        echo "labrador-mail: the program's email of $what does not start with its number" >&2
+        return 1
+    fi
+    # The image's registry is named by the account: <account>.dkr.ecr.<region>.amazonaws.com.
+    aws sns publish --region "$REGION" --topic-arn "arn:aws:sns:$REGION:${IMAGE%%.*}:labrador-$ENV-alerts" \
+        --subject "$(sed -n 2p <<<"$email")" --message "$(tail -n +3 <<<"$email")" >/dev/null
+    echo "labrador-mail: sent $what $first"
+    if [ -n "$stamp" ]; then
+        mkdir -p "$folder"
+        echo "$first" > "$folder/$stamp"
+    fi
+}
 if [ "${1:-}" = --run ]; then
-    email=$(/usr/local/bin/labrador mail --run "${2:?labrador-mail --run <run>}")
-else
-    email=$(/usr/local/bin/labrador mail --after "$(cat "$stamp" 2>/dev/null || echo 0)")
+    send "$(/usr/local/bin/labrador mail --run "${2:?labrador-mail --run <run>}")" "the alerts of run"
+    exit
 fi
-[ -n "$email" ] || exit 0
-run=$(head -n 1 <<<"$email")
-if ! [[ $run =~ ^[0-9]+$ ]]; then
-    echo "labrador-mail: the program's email does not start with its run" >&2
-    exit 1
-fi
-# The image's registry is named by the account: <account>.dkr.ecr.<region>.amazonaws.com.
-aws sns publish --region "$REGION" --topic-arn "arn:aws:sns:$REGION:${IMAGE%%.*}:labrador-$ENV-alerts" \
-    --subject "$(sed -n 2p <<<"$email")" --message "$(tail -n +3 <<<"$email")" >/dev/null
-echo "labrador-mail: sent the alerts of run $run"
-if [ "${1:-}" != --run ]; then
-    mkdir -p "$folder"
-    echo "$run" > "$stamp"
-fi
+send "$(/usr/local/bin/labrador mail --after "$(cat "$folder/mailed" 2>/dev/null || echo 0)")" "the alerts of run" mailed
+send "$(/usr/local/bin/labrador mail --problems-after "$(cat "$folder/mailed-problem" 2>/dev/null || echo 0)")" \
+    "the problems up to" mailed-problem
 MAIL
 chmod 755 /usr/local/bin/labrador-mail
 
@@ -143,9 +148,9 @@ Wants=network-online.target
 Type=oneshot
 # The filter runs after fetch in the same run, also when fetch failed. Then the day's run, which starts
 # only when it is due, and opens a problem when its brief is late. Then the AI team's session on today's live run,
-# when the day's run worked and the AI team's session is due, and contributors when their days have passed.
-# The alerts are mailed after the day's run, whether or not the AI team's session runs.
-ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; /usr/local/bin/labrador day --timer && { /usr/local/bin/labrador-mail; /usr/local/bin/labrador ai-team --timer && exec /usr/local/bin/labrador contributors --timer; }'
+# when that run finished and the AI team's session is due, then the emails of both teams' alerts and of new problems,
+# and contributors when their days have passed. Each runs whether the one before it worked or not.
+ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; /usr/local/bin/labrador day --timer; /usr/local/bin/labrador ai-team --timer; /usr/local/bin/labrador-mail; exec /usr/local/bin/labrador contributors --timer'
 UNIT
 
 timer=/etc/systemd/system/labrador-fetch.timer

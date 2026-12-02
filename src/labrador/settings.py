@@ -272,6 +272,8 @@ class Settings(_Strict):
     # The newest live run's alerts are mailed when the run is at most this many hours old, so a server's first
     # send is not a pile of old alerts.
     alert_mail_hours: float = Field(24, gt=0)
+    # Whether each problem that opens is mailed too, once. Dev may be broken, and mails none.
+    problem_mail_on: bool = False
     # The most one reread of a thread may spend, in dollars.
     reread_budget_usd: float = Field(1, gt=0)
     # Requests to the SEC each second. The SEC allows ten.

@@ -150,6 +150,8 @@ def main(argv=None) -> int:
     sending = mailing.add_mutually_exclusive_group(required=True)
     sending.add_argument("--after", type=int, help="the newest live run after this one whose brief has an alert, no older than alert_mail_hours")
     sending.add_argument("--run", type=int, help="this run, of any scope, to try the way an email goes")
+    sending.add_argument("--problems-after", type=int,
+                         help="the problems still open whose number is above this one, when problem_mail_on")
     mailing.add_argument("--at", type=datetime.fromisoformat, help="now, in UTC. Without it, now")
     commands.add_parser("status", help="the version that is running and the open problems")
     commands.add_parser("evaluate", help="print the numbers of the evaluation. It reads the feeds now and changes nothing")
@@ -307,7 +309,10 @@ def main(argv=None) -> int:
         if not labrador_filter.run(dsn, _settings(), key=key):
             print("Another run of the filter holds the lock. Nothing done.")
     elif args.command == "mail":
-        print(mail.text(dsn, _settings(), after=args.after, run=args.run, now=_at(args)), end="")
+        if args.problems_after is not None:
+            print(mail.problems_text(dsn, _settings(), after=args.problems_after), end="")
+        else:
+            print(mail.text(dsn, _settings(), after=args.after, run=args.run, now=_at(args)), end="")
     elif args.command == "check":
         loaded = _settings()
         # The open problems are printed either way.
