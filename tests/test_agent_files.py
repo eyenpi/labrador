@@ -130,3 +130,15 @@ def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_lo
     main = json.loads((ROOT / "claude-lock.json").read_text())["resources"]["./environments/run.yaml"]
 
     assert (agents["ai"], agents["environment"]) == ({"id": lock["id"], "version": int(lock["version"])}, main["id"])
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
+    # The agents talked themselves out of every alert while the bar was "a sure lean". They are told the
+    # number, and it is the setting's default, which code refuses an alert below.
+    from labrador.settings import Settings
+
+    bar = f"{Settings().alert_probability:g}"
+    for name in ("lead", "analyst"):
+        text = (ROOT / folder / f"{name}.md").read_text()
+        assert f"probability of {bar} or more" in text, name

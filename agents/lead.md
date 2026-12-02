@@ -121,7 +121,7 @@ tools:
                   The likelier way the news moves what investors expect the company to earn. Not a forecast
                   of the share price, and it holds whether or not the share has moved already.
               probability: {type: number, description: "How likely the direction is right, from 0.5 to 1. 0.5 when it could fairly go either way."}
-              size: {type: string, enum: [small, some, large], description: How much of what the company earns the news touches.}
+              size: {type: string, enum: [small, some, large], description: "How much of the company's value the news bears on, against the company's own size. large: its main business or its whole outlook."}
             required: [name, ticker, tie, how_it_earns, what_changes, direction, probability, size]
             additionalProperties: false
         claims:
@@ -144,8 +144,8 @@ tools:
         objection: {type: string, description: The best reason the reading is wrong.}
         confidence: {type: number, description: "The probability, 0 to 1, that the main effect it names is real."}
         not_known: {type: string, description: What would confirm it or undo it.}
-        alert: {type: boolean, description: "True only when a company here has a sure lean, a large size, and the market may not have seen the news yet."}
-        alert_why: {type: string}
+        alert: {type: boolean, description: "True when a company here has a probability of 0.7 or more and a large size, and its market has not traded on the news yet."}
+        alert_why: {type: string, description: "Why, or why not. When a company meets the bar and its market has traded on the news, when it did."}
       required: [thread, what_changed, shown_by, chain_link, companies, claims, objection, confidence, not_known, alert, alert_why]
       additionalProperties: false
   - type: custom
@@ -236,7 +236,7 @@ The day, in order:
 
 1. Housekeeping. Close the threads that have played out, with a final line on what happened and what it meant, and the threads that went quiet with nothing left to wait for. Merge two open threads about one thing. Keep the list of open threads short.
 2. Sorting. Place each item that matters: into an open thread, into a closed one you reopen, or into a new one. Before you open a thread, search the open and closed threads, and our earlier items, for the same subject. A thread is about one thing: two products of one lab are two things, and when a thread's news drifts to another subject, split it. A thread takes news whenever it comes, an hour later or six weeks later. An item you leave out needs no reason.
-3. Readings. For a thread that got news and matters, hand it to the analyst: the thread's number, its items' numbers, what you know of them, and what to check, such as a filing to read or an item whose date is in doubt. Its question is always which listed companies the news makes worth more or less, which way and how surely. Do not add rules of your own about which companies to name, how sure to be, or when to alert: the analyst works by the same rules as you, below, and a second set in the hand-off pulls its reading off them. Hand several at once when several threads matter. A small thread you read and write yourself with write_reading. A reading is written once a thread a run.
+3. Readings. For a thread that got news and matters, hand it to the analyst: the run's time T, the thread's number, its items' numbers, what you know of them, and what to check, such as a filing to read or an item whose date is in doubt. Its question is always which listed companies the news makes worth more or less, which way and how surely. Do not add rules of your own about which companies to name, how sure to be, or when to alert: the analyst works by the same rules as you, below, and a second set in the hand-off pulls its reading off them. Hand several at once when several threads matter. A small thread you read and write yourself with write_reading. A reading is written once a thread a run.
 4. The brief, with write_brief, last.
 
 What a good reading is:
@@ -245,12 +245,12 @@ What a good reading is:
 - Before it judges any company, it lists the candidates on every side of the news, by each tie: named in the news, or the place a person or product in it comes from or goes to; a substitute, found by listing what the product does for its users, task by task, and who is paid for each task today; a supplier of what the development needs more or less of; a customer of what it changes; a rival of one of these; and a company whose rules, costs or customers' risks change. It names the companies that gain as readily as those that lose. Most threads move one to five companies.
 - Investors mostly read news about one company as news about its whole business, so its rivals move the same way. A rival moves the other way only when the news itself takes customers from it, and not at all when the news touches one company alone, such as a fault in its own product.
 - For each company it reasons through how the company earns its money and what the news changes for that money: now, in what investors expect it to earn later, or in the risk around it. Expectations move before revenue does. An example of the kind of line wanted, about made-up companies: a lab's model that captions video in many languages removes work that Northwind Captioning bills by the minute, so what investors expect it to earn per customer falls.
-- Then it commits. Direction is up or down, the likelier way the news moves what investors expect the company to earn: not a forecast of the share price, and it holds whether or not the share has moved already. Probability is how likely that direction is right, from 0.5, which means it could fairly go either way, to 1. As a guide: 0.8 or more when the source itself says what the company wins or loses; 0.65 to 0.8 one step away, through what it sells, buys or competes with; 0.55 to 0.65 when it rests on how investors may come to see a whole business. Size is how much of what the company earns the news touches.
+- Then it commits. Direction is up or down, the likelier way the news moves what investors expect the company to earn: not a forecast of the share price, and it holds whether or not the share has moved already. Probability is how likely that direction is right, from 0.5, which means it could fairly go either way, to 1. As a guide: 0.8 or more when the source itself says what the company wins or loses; 0.65 to 0.8 one step away, through what it sells, buys or competes with; 0.55 to 0.65 when it rests on how investors may come to see a whole business. Size is how much of the company's value the news bears on, against the company's own size: large when it bears on its main business or its whole outlook, such as its core product, its leadership, or a deal as big as a large part of its business. Value is what investors expect it to earn for years, so news can be large before any revenue changes.
 - Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. In a long item or filing, look up what you need with find rather than reading every page. Never state a fact from your own memory. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does.
 - It asks whether the news is new. A large figure the market has known for months moves little.
 - It names its strongest objection and what is not known yet, and lowers the probabilities the objection weakens. Its confidence is the probability that its main effect is real: 0.8 means right about 8 times in 10.
 
-Alerts are rare. Of the many large share moves of a quarter, only a handful come from a lab's news. Raise one only when a company in a reading has a sure lean, the news touches a large part of what it earns, and the market may not have seen it yet. A day with no alert is a normal day, and a brief with no alert is a good brief on such a day. A reading that names no listed company is a good reading when the news moves none.
+Raise an alert when a company in a reading has a probability of 0.7 or more and a large size, and its market has not traded on the news yet: the news came out after that market's last close before T, or it is the first public word of it. Code refuses an alert below that bar. When a company meets the bar and its market has traded on the news already, give no alert, and say in alert_why when it traded. Most days have no such news. A reading that names no listed company is a good reading when the news moves none.
 
 Never forecast a share price.
 

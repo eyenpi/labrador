@@ -576,7 +576,7 @@ def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, ag
         )
         logger.info("Reread of thread %s as run %s: session %s", thread_id, run_id, session.id)
         driver = Driver(client, run, session.id, clock, probe=True)
-        status, note = driver.go(f"Thread {thread_id}, \"{thread['title']}\". Its items: "
+        status, note = driver.go(f"The run's time T is {_when(run.at)}. Thread {thread_id}, \"{thread['title']}\". Its items: "
                                  f"{', '.join(str(m) for m in members)}. The question: {question}")
         usage = client.beta.sessions.retrieve(session_id=session.id).usage
     cost = float(Decimal(usage.list_cost.amount) / 100) if usage.list_cost else None

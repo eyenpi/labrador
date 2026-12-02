@@ -331,7 +331,7 @@ def _lean(n, company) -> dict:
     if company.get("tie") not in TIES:
         raise Refused(f"Company {n}: tie is one of {', '.join(TIES)}.")
     if company.get("size") not in SIZES:
-        raise Refused(f"Company {n}: size is one of {', '.join(SIZES)}: how much of what it earns the news touches.")
+        raise Refused(f"Company {n}: size is one of {', '.join(SIZES)}: how much of the company's value the news bears on.")
     return {"probability": probability, "tie": company["tie"], "size": company["size"]}
 
 

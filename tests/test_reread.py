@@ -45,7 +45,9 @@ def test_a_thread_is_read_again_at_the_runs_time_and_nothing_is_stored(db, dsn):
     sessions = made_up.beta.sessions
     assert sessions.created[0]["agent"] == {"type": "agent", "id": "agent_analyst", "version": 2}
     told = sessions.sent[0]["content"][0]["text"]
-    assert f"Thread {thread_id}" in told and str(post) in told and str(later) not in told
+    assert f"Thread {thread_id}" in told and f"Its items: {post}." in told and later != post
+    # It is told T, to judge whether a company's market has traded on the news yet.
+    assert told.startswith("The run's time T is 2026-09-28 13:00 UTC.")
     # Its tools answer at the run's T: the item published after T is not there.
     assert json.loads(answered(made_up, "sevt_call1")["content"][0]["text"])["rows"] == [[post]]
     assert got["status"] == "finished"
