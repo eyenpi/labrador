@@ -142,3 +142,14 @@ def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
     for name in ("lead", "analyst"):
         text = (ROOT / folder / f"{name}.md").read_text()
         assert f"probability of {bar} or more" in text, name
+
+
+def test_the_ai_teams_prompt_gives_its_alert_bar_and_asks_for_an_alert_whenever_a_reading_meets_it():
+    # On the nine simulated days of 2 December the agent met the bar twice, adopt at 0.75 and try at 0.7, and asked
+    # for no alert, while its prompt said alerts are rare. It is told the rule code holds, with the setting's number.
+    from labrador.settings import Settings
+
+    text = (ROOT / "agents/ai-team.md").read_text()
+    bar = f"{Settings().ai_alert_confidence:g}"
+    assert f"adopt or try with a confidence of {bar} or more, set alert to true" in text
+    assert "Alerts are rare" not in text and "A day with no alert is a normal day" not in text
