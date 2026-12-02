@@ -22,6 +22,8 @@ Once a day an agent reads what came in, keeps threads of news about one thing ea
 
 A run has a time T and a scope: live, or one simulation of a past period. Our program answers the agents' tools on our server, and every tool answers as of T. The agent's own SQL runs as the role `labrador_agent`, which can read only the views made for the run. Each fact in a reading has a quote, and code checks that the quote is in a source the run could see at T.
 
+A reading is an alert when the agent asks for one and a company in it leans with a probability of at least `alert_probability`, 0.7, and a large size. Code refuses an alert below that bar. The agents are told to ask only when that company's market has not yet traded on the news.
+
 Built so far: the tables, the holdings, the tools, our side of a session, simulations, the daily timer, the pages of each run, and each case's threads and fact. Prod runs the day at 13:00 UTC.
 
 ## The AI team
