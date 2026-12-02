@@ -130,3 +130,14 @@ def test_a_poll_reads_the_index_files_since_the_last_and_keeps_each_article_that
     assert memory["next"] == "2026-08-05T12:45:00+00:00"
     said = db.execute('SELECT error FROM "fetch" WHERE channel_id = %s', (channel,)).fetchone()["error"]
     assert said == "GDELT had no file for 202608051230"
+
+
+def test_a_holding_or_a_company_alone_keeps_no_article_and_is_named_beside_a_lab_or_a_person():
+    # Measured on 5 August 2026: kept for a holding alone, 14 of 20 sampled articles were not about it.
+    watch = press.watchlist_of([("lab", "Lab One"), ("holding", "Shop Co"), ("company", "Chip Co"), ("person", "Ada Example"),
+                                ("case", "Case Co")])
+
+    assert press.kept({"persons": [], "orgs": ["shop co", "chip co"]}, watch) == []
+    assert press.kept({"persons": ["ada example"], "orgs": ["shop co"]}, watch) == [
+        ("person", "Ada Example"), ("holding", "Shop Co")]
+    assert press.kept({"persons": [], "orgs": ["case co"]}, watch) == [("case", "Case Co")]

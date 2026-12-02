@@ -54,7 +54,7 @@ def poll(poll: Poll) -> Result:
                 continue
             raise
         for row in press.rows(page.body):
-            hits = press.matched(row, poll.names or {})
+            hits = press.kept(row, poll.names or {})
             if not hits:
                 continue
             try:

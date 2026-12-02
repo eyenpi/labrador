@@ -86,6 +86,17 @@ def matched(row: dict, watch: dict[str, tuple[str, str]]) -> list[tuple[str, str
     return found
 
 
+# What keeps an article by itself. A holding or a company is named beside one of these, never enough alone: on the
+# day measured, 5 August 2026, 14 of 20 articles kept for a holding alone were not about it.
+KEEPS = ("lab", "person", "case")
+
+
+def kept(row: dict, watch: dict[str, tuple[str, str]]) -> list[tuple[str, str]]:
+    """What an article names that we follow, when one of them keeps it by itself. Else nothing."""
+    hits = matched(row, watch)
+    return hits if any(why in KEEPS for why, _ in hits) else []
+
+
 def measure(day: date, read, watch: dict[str, tuple[str, str]], sample: int = 20) -> dict:
     """Read a day of the index and count what the keep rule keeps and why. read(address) gives a file's bytes. It
     stores nothing. Returns the counts, the time and bytes it took, and a sample of kept rows."""
@@ -109,7 +120,7 @@ def measure(day: date, read, watch: dict[str, tuple[str, str]], sample: int = 20
                 continue
             seen.add(row["address"])
             counts["rows"] += 1
-            hits = matched(row, watch)
+            hits = kept(row, watch)
             if hits:
                 counts["kept"] += 1
                 reasons.update({reason for reason, _ in hits})
