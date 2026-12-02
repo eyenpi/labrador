@@ -6,11 +6,12 @@ under its outlet's robots rules, only from a host that resolves to public addres
 GDELT's title, with the reason. Its time is the one the article states, else the time GDELT first saw it, which the
 item's record keeps as the date its listing gave."""
 
+import dataclasses
 from datetime import datetime, timedelta, timezone
 
 from labrador import press
 from labrador.article import Listed, read_articles
-from labrador.http import Failed
+from labrador.http import Failed, HostLeft, Skipped
 from labrador.keys import web_key
 from labrador.poll import Poll, Result
 
@@ -67,7 +68,15 @@ def poll(poll: Poll) -> Result:
                 record={"gdelt": {"id": row["id"], "seen": row["seen_at"].isoformat(), "outlet": row["outlet"],
                                   "names": [{"why": why, "name": name} for why, name in hits]}}))
         read_to = at + QUARTER
-    result = read_articles(poll, listed)
+    def one_outlet(address, **how):
+        """An outlet that answers 429 costs only its own article, which keeps GDELT's title and the reason. The
+        press's articles sit on many hosts, so one host's refusal must not hold up the others."""
+        try:
+            return poll.get(address, **how)
+        except HostLeft as left:
+            raise Skipped(str(left)) from None
+
+    result = read_articles(dataclasses.replace(poll, get=one_outlet), listed)
     result.memory = {**(result.memory or {}), "next": read_to.isoformat()}
     # A poll that read less than the time to its end leaves the rest to the next poll.
     result.left = result.left or (bool(times) and read_to <= end - QUARTER)

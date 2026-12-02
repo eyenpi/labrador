@@ -154,3 +154,48 @@ def test_a_press_article_with_no_time_of_its_own_is_in_a_window_by_the_time_gdel
     # GDELT's quarter hour at midnight is a time, not a date that stands for the whole day.
     from labrador.cases import item_time
     assert item_time(not_stored_yet(seen)) == (datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc), "the time GDELT first saw it")
+
+
+def test_an_outlet_that_answers_429_costs_only_its_own_article(db, dsn):
+    import httpx
+    from unittest import mock
+    from labrador.clock import Clock
+    from labrador.run import run
+    from labrador.settings import Settings
+    db.execute("INSERT INTO org (name, kind) VALUES ('Lab One', 'lab'), ('The press', 'press')")
+    press_id = db.execute("SELECT id FROM org WHERE name = 'The press'").fetchone()["id"]
+    channel = db.execute("INSERT INTO channel (org_id, connector, address) VALUES (%s, 'press', 'gdelt') RETURNING id",
+                         (press_id,)).fetchone()["id"]
+    index = zipped(gkg_row(1, "https://busy.example/a", "busy.example", orgs="lab one", title="Busy outlet on Lab One"),
+                   gkg_row(2, "https://calm.example/b", "calm.example", orgs="lab one", title="Calm outlet on Lab One"))
+    article = ("<html><body><article><p>" + "Lab One shipped a model today, and its rivals took note. " * 20
+               + "</p></article></body></html>").encode()
+
+    def answer(request):
+        if request.url.host == "data.gdeltproject.org":
+            if request.url.path.endswith("20260805120000.gkg.csv.zip"):
+                return httpx.Response(200, content=index, headers={"content-type": "application/zip"})
+            return httpx.Response(404)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "busy.example":
+            return httpx.Response(429)
+        return httpx.Response(200, content=article, headers={"content-type": "text/html"})
+
+    class At(Clock):
+        def now(self):
+            return datetime(2026, 12, 2, 13, 0, tzinfo=timezone.utc)
+
+        def sleep(self, seconds):
+            pass
+
+    from labrador.cases import Window
+    settings = Settings(connectors_on=["press"], retry_waits_seconds=[])
+    with mock.patch("labrador.run.public", lambda host: True):
+        run(dsn, settings, transport=httpx.MockTransport(answer), clock=At(), only=[channel],
+            between=[datetime(2026, 8, 5, 12, 0, tzinfo=timezone.utc), datetime(2026, 8, 5, 12, 10, tzinfo=timezone.utc)])
+
+    items = {i["key"]: i for i in db.execute("SELECT key, text, error FROM item")}
+    assert set(items) == {"https://busy.example/a", "https://calm.example/b"}
+    assert "Lab One shipped a model today" in items["https://calm.example/b"]["text"]
+    assert items["https://busy.example/a"]["text"] is None and "429" in items["https://busy.example/a"]["error"]
