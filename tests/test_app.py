@@ -30,29 +30,13 @@ def simulation_of(db, run_id):
     return db.execute("SELECT simulation_id FROM day_run WHERE id = %s", (run_id,)).fetchone()["simulation_id"]
 
 
-def test_a_days_page_leads_with_each_teams_alerts_then_its_readings_and_threads_side_by_side(db, dsn, page):
-    # The page of one day, live or of a simulation: the investment team's side, then the AI team's.
-    run_id, thread_id, reading_id, _, _ = day_with_an_alert(db, dsn)
-    ai_thread, ai_reading_id, _ = ai_alert(db, dsn, run_id)
-    db.execute("UPDATE day_run SET status = 'finished'")
+def test_with_no_live_day_the_front_page_says_so_and_leads_to_the_simulations(db, dsn, page):
+    day_with_an_alert(db, dsn)   # a simulation's day only
 
-    live, simulated = page("/"), page(f"/day/{run_id}")
+    live = page("/")
 
-    assert live.status_code == simulated.status_code == 200
-    # With no live day yet, the front page says so and leads to the simulations.
+    assert live.status_code == 200
     assert "No live day yet." in live.text and '<a href="/sims">' in live.text
-    shown = simulated.text
-    # The investment team's alert comes before its brief's threads, and the AI team's after them.
-    order = [shown.index(s) for s in (
-        "Data Store Inc loses its chief executive to a lab.", f'<a href="/readings/{reading_id}">',
-        "A lab hires a listed company", "Try the grader on last week",
-        f'<a href="/ai/readings/{ai_reading_id}">', "A lab published its grader.")]
-    assert order == sorted(order)
-    # Why each alert was flagged, in the reading's own words.
-    assert "A cheaper grader for a part we pay for every day." in shown
-    assert f'<a href="/threads/{thread_id}">' in shown and f'<a href="/threads/{ai_thread}">' in shown
-    assert f'<a href="/day/{run_id}">' in shown and f'<a href="/ai/{run_id}">' in shown
-    assert '<a href="/status">' in shown
 
 
 def test_the_status_page_is_one_link_away(page):
@@ -76,28 +60,28 @@ def post(page, fields, **headers):
     return httpx.get(f"http://{host}/marks", params=fields, auth=("labrador", PASSWORD), headers=headers)
 
 
-def test_a_mark_from_an_alerts_form_is_stored_and_counted_in_the_precision(db, dsn, page):
+def test_a_mark_from_an_alerts_form_is_stored_and_counted_in_the_track_record(db, dsn, page):
+    # An alert's story carries the form; the past days count the marks.
     run_id, _, reading_id, _, _ = day_with_an_alert(db, dsn)
     _, ai_reading_id, _ = ai_alert(db, dsn, run_id)
-    shown = page(f"/day/{run_id}").text
-    on_its_page = page(f"/readings/{reading_id}").text
+    story, ai_story = page(f"/readings/{reading_id}").text, page(f"/ai/readings/{ai_reading_id}").text
 
-    marked = post(page, form_of(shown, "investment", reading_id) | {"mark": "useful"}, **{"Sec-Fetch-Site": "same-origin"})
-    post(page, form_of(shown, "ai", ai_reading_id) | {"mark": "late"})
-    post(page, form_of(shown, "ai", ai_reading_id) | {"mark": "not useful"})   # the newest mark counts
+    marked = post(page, form_of(story, "investment", reading_id) | {"mark": "useful"}, **{"Sec-Fetch-Site": "same-origin"})
+    post(page, form_of(ai_story, "ai", ai_reading_id) | {"mark": "late"})
+    post(page, form_of(ai_story, "ai", ai_reading_id) | {"mark": "not useful"})   # the newest mark counts
 
-    assert (marked.status_code, marked.headers["location"]) == (303, f"/day/{run_id}")
-    assert form_of(on_its_page, "investment", reading_id)["back"] == f"/readings/{reading_id}"
-    assert '<form method="get" action="/marks">' in shown
+    assert (marked.status_code, marked.headers["location"]) == (303, f"/readings/{reading_id}")
+    assert form_of(ai_story, "ai", ai_reading_id)["back"] == f"/ai/readings/{ai_reading_id}"
+    assert '<form method="get" action="/marks">' in story
     assert [(r["reading_id"], r["ai_reading_id"], r["mark"]) for r in db.execute("SELECT * FROM mark ORDER BY id")] == [
         (reading_id, None, "useful"), (None, ai_reading_id, "late"), (None, ai_reading_id, "not useful")]
-    after = page(f"/day/{run_id}").text
+    after = page("/days").text
     assert "1 useful of 1 marked (100%)" in after and "0 useful of 1 marked (0%): 1 not useful, 0 late" in after
 
 
 def test_a_mark_is_refused_from_another_site_without_its_token_or_on_what_is_no_alert(db, dsn, page):
     run_id, _, reading_id, _, _ = day_with_an_alert(db, dsn)
-    fields = form_of(page(f"/day/{run_id}").text, "investment", reading_id) | {"mark": "useful"}
+    fields = form_of(page(f"/readings/{reading_id}").text, "investment", reading_id) | {"mark": "useful"}
 
     refused = {
         "another site": post(page, fields, **{"Sec-Fetch-Site": "cross-site"}).status_code,
@@ -153,12 +137,11 @@ def test_a_cases_page_shows_its_events_then_its_threads_and_their_readings_with_
     assert "a record of what happened, not a forecast" in shown
 
 
-def test_a_runs_page_leads_to_the_ai_teams_brief_of_the_same_run_with_its_alerts_first(db, dsn, page):
+def test_the_ai_teams_brief_of_a_run_leads_with_its_alerts(db, dsn, page):
     run_id, _, _, _, _ = day_with_an_alert(db, dsn)
     _, ai_reading_id, _ = ai_alert(db, dsn, run_id)
 
-    run_page, ai_page = page(f"/day/{run_id}").text, page(f"/ai/{run_id}").text
+    ai_page = page(f"/ai/{run_id}").text
 
-    assert f'<a href="/ai/{run_id}">' in run_page
     assert ai_page.index("<h2>Alerts</h2>") < ai_page.index(f'href="/ai/readings/{ai_reading_id}"') < ai_page.index(
         "<h2>Threads that moved</h2>")

@@ -71,10 +71,32 @@ details{margin:10px 0}details summary{cursor:pointer;color:var(--muted)}
 .note{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:10px 14px;color:var(--muted);font-size:14px}
 .error{background:var(--alert-bg);border:1px solid var(--alert);border-radius:10px;padding:10px 14px;margin:10px 0}
 .red{color:var(--down)}
+.tag{display:inline-block;min-width:44px;text-align:center;padding:2px 8px;border-radius:6px;font-size:12px;
+font-weight:700;letter-spacing:.04em;color:#fff;background:var(--muted)}
+.tag.buy{background:var(--up)}.tag.sell{background:var(--down)}.tag.adopt,.tag.try{background:var(--ai)}
+.tag.none{background:var(--line);color:var(--muted)}
+.ticker{font-weight:700;margin-left:4px}.name{color:var(--muted)}
+.held{font-size:12px;color:var(--alert);white-space:nowrap}
+table.calls td{vertical-align:middle}table.calls .why{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+table.calls a.why:hover{color:var(--accent)}
+.num{text-align:right;white-space:nowrap;font-weight:600}.num small{display:block;font-weight:400;color:var(--muted)}
+.act{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:16px 0 8px}
+.act>h2{margin:0 0 12px}
+.act .card.alert .who{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.dayhead{display:flex;align-items:center;gap:12px}.dayhead a{font-size:22px;padding:0 6px;color:var(--muted)}
+.lead{font-size:17px;margin:4px 0 10px}
+footer{max-width:1240px;margin:0 auto;padding:0 20px 40px;font-size:13px;color:var(--muted)}
+footer a{color:var(--muted);margin-right:12px}
 """
 
-NAV = [("/", "Today"), ("/sims", "Simulations"), ("/day", "All days"), ("/cases", "Cases"),
-       ("/register", "Register"), ("/contributors", "Contributors"), ("/status", "Status")]
+NAV = [("/", "Today"), ("/days", "Past days"), ("/sims", "Simulations")]
+# The system's records, for its builders: at the foot of every page.
+RECORDS = [("/day", "All runs"), ("/cases", "Cases"), ("/register", "Register"), ("/contributors", "Contributors"),
+           ("/status", "Status")]
+# How much of a company's value the news bears on, as a reader says it.
+IMPACT = {"small": "small", "some": "medium", "large": "big"}
+TAGS = {"up": ("BUY", "buy"), "down": ("SELL", "sell"), "adopt": ("ADOPT", "adopt"), "try": ("TRY", "try"),
+        "watch": ("WATCH", "none"), "nothing": ("NOTHING", "none")}
 
 
 def a(href: str, text) -> str:
@@ -91,7 +113,8 @@ def page(title: str, body: list[str], *, active: str | None = None, refresh: int
         f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"{meta}<title>{escape(title)} · Labrador</title><style>{STYLE}</style></head><body>",
         f'<header class="top"><div class="in"><a class="brand" href="/">Labrador</a><nav>{nav}</nav></div></header>',
-        "<main>", *([f"<h1>{escape(title)}</h1>"] if heading else []), *body, "</main></body></html>"])
+        "<main>", *([f"<h1>{escape(title)}</h1>"] if heading else []), *body, "</main>",
+        "<footer>Records: " + " ".join(a(href, text) for href, text in RECORDS) + "</footer></body></html>"])
 
 
 def day_name(on) -> str:
@@ -120,6 +143,16 @@ def lean(c: dict) -> str:
     kind = way if way in ("up", "down") else ""
     return (f'<span class="chip {kind}" title="{escape(c.get("tie") or "")}">{arrow} <b>{escape(c["name"])}</b>'
             f"{ticker}{sure}{size}{held}</span>")
+
+
+def tag(way: str) -> str:
+    """A call or a to-do as one word: BUY, SELL, ADOPT, TRY. A company with no clear way gets a dash."""
+    text, kind = TAGS.get(way, ("—", "none"))
+    return f'<span class="tag {kind}">{text}</span>'
+
+
+def pct(p) -> str:
+    return f"{float(p):.0%}"
 
 
 def badge(text: str, kind: str = "") -> str:

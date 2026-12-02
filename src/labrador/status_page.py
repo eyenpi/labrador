@@ -9,7 +9,7 @@ import hmac
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador import app_page, cases_page, day_page, insights_page, sims_page
+from labrador import app_page, cases_page, day_page, insights_page, sims_page, story_page
 from labrador.status import page
 
 
@@ -52,13 +52,19 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                 self._answer(200, sims_page.listing_page(sims_page.listing(dsn), password, settings),
                              kind="text/html; charset=utf-8")
             elif (one := re.fullmatch(r"/sim/(\d{1,9})", self.path)) and (found := sims_page.one(dsn, int(one[1]))):
-                self._answer(200, sims_page.one_page(found, password), kind="text/html; charset=utf-8")
+                self._answer(200, sims_page.one_page(found, password, settings.alert_probability), kind="text/html; charset=utf-8")
             elif self.path == "/":
                 newest = day_page.newest_live(dsn)
-                self._answer(200, day_page.day_page(day_page.data(dsn, newest), password, "/") if newest
+                self._answer(200, day_page.board_page(day_page.data(dsn, newest, settings)) if newest
                              else day_page.empty_page(), kind="text/html; charset=utf-8")
-            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := day_page.data(dsn, int(shown[1]))):
-                self._answer(200, day_page.day_page(found, password, f"/day/{shown[1]}"), kind="text/html; charset=utf-8")
+            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := day_page.data(dsn, int(shown[1]), settings)):
+                self._answer(200, day_page.board_page(found), kind="text/html; charset=utf-8")
+            elif self.path == "/days":
+                self._answer(200, day_page.days_page(day_page.days(dsn), settings.alert_probability),
+                             kind="text/html; charset=utf-8")
+            elif (shown := re.fullmatch(r"/(ai/)?readings/(\d{1,9})", self.path)) and (
+                    found := (story_page.ai if shown[1] else story_page.investment)(dsn, int(shown[2]), password)):
+                self._answer(200, found, kind="text/html; charset=utf-8")
             elif self.path == "/status":
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
             elif found := app_page.answer(dsn, self.path, password):

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 
 from labrador.ui import from_this_site
 from labrador.insights_page import (
-    STYLE, TITLE, _a, _connect, _cost, _out, _when, as_json, reading as investment_reading, reading_page,
+    STYLE, TITLE, _a, _connect, _cost, _out, _when, as_json,
     thread as investment_thread, thread_page)
 
 MARKS = ("useful", "not useful", "late", "repeat")
@@ -330,30 +330,6 @@ def ai_brief_page(data, password: str) -> str:
     return _page(f"The AI team's brief, run {data['run']}, T {_when(data['at'])}", body)
 
 
-def ai_reading_page(data, password: str) -> str:
-    body = [f"<p>{_a(f'/threads/{data['thread']}', data['title'] or f'Thread {data['thread']}')},"
-            f" {_a(f'/ai/{data['run']}', f'run {data['run']}')}, T {_when(data['at'])}, by the {escape(data['agent'])}.</p>"]
-    if data["alert"]:
-        body.append(f'<div class="alert"><p>An alert. Why it was flagged: {escape(data["alert_why"])}</p>'
-                    + _form(password, "ai", data["reading"], f"/ai/readings/{data['reading']}", data["marks"]) + "</div>")
-    body += [
-        "<h2>What it is</h2>", f"<p>{escape(data['what_it_is'])}, a {escape(data['kind'])}, by {escape(data['made_by'])}.</p>",
-        "<h2>What changed</h2>", f"<p>{escape(data['what_changed'])} Shown by {_a(f'/items/{data['shown_by']}', f'item {data['shown_by']}')}.</p>",
-        "<h2>Evidence</h2>", f"<p>{escape(data['evidence'])}</p>",
-        "<h2>For our platform</h2>", f"<p>{escape(data['platform_part'])}: {escape(data['for_platform'])}</p>",
-        "<h2>What to do</h2>", f"<p>{escape(data['what_to_do'])}. {escape(data['first_step'])}</p>",
-        "<h2>Claims</h2><ol>"]
-    for claim in data["claims"]:
-        kind, number = next(iter(claim["source"].items()))
-        where = _a(f"/items/{number}", f"item {number}") if kind == "item" else _a(f"/sources/{number}", f"filing {number}")
-        body.append(f"<li><p>{escape(claim['sentence'])}</p><blockquote>{escape(claim['quote'])}</blockquote>"
-                    f"<p>From {where}.</p></li>")
-    body += ["</ol>", "<h2>Strongest objection</h2>", f"<p>{escape(data['objection'])}</p>",
-             "<h2>Confidence</h2>", f"<p>{data['confidence']:g}</p>",
-             "<h2>Alert</h2>", f"<p>{'Yes' if data['alert'] else 'No'}. {escape(data['alert_why'])}</p>"]
-    return _page(f"AI team reading {data['reading']}", body)
-
-
 def register_page(data) -> str:
     body = ["<h2>Labs and organisations</h2><table><tr><th>Name</th><th>Kind</th><th>Channels</th><th>People</th></tr>"]
     body += [f"<tr><td>{_a(f'/orgs/{o['org']}', o['name'])}</td><td>{escape(o['kind'])}</td><td>{o['channels']}</td>"
@@ -421,8 +397,9 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
         data = ai_brief(dsn, number)
         return None if data is None else ("application/json", as_json(data)) if api else (html, ai_brief_page(data, password))
     if kind == "ai/readings":
-        data = ai_reading(dsn, number)
-        return None if data is None else ("application/json", as_json(data)) if api else (html, ai_reading_page(data, password))
+        # The page is the reading's story; here only its JSON.
+        data = ai_reading(dsn, number) if api else None
+        return None if data is None else ("application/json", as_json(data))
     if kind == "day":
         # The investment team's run page is step 3's; it gains a link to the AI team's brief of the same run.
         if api:
@@ -444,20 +421,6 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
         if api:
             return "application/json", as_json(data)
         return html, thread_page(data).replace('href="/readings/', 'href="/ai/readings/')
-    if kind == "readings":
-        # The investment team's reading, with the mark's form when it is an alert.
-        if api:
-            return None
-        data = investment_reading(dsn, number)
-        if data is None:
-            return None
-        shown = reading_page(data)
-        if data["alert"]:
-            with _connect(dsn) as conn:
-                marks = _marks_of(conn, "investment", number)
-            shown = shown.replace("<h2>What changed</h2>", '<div class="alert">' + _form(
-                password, "investment", number, f"/readings/{number}", marks) + "</div><h2>What changed</h2>", 1)
-        return html, shown
     if kind in ("orgs", "people"):
         data = (org if kind == "orgs" else person)(dsn, number)
         if data is None:
