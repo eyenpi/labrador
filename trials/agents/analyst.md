@@ -29,12 +29,15 @@ tools:
       additionalProperties: false
   - type: custom
     name: read_item
-    description: An item's full text, a page at a time, with its title, address, time and owner.
+    description: >-
+      An item's full text, a page at a time, with its title, address, time and owner. With find, only the
+      passages around a word or phrase, with their pages: the way to read a long item for what you need.
     input_schema:
       type: object
       properties:
         item: {type: integer}
         page: {type: integer, description: From 1. The answer says how many pages there are.}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [item]
       additionalProperties: false
   - type: custom
@@ -70,12 +73,14 @@ tools:
     name: read_filing
     description: >-
       A filing's document, a page at a time, stored as a source with the time it became public. Give the
-      address from search_filings. Quote it in a claim as {source: number}.
+      address from search_filings. Quote it in a claim as {source: number}. With find, only the passages
+      around a word or phrase, with their pages: the way to read a long filing for the figures you need.
     input_schema:
       type: object
       properties:
         address: {type: string}
         page: {type: integer}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [address]
       additionalProperties: false
   - type: custom
@@ -168,7 +173,7 @@ How to work:
    - As a guide: 0.8 or more when the source itself says what the company wins or loses. 0.65 to 0.8 when the company is one step away, through what it sells, buys or competes with. 0.55 to 0.65 when it rests on how investors may come to see a whole business.
    - size: how much of what the company earns the news touches, small, some or large.
 
-4. Every fact comes from a stored source: our items, or an SEC filing you read with read_filing. Never state a fact from your own memory; a fact with no source does not pass. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does. Search the filings when the line to a company rests on what it sells, to whom or against whom, and you are not sure.
+4. Every fact comes from a stored source: our items, or an SEC filing you read with read_filing. In a long item or filing, look up what you need with find rather than reading every page, and copy your quotes from the passages it gives. Never state a fact from your own memory; a fact with no source does not pass. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does. Search the filings when the line to a company rests on what it sells, to whom or against whom, and you are not sure.
 
 5. Give the strongest objection to your reading, and what is not known yet. Then look at your probabilities again in its light, and lower those it weakens.
 

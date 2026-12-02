@@ -174,3 +174,16 @@ def test_a_filing_filed_before_ts_day_needs_no_time_and_one_whose_time_cant_be_r
     ]
     assert got["time_unknown"] == 1
     assert net.asked(archive(old, f"{old}.hdr.sgml")) == 0
+
+
+def test_a_filing_read_with_words_to_find_gives_the_passages_around_them(db, dsn):
+    # A long filing is read for its figures without paging through it.
+    with sim_run(dsn, settings=Settings(find_chars=40)) as run:
+        read = answer(with_sec(run, sec_net()), "analyst", "read_filing",
+                      {"address": archive(BEFORE, "data-20260928.htm"), "find": "chief executive officer"})
+
+    assert not read.is_error, read.text
+    found = json.loads(read.text)
+    stored = db.execute("SELECT id FROM source").fetchone()["id"]
+    assert (found["source"], found["matches"]) == (stored, 1)
+    assert found["passages"][0]["page"] == 1 and "she will resign as Chief Executive Officer" in found["passages"][0]["text"]

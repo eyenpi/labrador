@@ -73,6 +73,11 @@ def first_message(run) -> str:
             " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"
             " FROM {thread} t WHERE t.state = 'open' ORDER BY t.last_news DESC NULLS LAST, t.id"
         ).format(members=view("thread_item"), thread=view("thread"))).fetchall()
+        # What the scope's run before this one said it could not do, so this run can take it up.
+        before = conn.execute(
+            "SELECT r.at, b.could_not FROM day_run r JOIN brief b ON b.run_id = r.id"
+            " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at < %s ORDER BY r.at DESC LIMIT 1",
+            (run.simulation_id, run.at)).fetchone()
         held = conn.execute(sql.SQL(
             "SELECT fund, document, data_as_of, public_at, name, ticker, exchange, weight_pct FROM {h}"
             " WHERE (fund, public_at) IN (SELECT fund, max(public_at) FROM {h} GROUP BY fund)"
@@ -89,6 +94,8 @@ def first_message(run) -> str:
         last = f"{t['last_news']:%Y-%m-%d}" if t["last_news"] else "none"
         lines.append(f"[{t['id']}] {t['title']} | {t['summary']} | opened {t['opened_at']:%Y-%m-%d},"
                      f" last news {last}, {t['items']} item{'s' if t['items'] != 1 else ''}")
+    if before and before["could_not"].strip() != "Nothing.":
+        lines += ["", f"What the run of {_when(before['at'])} could not do: {before['could_not']}"]
     lines += ["", "The holdings: each fund's positions in its newest document public by T."]
     documents: dict[tuple, list[str]] = {}
     for h in held:

@@ -258,6 +258,9 @@ class Settings(_Strict):
     first_message_title_chars: int = Field(200, ge=1)
     # Characters in one page of an item or a filing.
     page_chars: int = Field(20_000, ge=1)
+    # Passages one find in an item or a filing gives, and the characters of each around the words found.
+    find_passages: int = Field(10, ge=1)
+    find_chars: int = Field(1_500, ge=1)
     # Items one screen call takes.
     screen_items: int = Field(100, ge=1)
     # Quote refusals before a thread gets no reading that day.

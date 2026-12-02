@@ -28,6 +28,28 @@ def test_read_item_gives_the_text_in_pages(db, dsn):
     assert (page["title"], page["page"], page["pages"], page["text"]) == ("A model", 2, 3, "abcdefghij")
 
 
+def test_read_item_finds_words_and_gives_the_passages_around_them_with_their_pages(db, dsn):
+    # An analyst paged through a 79-page filing for two figures and used up the run's calls before its reading.
+    text = "Intro. " + "x" * 40 + " We commit $110 billion\nto Amazon Web Services. " + "y" * 40 + " The amazon deal runs to 2036. " + "z" * 40
+    post = item(db, "https://lab.example/long", title="A filing", text=text, published=T - HOUR)
+
+    with sim_run(dsn, settings=Settings(page_chars=50, find_chars=30, find_passages=5)) as run:
+        found = ok(answer(run, "analyst", "read_item", {"item": post, "find": "Amazon"}))
+        across = ok(answer(run, "analyst", "read_item", {"item": post, "find": "billion to amazon"}))
+        none = ok(answer(run, "analyst", "read_item", {"item": post, "find": "Google"}))
+    with sim_run(dsn, at=T + 24 * HOUR, settings=Settings(page_chars=50, find_chars=30, find_passages=1)) as run:
+        capped = ok(answer(run, "analyst", "read_item", {"item": post, "find": "amazon"}))
+
+    assert (found["matches"], found["pages"]) == (2, 5)
+    assert found["passages"] == [{"page": 2, "text": "110 billion\nto Amazon Web Services. "},
+                                 {"page": 3, "text": "yyyyyyyyyy The amazon deal runs to 2"}]
+    # A phrase matches across a line break, and its case does not matter.
+    assert (across["matches"], [p["page"] for p in across["passages"]]) == (1, [2])
+    assert (none["matches"], none["passages"]) == (0, [])
+    # Past the setting, the answer says how many there are and gives the first ones.
+    assert (capped["matches"], len(capped["passages"])) == (2, 1)
+
+
 def test_read_item_refuses_an_item_the_run_can_not_see(db, dsn):
     later = item(db, "https://lab.example/later", published=T + HOUR)
 

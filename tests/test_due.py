@@ -88,11 +88,13 @@ def test_check_fails_while_the_brief_is_late(db, dsn):
     assert LATE in reasons
 
 
-def test_the_timer_opens_the_problem_even_when_the_run_can_not_start(db, dsn, monkeypatch):
+def test_the_timer_opens_the_problem_even_when_the_run_can_not_start(db, dsn, monkeypatch, tmp_path):
     from labrador.cli import main
 
+    on = tmp_path / "on.toml"
+    on.write_text("day_run_on = true\n")
     monkeypatch.setenv("DATABASE_URL", dsn)
-    monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(on))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
     assert main(["day", "--timer", "--at", "2026-12-02T14:00"]) == 1

@@ -84,3 +84,21 @@ def test_an_item_with_no_title_such_as_a_post_shows_the_start_of_its_text(db, ds
         message = day.first_message(run)
 
     assert f"[{post}] 2026-09-28 12:00 UTC | Lab One, web | Our agent now books and pays for you. Mo |" in message
+
+
+def test_what_the_run_before_could_not_do_is_in_the_next_days_first_message(db, dsn):
+    # A run's brief said a thread should get a reading first thing next run. The next day's lead never saw it.
+    from tests.made_up_day import sim_run
+
+    scope = simulation(dsn)
+    for at, could_not in ((T - 2 * DAY, "Nothing."), (T - DAY, "Thread 82 got no reading: the run's calls ran out.")):
+        with sim_run(dsn, at=at, simulation_id=scope) as before:
+            answer(before, "lead", "write_brief", {"alerts": [], "moved": [], "closed": [], "instructions": [],
+                                                   "could_not": could_not})
+    with sim_run(dsn, at=T, simulation_id=scope) as run:
+        message = day.first_message(run)
+    with sim_run(dsn, at=T + DAY, simulation_id=simulation(dsn)) as other:
+        elsewhere = day.first_message(other)
+
+    assert "What the run of 2026-09-27 13:00 UTC could not do: Thread 82 got no reading: the run's calls ran out." in message
+    assert "could not do" not in elsewhere

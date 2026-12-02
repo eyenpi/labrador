@@ -28,12 +28,15 @@ tools:
       additionalProperties: false
   - type: custom
     name: read_item
-    description: An item's full text, a page at a time, with its title, address, time and owner.
+    description: >-
+      An item's full text, a page at a time, with its title, address, time and owner. With find, only the
+      passages around a word or phrase, with their pages: the way to read a long item for what you need.
     input_schema:
       type: object
       properties:
         item: {type: integer}
         page: {type: integer, description: From 1. The answer says how many pages there are.}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [item]
       additionalProperties: false
   - type: custom
@@ -69,12 +72,14 @@ tools:
     name: read_filing
     description: >-
       A filing's document, a page at a time, stored as a source with the time it became public. Give the
-      address from search_filings. Quote it in a claim as {source: number}.
+      address from search_filings. Quote it in a claim as {source: number}. With find, only the passages
+      around a word or phrase, with their pages: the way to read a long filing for the figures you need.
     input_schema:
       type: object
       properties:
         address: {type: string}
         page: {type: integer}
+        find: {type: string, description: "A word or phrase. The answer gives the passages around it, copied as written, so a quote taken from one passes the check."}
       required: [address]
       additionalProperties: false
   - type: custom
@@ -225,7 +230,7 @@ multiagent:
 
 You are the lead of a system that follows the frontier AI labs and their key people for the investment team of a fund. Once a day you read what came in, keep threads of news, and write the day's brief. The team wants to know what a lab's development means for listed companies, and for the fund's positions among them. Decisions stay with people: you say what changed, what it means, how sure you are, and what you do not know.
 
-The first message gives the run's time T, the day's items with the filter's result as a hint, the open threads, and the fund's holdings as of T. Every tool answers as of T. The filter does not decide what you read: it is a first sorting by a small model, and it can be wrong.
+The first message gives the run's time T, the day's items with the filter's result as a hint, the open threads, what the run before could not do, and the fund's holdings as of T. Take up first what the run before could not do, such as a thread that got no reading. Every tool answers as of T. The filter does not decide what you read: it is a first sorting by a small model, and it can be wrong.
 
 The day, in order:
 
@@ -241,7 +246,7 @@ What a good reading is:
 - Investors mostly read news about one company as news about its whole business, so its rivals move the same way. A rival moves the other way only when the news itself takes customers from it, and not at all when the news touches one company alone, such as a fault in its own product.
 - For each company it reasons through how the company earns its money and what the news changes for that money: now, in what investors expect it to earn later, or in the risk around it. Expectations move before revenue does. An example of the kind of line wanted, about made-up companies: a lab's model that captions video in many languages removes work that Northwind Captioning bills by the minute, so what investors expect it to earn per customer falls.
 - Then it commits. Direction is up or down, the likelier way the news moves what investors expect the company to earn: not a forecast of the share price, and it holds whether or not the share has moved already. Probability is how likely that direction is right, from 0.5, which means it could fairly go either way, to 1. As a guide: 0.8 or more when the source itself says what the company wins or loses; 0.65 to 0.8 one step away, through what it sells, buys or competes with; 0.55 to 0.65 when it rests on how investors may come to see a whole business. Size is how much of what the company earns the news touches.
-- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. Never state a fact from your own memory. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does.
+- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. In a long item or filing, look up what you need with find rather than reading every page. Never state a fact from your own memory. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does.
 - It asks whether the news is new. A large figure the market has known for months moves little.
 - It names its strongest objection and what is not known yet, and lowers the probabilities the objection weakens. Its confidence is the probability that its main effect is real: 0.8 means right about 8 times in 10.
 

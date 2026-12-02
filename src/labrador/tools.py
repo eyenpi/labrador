@@ -6,6 +6,7 @@ A tool's answer is text for the agent. A refusal says what to change, and the ag
 import json
 import math
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
@@ -71,19 +72,33 @@ def _seen_item(conn, run, item_id: int) -> dict:
     return found
 
 
+def _found(text: str, words, settings) -> dict:
+    """The passages of a text around each place a phrase is, with their pages, for a long item or filing. Case and
+    line breaks don't matter. A passage is copied as written, so a quote taken from it passes the check."""
+    if not isinstance(words, str) or not words.split():
+        raise Refused("find is the words to look for, such as a name or a phrase.")
+    pattern = re.compile(r"\s+".join(re.escape(w) for w in words.split()), re.IGNORECASE)
+    matches = list(pattern.finditer(text))
+    half = settings.find_chars // 2
+    return {"pages": max(1, math.ceil(len(text) / settings.page_chars)), "matches": len(matches), "passages": [
+        {"page": m.start() // settings.page_chars + 1, "text": text[max(0, m.start() - half): m.end() + half]}
+        for m in matches[: settings.find_passages]]}
+
+
 def _read_item(run, agent, given) -> Answer:
     item_id, page = _number(given, "item"), _number(given, "page", 1)
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
         found = _seen_item(conn, run, item_id)
     text = found["text"] or ""
+    about = {"item": item_id, "title": found["title"], "address": found["address"], "time": found["time"],
+             "owner": found["owner"]}
+    if "find" in given:
+        return Answer(_json(about | _found(text, given["find"], run.settings)))
     size = run.settings.page_chars
     pages = max(1, math.ceil(len(text) / size))
     if not 1 <= page <= pages:
         raise Refused(f"Item {item_id} has {pages} pages.")
-    return Answer(_json({
-        "item": item_id, "title": found["title"], "address": found["address"], "time": found["time"],
-        "owner": found["owner"], "page": page, "pages": pages, "text": text[(page - 1) * size: page * size],
-    }))
+    return Answer(_json(about | {"page": page, "pages": pages, "text": text[(page - 1) * size: page * size]}))
 
 
 # What each action of the thread tool needs besides its reason.
@@ -507,6 +522,9 @@ def _read_filing(run, agent, given) -> Answer:
             stored = conn.execute("SELECT id, text, public_at FROM source WHERE address = %s", (filing.address,)).fetchone()
     if stored["public_at"] > run.at:
         raise Refused(f"The SEC accepted this filing at {stored['public_at']:%Y-%m-%d %H:%M} UTC, after T.")
+    if "find" in given:
+        return Answer(_json({"source": stored["id"], "address": filing.address, "accepted": stored["public_at"]}
+                            | _found(stored["text"], given["find"], run.settings)))
     size = run.settings.page_chars
     pages = max(1, math.ceil(len(stored["text"]) / size))
     if not 1 <= page <= pages:
