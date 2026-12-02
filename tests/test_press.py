@@ -156,7 +156,8 @@ def test_a_press_article_with_no_time_of_its_own_is_in_a_window_by_the_time_gdel
     assert item_time(not_stored_yet(seen)) == (datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc), "the time GDELT first saw it")
 
 
-def test_an_outlet_that_answers_429_costs_only_its_own_article(db, dsn):
+@pytest.mark.parametrize("refusal", [429, 451])
+def test_an_outlet_that_refuses_costs_only_its_own_article_which_keeps_its_row_and_the_reason(db, dsn, refusal):
     import httpx
     from unittest import mock
     from labrador.clock import Clock
@@ -179,7 +180,7 @@ def test_an_outlet_that_answers_429_costs_only_its_own_article(db, dsn):
         if request.url.path == "/robots.txt":
             return httpx.Response(404)
         if request.url.host == "busy.example":
-            return httpx.Response(429)
+            return httpx.Response(refusal)
         return httpx.Response(200, content=article, headers={"content-type": "text/html"})
 
     class At(Clock):
@@ -198,4 +199,4 @@ def test_an_outlet_that_answers_429_costs_only_its_own_article(db, dsn):
     items = {i["key"]: i for i in db.execute("SELECT key, text, error FROM item")}
     assert set(items) == {"https://busy.example/a", "https://calm.example/b"}
     assert "Lab One shipped a model today" in items["https://calm.example/b"]["text"]
-    assert items["https://busy.example/a"]["text"] is None and "429" in items["https://busy.example/a"]["error"]
+    assert items["https://busy.example/a"]["text"] is None and str(refusal) in items["https://busy.example/a"]["error"]

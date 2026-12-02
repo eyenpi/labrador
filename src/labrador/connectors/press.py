@@ -69,12 +69,13 @@ def poll(poll: Poll) -> Result:
                                   "names": [{"why": why, "name": name} for why, name in hits]}}))
         read_to = at + QUARTER
     def one_outlet(address, **how):
-        """An outlet that answers 429 costs only its own article, which keeps GDELT's title and the reason. The
-        press's articles sit on many hosts, so one host's refusal must not hold up the others."""
+        """An outlet that won't give its page, with a 429, a 451 or any other failure, costs one try and only its own
+        article, which keeps GDELT's title and the reason. The press's articles sit on many hosts, so one host's
+        refusal must not hold up the others, and a by-hand read has no later poll to try again."""
         try:
             return poll.get(address, **how)
-        except HostLeft as left:
-            raise Skipped(str(left)) from None
+        except (HostLeft, Failed) as refused:
+            raise Skipped(str(refused)) from None
 
     result = read_articles(dataclasses.replace(poll, get=one_outlet), listed)
     result.memory = {**(result.memory or {}), "next": read_to.isoformat()}
