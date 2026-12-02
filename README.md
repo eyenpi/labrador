@@ -168,6 +168,7 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | `src/labrador/contributors.py`, `src/labrador/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
 | `src/labrador/press.py`, `src/labrador/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
 | `src/labrador/app_page.py` | The app's pages and the marks |
+| `src/labrador/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
 | `src/labrador/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
 | `agents/`, `environments/` | The agents' prompts and tools, and the container of their sessions, synced with `ant apply` |
 | `tests/` | The tests. Every page and answer in them is made up |
