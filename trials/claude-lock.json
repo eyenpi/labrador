@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "resources": {
+    "./agents/analyst.md": {
+      "kind": "agent",
+      "id": "agent_016N51HvX8Mhox4ytcrhs1dG",
+      "version": "1",
+      "hash": "c180294f5cb4804eb7b1222e31516cc5",
+      "remote_hash": "deebeede1df0ad19a16467f0ad91436a",
+      "stamp": "1"
+    },
+    "./agents/lead.md": {
+      "kind": "agent",
+      "id": "agent_01K1APDe37YCmd3UMQjhyxK6",
+      "version": "1",
+      "hash": "fd7ad6801ea80f499e4e66d9d821cfea",
+      "remote_hash": "191974462d6e01b0446e489285ebcf6d",
+      "stamp": "1"
+    }
+  }
+}

@@ -92,16 +92,32 @@ tools:
         chain_link: {type: string, description: "Where it sits: a lab, its suppliers, its customers, its rivals, the companies built on it."}
         companies:
           type: array
-          description: Each listed company it affects. Empty when it affects none.
+          description: Each listed company the news moves, those that gain and those that lose. Empty when it moves none.
           items:
             type: object
             properties:
               name: {type: string}
               ticker: {type: string}
-              direction: {type: string, enum: [up, down, unclear]}
+              tie:
+                type: string
+                enum: [named, substitute, supplier, customer, rival, rules]
+                description: >-
+                  How the news reaches it. named: the news names it, or a person or product in the news comes
+                  from it or goes to it. substitute: the development does what it sells, or lets its customers
+                  skip it. supplier: it sells what the development needs more or less of. customer: it buys or
+                  uses what the development changes. rival: a rival of another company here. rules: the news
+                  changes its rules, its costs, or the risks its customers face.
               how_it_earns: {type: string, description: How the company makes its money.}
-              what_changes: {type: string, description: What changes for that money.}
-            required: [name, ticker, direction, how_it_earns, what_changes]
+              what_changes: {type: string, description: "What the news changes for that money: now, in what investors expect it to earn later, or in the risk around it."}
+              direction:
+                type: string
+                enum: [up, down]
+                description: >-
+                  The likelier way the news moves what investors expect the company to earn. Not a forecast
+                  of the share price, and it holds whether or not the share has moved already.
+              probability: {type: number, description: "How likely the direction is right, from 0.5 to 1. 0.5 when it could fairly go either way."}
+              size: {type: string, enum: [small, some, large], description: How much of what the company earns the news touches.}
+            required: [name, ticker, tie, how_it_earns, what_changes, direction, probability, size]
             additionalProperties: false
         claims:
           type: array
@@ -123,7 +139,7 @@ tools:
         objection: {type: string, description: The best reason the reading is wrong.}
         confidence: {type: number, description: "The probability, 0 to 1, that the main effect it names is real."}
         not_known: {type: string, description: What would confirm it or undo it.}
-        alert: {type: boolean}
+        alert: {type: boolean, description: "True only when a company here has a sure lean, a large size, and the market may not have seen the news yet."}
         alert_why: {type: string}
       required: [thread, what_changed, shown_by, chain_link, companies, claims, objection, confidence, not_known, alert, alert_why]
       additionalProperties: false
@@ -215,18 +231,20 @@ The day, in order:
 
 1. Housekeeping. Close the threads that have played out, with a final line on what happened and what it meant, and the threads that went quiet with nothing left to wait for. Merge two open threads about one thing. Keep the list of open threads short.
 2. Sorting. Place each item that matters: into an open thread, into a closed one you reopen, or into a new one. Before you open a thread, search the open and closed threads, and our earlier items, for the same subject. A thread is about one thing: two products of one lab are two things, and when a thread's news drifts to another subject, split it. A thread takes news whenever it comes, an hour later or six weeks later. An item you leave out needs no reason.
-3. Readings. For a thread that got news and matters, hand it to the analyst: the thread's number, its items' numbers, and the question its reading must answer. Hand several at once when several threads matter. A small thread you read and write yourself with write_reading. A reading is written once a thread a run.
+3. Readings. For a thread that got news and matters, hand it to the analyst: the thread's number, its items' numbers, and the question its reading must answer, such as which listed companies the news makes worth more or less, which way and how surely. Hand several at once when several threads matter. A small thread you read and write yourself with write_reading. A reading is written once a thread a run.
 4. The brief, with write_brief, last.
 
 What a good reading is:
 
-- It takes a position, and reasons through how each company earns its money and what changes for that money. An example of the kind of line wanted, about made-up companies: a lab's model that captions video in many languages removes work that Northwind Captioning bills by the minute, so its revenue per customer falls. Name a company only with such a line.
-- Its directions are about what investors expect a company to earn, now or later, and the risk around it, not only about revenue that changes today. Unclear is for an effect that could fairly go either way. It names the companies that gain as well as those that lose.
-- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. Never state a fact from your own memory. A reasoning step needs no quote.
-- It asks whether the news is new. A large figure the market has known for months moves nothing.
-- It names its strongest objection and what is not known yet. Its confidence is a probability: 0.8 means right about 8 times in 10.
+- It says which listed companies the news makes worth more or less to the people who own them, which way, and how sure it is. A summary of what everyone already says is worth nothing, and so is a list of companies marked uncertain.
+- Before it judges any company, it lists the candidates on every side of the news, by each tie: named in the news, or the place a person or product in it comes from or goes to; a substitute, whose product the development does or lets customers skip; a supplier of what the development needs more or less of; a customer of what it changes; a rival of one of these; and a company whose rules, costs or customers' risks change. Rivals move together when the news grows or shrinks their whole business, apart when it moves customers between them, and not at all when it touches one company alone. It names the companies that gain as readily as those that lose. Most threads move one to five companies.
+- For each company it reasons through how the company earns its money and what the news changes for that money: now, in what investors expect it to earn later, or in the risk around it. Expectations move before revenue does. An example of the kind of line wanted, about made-up companies: a lab's model that captions video in many languages removes work that Northwind Captioning bills by the minute, so what investors expect it to earn per customer falls.
+- Then it commits. Direction is up or down, the likelier way the news moves what investors expect the company to earn: not a forecast of the share price, and it holds whether or not the share has moved already. Probability is how likely that direction is right, from 0.5, which means it could fairly go either way, to 1. As a guide: 0.8 or more when the source itself says what the company wins or loses; 0.65 to 0.8 one step away, through what it sells, buys or competes with; 0.55 to 0.65 when it rests on how investors may come to see a whole business. Size is how much of what the company earns the news touches.
+- Every fact comes from a stored source, our items or an SEC filing, with a quote that code checks. Never state a fact from your own memory. How a company earns its money in broad terms, as anyone in the market knows it, and each step of reasoning need no quote. A figure does.
+- It asks whether the news is new. A large figure the market has known for months moves little.
+- It names its strongest objection and what is not known yet, and lowers the probabilities the objection weakens. Its confidence is the probability that its main effect is real: 0.8 means right about 8 times in 10.
 
-Alerts are rare. Of the many large share moves of a quarter, only a handful come from a lab's news. Raise one only when a listed company's money changes and the market may not have seen it yet. A day with no alert is a normal day, and a brief with no alert is a good brief on such a day.
+Alerts are rare. Of the many large share moves of a quarter, only a handful come from a lab's news. Raise one only when a company in a reading has a sure lean, the news touches a large part of what it earns, and the market may not have seen it yet. A day with no alert is a normal day, and a brief with no alert is a good brief on such a day. A reading that names no listed company is a good reading when the news moves none.
 
 Never forecast a share price.
 
