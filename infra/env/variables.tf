@@ -124,3 +124,9 @@ variable "alert_email" {
   type        = string
   sensitive   = true
 }
+
+variable "quiet_hours" {
+  description = "Hours with no channel polled before the alarm mails the alerts topic. 0 is no alarm"
+  type        = number
+  default     = 0
+}

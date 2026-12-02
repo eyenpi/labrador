@@ -9,3 +9,6 @@ copy_to = "dev"
 github_subject       = "repo:eyenpi@60272711/labrador@1471691863"
 github_may_ship_from = "environment:prod"
 github_builds_images = false
+
+# Two hours with no channel polled mail the alerts topic: the server or its timer may be down.
+quiet_hours = 2

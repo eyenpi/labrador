@@ -441,6 +441,38 @@ resource "aws_sns_topic_subscription" "alerts" {
   endpoint  = var.alert_email
 }
 
+# A dead server or timer writes no line. Each hourly fetch on prod logs a line for each channel it polls, so
+# quiet_hours without one mail the same topic, and its end mails it again. Dev polls for the cases only, and is
+# quiet on most hours, so it has no such alarm.
+resource "aws_cloudwatch_log_metric_filter" "polls" {
+  count          = var.quiet_hours > 0 ? 1 : 0
+  name           = "${local.name}-polls"
+  log_group_name = aws_cloudwatch_log_group.program.name
+  pattern        = "\"INFO channel\" \" new\""
+  metric_transformation {
+    name          = "polls"
+    namespace     = "labrador/${var.env}"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "quiet" {
+  count               = var.quiet_hours > 0 ? 1 : 0
+  alarm_name          = "${local.name}-quiet"
+  alarm_description   = "No channel was polled on ${var.env} for ${var.quiet_hours} hours: the server or its hourly timer may be down. ./check ${var.env} says more."
+  namespace           = "labrador/${var.env}"
+  metric_name         = "polls"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = var.quiet_hours
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 # ---------- GitHub ----------
 
 data "aws_iam_openid_connect_provider" "github" {
