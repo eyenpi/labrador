@@ -14,6 +14,7 @@ TABLES = {
     "org", "person", "affiliation", "channel", "item", "sighting", "fetch", "problem", "run", "known_item",
     "case", "case_event", "x_stream", "x_recheck", "x_lookup", "filter_result", "label", "holding",
     "item_time", "simulation", "day_run", "thread", "thread_state", "thread_item", "reading", "brief", "source", "agent_call", "removed_run",
+    "ai_session", "ai_reading", "ai_brief",
 }
 
 
@@ -30,6 +31,7 @@ def test_migrate_applies_each_file_once(blank):
         "0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql", "0004_case.sql",
         "0005_x_deletions.sql", "0006_filter.sql", "0007_cases_and_lookups.sql", "0008_label_sent.sql",
         "0009_pairs.sql", "0010_left_later.sql", "0011_insights.sql", "0012_periods.sql", "0013_removed_run.sql",
+        "0014_ai_team.sql",
     ]
     assert labrador_db.migrate(blank) == []
 
