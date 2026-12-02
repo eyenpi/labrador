@@ -143,7 +143,7 @@ def _page(title: str, body: list[str]) -> str:
     return "\n".join([
         "<!doctype html>",
         f'<html lang="en"><head><meta charset="utf-8"><title>{escape(title)}</title><style>{STYLE}</style></head><body>',
-        f'<p>{_a("/", "Status")} · {_a("/day", "The days")}</p>',
+        f'<p>{_a("/", "Front page")} · {_a("/status", "Status")} · {_a("/day", "The days")}</p>',
         f"<h1>{escape(title)}</h1>", *body, "</body></html>"])
 
 

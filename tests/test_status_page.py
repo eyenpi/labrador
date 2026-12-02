@@ -24,7 +24,7 @@ def page(dsn):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_address[1]}"
 
-    def ask(path="/", password=PASSWORD, method="GET"):
+    def ask(path="/status", password=PASSWORD, method="GET"):
         auth = ("labrador", password) if password else None
         return httpx.request(method, address + path, auth=auth)
 
@@ -109,7 +109,7 @@ def test_a_head_request_gets_the_headers_and_no_page(page):
     # Asked over a plain socket, because a client library drops whatever follows the headers of a HEAD.
     sign_in = base64.b64encode(f"labrador:{PASSWORD}".encode()).decode()
     with socket.create_connection(page.server) as connection:
-        connection.sendall(f"HEAD / HTTP/1.0\r\nAuthorization: Basic {sign_in}\r\n\r\n".encode())
+        connection.sendall(f"HEAD /status HTTP/1.0\r\nAuthorization: Basic {sign_in}\r\n\r\n".encode())
         answer = b""
         while chunk := connection.recv(65536):
             answer += chunk

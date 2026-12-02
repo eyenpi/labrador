@@ -63,13 +63,32 @@ The program is one command.
 | `labrador channels` | Lists the channels, each with its number |
 | `labrador paths <channel> <path> ...` | Sets the paths that count for a sitemap channel: a folder such as `/news/`, or the start of a name such as `/claude-*`. Its next poll is a first poll, so the old pages it takes in are marked as found on one |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
-| `labrador serve` | Serves the status page, behind the password in `STATUS_PASSWORD`. Step 3's pages are there too: `/day` lists the day's runs, `/day/<run>` is a run's brief and readings, and `/threads/<n>`, `/readings/<n>`, `/items/<n>` and `/sources/<n>` open each thread, reading, item and filing. The same data is JSON under `/api/`, read only |
+| `labrador serve` | Serves the app, behind the password in `STATUS_PASSWORD`: the front page at `/`, the register, the marks, and the status page at `/status`. Step 3's pages are there too: `/day` lists the day's runs, `/day/<run>` is a run's brief and readings, and `/threads/<n>`, `/readings/<n>`, `/items/<n>` and `/sources/<n>` open each thread, reading, item and filing. The same data is JSON under `/api/`, read only. The one write is a reader's mark on an alert, a POST to `/marks` |
 | `labrador deletions` | Removes each post deleted on X that we hold, within the day, as X's terms ask. It keeps one `post.delete` subscription of X's Activity API for each X account whose id a poll has found, and keeps X's stream of those events open. Coming back after a gap, it asks X for what came since its last line. After a gap of more than a few minutes, it looks up again every held post it did not watch, paid from X's cap for the day, and removes those X no longer gives. It runs until stopped, and ends at once without `X_BEARER_TOKEN` |
 | `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
 | `labrador timer` | Prints when the systemd timer starts a run, from the settings |
 
 It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store. `labrador serve` gets only the database's address and the page's password, and no other command gets that password.
+
+## The app
+
+`labrador serve` is the site the fund opens, behind one password. `/` is the reader's front page: for the investment team and for the AI team, the newest brief's alerts first, each with why it was flagged and the form to mark it, then the threads that moved or closed, the open threads, and the past briefs by day. It shows live by default, and `/sim/<simulation>` shows a simulation's days. An alert links to its reading, the reading to each claim's quote and source, and the source to its address. `/register` lists the labs and people we follow, and `/orgs/<n>` and `/people/<n>` show each one's channels, ties and recent items. `/cases/<n>` shows a case's events, the threads that hold them and their readings with their times, and then the fact. `/status` is the status page for whoever is on call. Each page is also JSON under `/api/`.
+
+A reader marks an alert useful, not useful, late or a repeat. Each mark is a row in `mark`, and the newest mark of an alert counts. The front page shows the precision of each team's alerts from the marks, with the counts. A mark is a POST from the alert's own form. It carries a token made from the password for that alert, and the server refuses it from another origin. CloudFront passes POST only once `infra/env/main.tf` allows it, which needs `infra/tf <env> apply`.
+
+The repository holds code only, so it holds no data. The fund gets in through the live link and its password. To run the app on your own machine against your own database:
+
+```bash
+docker run -d --name labrador-db -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:17-alpine
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres LABRADOR_SETTINGS=settings/dev.toml
+uv run labrador migrate
+uv run labrador seed <folder>
+uv run labrador fetch --now
+STATUS_PASSWORD=<a password of your own> uv run labrador serve
+```
+
+The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels.csv`, in the columns of the made-up rows in `tests/conftest.py`. Then open `http://localhost:8080`. The filter needs `TYPESAFE_API_KEY`, and the day's run and the AI team need `ANTHROPIC_API_KEY`.
 
 ## Dev and prod
 

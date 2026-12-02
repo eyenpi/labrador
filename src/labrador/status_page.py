@@ -8,7 +8,7 @@ import base64
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador import cases_page, insights_page
+from labrador import app_page, cases_page, insights_page
 from labrador.status import page
 
 
@@ -31,8 +31,11 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
         def do_GET(self):
             if not self._has_the_password():
                 self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})
-            elif self.path == "/":
+            elif self.path == "/status":
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
+            elif found := app_page.answer(dsn, self.path, password):
+                kind, body = found
+                self._answer(200, body, kind=kind)
             elif self.path == "/cases":
                 self._answer(200, cases_page.listing(dsn, settings), kind="text/html; charset=utf-8")
             elif (
@@ -43,12 +46,31 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
             ) and (
                 body := cases_page.one(dsn, settings, int(number))
             ):
+                body = body.replace("</body>", app_page.case_section(dsn, settings, int(number)) + "</body>", 1)
                 self._answer(200, body, kind="text/html; charset=utf-8")
             elif found := insights_page.answer(dsn, self.path):
                 kind, body = found
                 self._answer(200, body, kind=kind)
             else:
                 self._answer(404, "Nothing here.")
+
+        def do_POST(self):
+            # The one thing the site writes: a reader's mark on an alert.
+            if not self._has_the_password():
+                self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})
+                return
+            size = self.headers.get("Content-Length", "")
+            if self.path != "/marks":
+                self._answer(405, "Only a mark is sent here, to /marks.", {"Allow": "GET, HEAD"})
+                return
+            if not size.isdecimal() or int(size) > settings.mark_body_bytes:
+                self._answer(400, "A mark's form is short.")
+                return
+            status, said = app_page.mark(dsn, password, self.rfile.read(int(size)), self.headers)
+            if status == 303:
+                self._answer(303, "Marked.", {"Location": said})
+            else:
+                self._answer(status, said)
 
         def _has_the_password(self) -> bool:
             kind, _, packed = self.headers.get("Authorization", "").partition(" ")
@@ -66,6 +88,8 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
             self.send_header("Content-Length", str(len(data)))
             # The page is for one reader at a time, and is never kept by anything in between.
             self.send_header("Cache-Control", "no-store")
+            # A link out to a source does not tell the source which page of ours it came from.
+            self.send_header("Referrer-Policy", "no-referrer")
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
             self.end_headers()

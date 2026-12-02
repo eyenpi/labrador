@@ -141,6 +141,6 @@ def test_a_brief_not_yet_written_says_so(db, dsn, page):
 
 
 def test_the_status_page_leads_to_the_days_and_the_cases(page):
-    home = page("/").text
+    home = page("/status").text
 
     assert '<a href="/day">' in home and '<a href="/cases">' in home

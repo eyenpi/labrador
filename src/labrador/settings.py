@@ -290,6 +290,9 @@ class Settings(_Strict):
     web_search_usd: float = Field(0.01, ge=0)
     session_hour_usd: float = Field(0.08, ge=0)
 
+    # The app. The most bytes a mark's form may send.
+    mark_body_bytes: int = Field(2000, ge=100)
+
     # The AI team, the second reader of step 3. Its design is docs/prompts/3-ai-team.md.
     # Whether the timer runs the AI team's session after the day's live run. Prod's file keeps it off.
     ai_run_on: bool = True
