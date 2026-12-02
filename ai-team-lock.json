@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "resources": {
+    "./agents/ai-team.md": {
+      "kind": "agent",
+      "id": "agent_01PrDmsNU4PqHKeRrjgKRJdb",
+      "version": "1",
+      "hash": "f2bdebd5005f5493f655c9cab9424c29",
+      "remote_hash": "b84c956a629b8e81f592c7b2ed99d955",
+      "stamp": "1"
+    }
+  }
+}

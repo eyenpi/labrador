@@ -146,11 +146,15 @@ def _item_ids(given) -> list[int]:
     return listed
 
 
+# Whose threads each agent keeps: the lead the investment team's, the AI team's agent its own.
+READERS = {"lead": "investment", "ai-team": "ai"}
+
+
 class _Thread:
     """One action of the thread tool, written in one short transaction."""
 
-    def __init__(self, conn, run, action: str, reason: str):
-        self.conn, self.run, self.action, self.reason = conn, run, action, reason
+    def __init__(self, conn, run, action: str, reason: str, reader: str = "investment"):
+        self.conn, self.run, self.action, self.reason, self.reader = conn, run, action, reason, reader
         self.now = datetime.now(timezone.utc)
 
     def state(self, thread_id: int, title: str, summary: str, state: str, final_line=None, merged_into=None):
@@ -182,8 +186,8 @@ class _Thread:
 
     def open(self, title: str, summary: str, split_from=None) -> int:
         thread_id = self.conn.execute(
-            "INSERT INTO thread (simulation_id, opened_by, split_from) VALUES (%s, %s, %s) RETURNING id",
-            (self.run.simulation_id, self.run.id, split_from),
+            "INSERT INTO thread (simulation_id, opened_by, split_from, reader) VALUES (%s, %s, %s, %s) RETURNING id",
+            (self.run.simulation_id, self.run.id, split_from, self.reader),
         ).fetchone()["id"]
         self.state(thread_id, title, summary, "open")
         return thread_id
@@ -194,7 +198,7 @@ class _Thread:
 
 
 def _thread(run, agent, given) -> Answer:
-    if agent != "lead":
+    if agent not in READERS:
         raise Refused("Only the lead keeps threads.")
     action = given.get("action")
     if action not in ACTIONS:
@@ -204,7 +208,7 @@ def _thread(run, agent, given) -> Answer:
         if name not in given:
             raise Refused(f"{action} needs {', '.join(ACTIONS[action])}, and {name} is missing.")
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        step = _Thread(conn, run, action, reason)
+        step = _Thread(conn, run, action, reason, READERS[agent])
         if action == "open":
             items = _items(conn, run, given)
             thread_id = step.open(_text(given, "title"), _text(given, "summary"))
@@ -569,6 +573,110 @@ def _screen(run, agent, given) -> Answer:
     return Answer(_json({"answers": answers} | ({"not_answered": missed} if missed else {})))
 
 
+# The AI team's readings and brief. Its design is docs/prompts/3-ai-team.md.
+AI_KINDS = ("model", "technique", "tool", "paper", "dataset", "benchmark")
+AI_ACTIONS = ("adopt", "try", "watch", "nothing")
+AI_TEXT = ("what_it_is", "made_by", "what_changed", "evidence", "platform_part", "for_platform", "first_step",
+           "objection", "alert_why")
+
+
+def _check_quotes(conn, run, thread_id: int, claims: list[dict]) -> None:
+    """Refuse the first claim whose quote is not in its source, word for word, and count the refusal for its thread.
+    The same check as a reading of the investment team's."""
+    refusals = run.quote_refusals.get(thread_id, 0)
+    for n, claim in enumerate(claims, start=1):
+        try:
+            text = _source_text(conn, run, claim["source"])
+        except Refused as refused:
+            run.quote_refusals[thread_id] = refusals + 1
+            raise Refused(f"Claim {n}: {refused}") from None
+        if uniform(claim["quote"]) not in uniform(text):
+            run.quote_refusals[thread_id] = refusals + 1
+            raise Refused(f"Claim {n}: its quote is not in its source, word for word. Quote the source as it"
+                          " is written, or drop the claim.")
+
+
+def _write_ai_reading(run, agent, given) -> Answer:
+    thread_id = _number(given, "thread")
+    fields = {name: _text(given, name) for name in AI_TEXT}
+    if given.get("kind") not in AI_KINDS:
+        raise Refused(f"kind is one of {', '.join(AI_KINDS)}.")
+    if given.get("what_to_do") not in AI_ACTIONS:
+        raise Refused(f"what_to_do is one of {', '.join(AI_ACTIONS)}.")
+    confidence = given.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        raise Refused("confidence is the probability, from 0 to 1, that acting as the reading says is right.")
+    if not isinstance(given.get("alert"), bool):
+        raise Refused("alert is true or false.")
+    bar = run.settings.ai_alert_confidence
+    if given["alert"] and given["what_to_do"] not in ("adopt", "try"):
+        raise Refused("An alert needs what_to_do to be adopt or try. Set alert to false.")
+    if given["alert"] and confidence < bar:
+        raise Refused(f"An alert needs a confidence of at least {bar:g}. Set alert to false, or say why acting is"
+                      " that likely to be right.")
+    claims = _claims(given)
+    refusals = run.quote_refusals.get(thread_id, 0)
+    if refusals >= run.settings.quote_refusals:
+        raise Refused(f"Thread {thread_id} gets no reading today: {refusals} readings were refused for their quotes."
+                      " Say so in the brief.")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        _seen_thread(conn, run, thread_id)
+        shown_by = _number(given, "shown_by")
+        _seen_item(conn, run, shown_by)
+        _check_quotes(conn, run, thread_id, claims)
+        if not run.writes:
+            return Answer(_json({"reading": None}))
+        try:
+            reading_id = conn.execute(
+                "INSERT INTO ai_reading (thread_id, run_id, agent, kind, what_it_is, made_by, what_changed, shown_by,"
+                " evidence, platform_part, for_platform, what_to_do, first_step, claims, objection, confidence, alert,"
+                " alert_why, written_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " %s, %s) RETURNING id",
+                (thread_id, run.id, agent, given["kind"], fields["what_it_is"], fields["made_by"],
+                 fields["what_changed"], shown_by, fields["evidence"], fields["platform_part"], fields["for_platform"],
+                 given["what_to_do"], fields["first_step"], _json(claims), fields["objection"], confidence,
+                 given["alert"], fields["alert_why"], datetime.now(timezone.utc)),
+            ).fetchone()["id"]
+        except psycopg.errors.UniqueViolation:
+            raise Refused(f"Thread {thread_id} has its reading for this run already.") from None
+    return Answer(_json({"reading": reading_id}))
+
+
+def _write_ai_brief(run, agent, given) -> Answer:
+    alerts, moved, closed = _lines(given, "alerts", "reading"), _lines(given, "moved", "thread"), _lines(given, "closed", "thread")
+    listed = given.get("instructions")
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        raise Refused("instructions is missing. It is a list of {item, what}, empty when no item carried any.")
+    instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
+    could_not = _text(given, "could_not")
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        mine = {r["id"]: r["alert"] for r in conn.execute("SELECT id, alert FROM ai_reading WHERE run_id = %s", (run.id,))}
+        for alert in alerts:
+            if alert["reading"] not in mine:
+                raise Refused(f"There is no reading {alert['reading']} of this run.")
+            if not mine[alert["reading"]]:
+                raise Refused(f"Reading {alert['reading']} is not an alert. An alert in the brief is a reading written"
+                              " with alert true.")
+        for entry in moved + closed:
+            _seen_thread(conn, run, entry["thread"])
+        for entry in instructions:
+            _seen_item(conn, run, entry["item"])
+        try:
+            conn.execute(
+                "INSERT INTO ai_brief (run_id, alerts, moved, closed, instructions, could_not, written_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (run.id, _json(alerts), _json(moved), _json(closed), _json(instructions), could_not,
+                 datetime.now(timezone.utc)),
+            )
+        except psycopg.errors.UniqueViolation:
+            raise Refused("This run has its brief already.") from None
+    return Answer(_json({"brief": run.id, "alerts": len(alerts), "moved": len(moved), "closed": len(closed)}))
+
+
+# The tools the AI team's agent calls in place of the lead's.
+AI_TOOLS = {"write_reading": _write_ai_reading, "write_brief": _write_ai_brief}
+
+
 TOOLS = {
     "screen": _screen,
     "search_filings": _search_filings,
@@ -582,7 +690,7 @@ TOOLS = {
 
 
 def answer(run, agent: str, tool: str, given: dict) -> Answer:
-    handler = TOOLS.get(tool)
+    handler = (AI_TOOLS.get(tool) if agent == "ai-team" else None) or TOOLS.get(tool)
     if handler is None:
         return Answer(f"There is no tool named {tool}.", True)
     try:

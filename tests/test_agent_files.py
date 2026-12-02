@@ -41,7 +41,20 @@ def test_the_prompts_name_no_company_of_a_case(folder):
         assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], name
 
 
-@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json"])
+def test_the_ai_teams_agent_keeps_its_threads_and_writes_its_brief_with_tools_the_program_answers():
+    assert tools_of("ai-team") == {"query", "read_item", "screen", "search_filings", "read_filing", "thread",
+                                    "write_reading", "write_brief"}
+
+
+def test_the_ai_teams_prompt_and_platform_name_nothing_its_cases_must_name():
+    # The AI team's cases test whether its agent finds these by itself.
+    names = ["Mistral", "Large 4", "Claude Code", "mods", "Qwen", "Qwen-Image"]
+    for path in (ROOT / "agents" / "ai-team.md", ROOT / "src" / "labrador" / "platform.md"):
+        text = path.read_text()
+        assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], path.name
+
+
+@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json", "ai-team-lock.json"])
 def test_the_committed_lock_names_no_organization_or_workspace(path):
     # ant apply writes them in an "origin" block. They name Ali's account, and the repository can be made
     # public, so the block is taken out before the lock is committed. ant finds them from the key instead.
@@ -108,3 +121,12 @@ def test_a_trial_lock_with_agents_alone_runs_in_the_main_locks_environment(tmp_p
     assert day.agents_now(client, trial) == {
         "lead": {"id": "agent_trial_lead", "version": 1}, "analyst": {"id": "agent_trial_analyst", "version": 1},
         "environment": "env_run"}
+
+
+def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_locks_environment():
+    from labrador import ai
+    agents = ai.agents_now()
+    lock = json.loads((ROOT / "ai-team-lock.json").read_text())["resources"]["./agents/ai-team.md"]
+    main = json.loads((ROOT / "claude-lock.json").read_text())["resources"]["./environments/run.yaml"]
+
+    assert (agents["ai"], agents["environment"]) == ({"id": lock["id"], "version": int(lock["version"])}, main["id"])

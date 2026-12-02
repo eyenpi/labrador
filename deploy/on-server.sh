@@ -109,8 +109,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # The filter runs after fetch in the same run, also when fetch failed. Then the day's run, which starts
-# only when it is due, and opens a problem when its brief is late.
-ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; exec /usr/local/bin/labrador day --timer'
+# only when it is due, and opens a problem when its brief is late. Then the AI team's session on today's live run,
+# when the day's run worked and the AI team's session is due.
+ExecStart=/bin/bash -c '/usr/local/bin/labrador fetch $${TRIGGER_UNIT:+--timer}; /usr/local/bin/labrador filter; /usr/local/bin/labrador day --timer && exec /usr/local/bin/labrador ai-team --timer'
 UNIT
 
 timer=/etc/systemd/system/labrador-fetch.timer

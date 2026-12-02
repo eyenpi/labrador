@@ -99,14 +99,14 @@ VIEWS = {
         JOIN public.day_run opened ON opened.id = th.opened_by
         JOIN LATERAL (SELECT s.* FROM public.thread_state s JOIN public.day_run r ON r.id = s.run_id
                       WHERE s.thread_id = th.id AND r.at <= {t} ORDER BY s.id DESC LIMIT 1) st ON true
-        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND opened.at <= {t}""",
+        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND opened.at <= {t} AND th.reader = {reader}""",
     "thread_item": """
         SELECT ti.thread_id, ti.item_id, added.at AS added_at, ti.why
         FROM public.thread_item ti
         JOIN public.thread th ON th.id = ti.thread_id
         JOIN public.day_run added ON added.id = ti.added_by
         LEFT JOIN public.day_run removed ON removed.id = ti.removed_by
-        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND added.at <= {t}
+        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND added.at <= {t} AND th.reader = {reader}
           AND (removed.id IS NULL OR removed.at > {t})""",
     "reading": """
         SELECT rd.id, rd.thread_id, r.at AS written_at, rd.agent, rd.what_changed, rd.shown_by, rd.chain_link,
@@ -115,6 +115,22 @@ VIEWS = {
         JOIN public.thread th ON th.id = rd.thread_id
         JOIN public.day_run r ON r.id = rd.run_id
         WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND r.at <= {t} AND rd.run_id IS DISTINCT FROM {hidden}""",
+}
+
+# The AI team's run sees its own threads as thread and thread_item, its own readings, and the investment team's
+# threads and readings under other names, which it reads and can't change.
+AI_VIEWS = {
+    "ai_reading": """
+        SELECT rd.id, rd.thread_id, r.at AS written_at, rd.agent, rd.kind, rd.what_it_is, rd.made_by, rd.what_changed,
+               rd.shown_by, rd.evidence, rd.platform_part, rd.for_platform, rd.what_to_do, rd.first_step, rd.claims,
+               rd.objection, rd.confidence, rd.alert, rd.alert_why
+        FROM public.ai_reading rd
+        JOIN public.thread th ON th.id = rd.thread_id
+        JOIN public.day_run r ON r.id = rd.run_id
+        WHERE th.simulation_id IS NOT DISTINCT FROM {scope} AND r.at <= {t}""",
+    "team_thread": VIEWS["thread"].replace("{reader}", "'investment'"),
+    "team_thread_item": VIEWS["thread_item"].replace("{reader}", "'investment'"),
+    "team_reading": VIEWS["reading"],
 }
 
 
@@ -129,18 +145,23 @@ def drop_all(conn) -> None:
     conn.execute(sql.SQL("ALTER ROLE {} NOLOGIN PASSWORD NULL").format(sql.Identifier(ROLE)))
 
 
-def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, hide_readings_of: int | None = None) -> str:
+def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, hide_readings_of: int | None = None,
+               reader: str = "investment") -> str:
     """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to.
 
-    A thread read again as a past run had it hides the readings that run wrote, as they were not there yet."""
+    A thread read again as a past run had it hides the readings that run wrote, as they were not there yet. The
+    reader is whose threads the run keeps: the investment team's, or the AI team's."""
     schema = schema_of(run_id)
     seen = "t.at <= {t}" if simulation_id is not None else "i.first_seen_at <= {t}"
-    values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of)}
+    values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of),
+              "reader": sql.Literal(reader)}
+    views = VIEWS if reader == "investment" else {
+        name: body for name, body in (VIEWS | AI_VIEWS).items() if name != "reading"}
     password = secrets.token_urlsafe(32)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         drop_all(conn)
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-        for name, body in VIEWS.items():
+        for name, body in views.items():
             query = sql.SQL(body.replace("{seen}", seen)).format(**values)
             conn.execute(sql.SQL("CREATE VIEW {}.{} AS ").format(sql.Identifier(schema), sql.Identifier(name)) + query)
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(ROLE)))

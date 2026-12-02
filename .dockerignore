@@ -4,5 +4,6 @@
 !src
 !settings
 !claude-lock.json
+!ai-team-lock.json
 !trials
 **/__pycache__

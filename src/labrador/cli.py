@@ -15,7 +15,7 @@ from datetime import date, datetime, timezone
 
 import anthropic
 
-from labrador import day, db, deletions, evaluate, settings
+from labrador import ai, day, db, deletions, evaluate, settings
 from labrador import filter as labrador_filter
 from labrador import labels
 from labrador.clock import Clock
@@ -59,6 +59,8 @@ def main(argv=None) -> int:
     loading.add_argument("folder", type=Path)
     loading = commands.add_parser("cases", help="load the cases and their events, in place of what the tables held")
     loading.add_argument("folder", type=Path, help="the folder with cases.csv and case_events.csv")
+    loading.add_argument("--ai", action="store_true",
+                         help="the AI team's cases, from ai_cases.csv and ai_case_events.csv, in place of the AI team's only")
     fetching = commands.add_parser("fetch", help="one run: poll every channel that is due")
     # The timer polls what is due. Only a person asks for more.
     how = fetching.add_mutually_exclusive_group()
@@ -115,6 +117,11 @@ def main(argv=None) -> int:
     rereading.add_argument("--lock", type=Path, default=day.LOCK_FILE,
                            help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
     rereading.add_argument("--question", default=day.QUESTION, help="what the analyst is asked")
+    teaming = commands.add_parser(
+        "ai-team", help="the AI team's session on a finished run of the day, or on each finished day of a simulation")
+    teaming.add_argument("run", nargs="?", type=int, help="the run's number")
+    teaming.add_argument("--simulation", type=int, help="each finished day of this simulation, in order, not done yet")
+    teaming.add_argument("--timer", action="store_true", help="started by the timer: after today's live run, when due")
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
     asking.add_argument("run", type=int, help="the run's number")
     asking.add_argument("tool", help="query, read_item, screen, search_filings, read_filing or write_reading")
@@ -211,7 +218,7 @@ def main(argv=None) -> int:
             return 1
     elif args.command == "cases":
         try:
-            for table, rows in cases(dsn, args.folder).items():
+            for table, rows in cases(dsn, args.folder, "ai" if args.ai else "investment").items():
                 print(f"{table}: {rows} rows")
         except SeedError as error:
             print(f"cases: {error}", file=sys.stderr)
@@ -324,6 +331,28 @@ def main(argv=None) -> int:
                 return 2
         except (day.Busy, day.RunExists, ValueError) as refused:
             print(f"{args.command}: {refused}", file=sys.stderr)
+            return 1
+    elif args.command == "ai-team":
+        loaded = _settings()
+        run_id = ai.due(dsn, datetime.now(timezone.utc), loaded) if args.timer else args.run
+        if args.timer and run_id is None:
+            print("The AI team's session is not due.")
+            return 0
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            print("ai-team: there is no ANTHROPIC_API_KEY", file=sys.stderr)
+            return 1
+        client = anthropic.Anthropic(api_key=key)
+        try:
+            if args.simulation is not None:
+                print("finished" if ai.simulate(dsn, args.simulation, loaded, client, ai.agents_now()) else "stopped")
+            elif run_id is not None:
+                print(ai.run_ai(dsn, run_id, loaded, client, ai.agents_now()))
+            else:
+                print("ai-team: give a run, --simulation or --timer", file=sys.stderr)
+                return 2
+        except (day.Busy, ValueError) as refused:
+            print(f"ai-team: {refused}", file=sys.stderr)
             return 1
     elif args.command == "ask":
         try:

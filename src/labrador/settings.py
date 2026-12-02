@@ -287,6 +287,14 @@ class Settings(_Strict):
     web_search_usd: float = Field(0.01, ge=0)
     session_hour_usd: float = Field(0.08, ge=0)
 
+    # The AI team, the second reader of step 3. Its design is docs/prompts/3-ai-team.md.
+    # Whether the timer runs the AI team's session after the day's live run. Prod's file keeps it off.
+    ai_run_on: bool = True
+    # The most one AI team session may spend, in dollars. Anthropic stops the session there.
+    ai_budget_usd: float = Field(5, gt=0)
+    # An AI team alert needs "adopt" or "try", and a confidence of at least this.
+    ai_alert_confidence: float = Field(0.7, ge=0, le=1)
+
 
     @field_validator("day_zones")
     @classmethod

@@ -121,19 +121,25 @@ def _names(text: str) -> list[str]:
     return [name.strip() for name in text.split("|") if name.strip()]
 
 
-def cases(dsn: str, folder: Path) -> dict[str, int]:
-    """Fill case and case_event from cases.csv and case_events.csv, in place of what they held.
+# The files of each reader's cases. The AI team's are loaded apart, so neither load touches the other's rows.
+CASE_FILES = {"investment": ("cases.csv", "case_events.csv"), "ai": ("ai_cases.csv", "ai_case_events.csv")}
 
-    Returns the number of rows in each table.
+
+def cases(dsn: str, folder: Path, reader: str = "investment") -> dict[str, int]:
+    """Fill case and case_event from cases.csv and case_events.csv, in place of the investment team's cases. With the
+    reader ai, from ai_cases.csv and ai_case_events.csv, in place of the AI team's.
+
+    Returns the number of the reader's rows in each table.
     """
-    files = {name: _rows(folder, name) for name in ("cases.csv", "case_events.csv")}
+    case_file, event_file = CASE_FILES[reader]
+    files = {name: _rows(folder, name) for name in (case_file, event_file)}
     with psycopg.connect(dsn) as conn:
         # The events go with their cases.
-        conn.execute('DELETE FROM "case"')
+        conn.execute('DELETE FROM "case" WHERE reader = %s', (reader,))
         for file, rows in files.items():
             for number, row in enumerate(rows, start=2):
                 try:
-                    if file == "cases.csv":
+                    if file == case_file:
                         # A date alone means the start of that day, for the start, the end and the
                         # fact alike. So nothing that came out later on the last day gets into the window.
                         fact_at = _time(row["fact_time"])[0]
@@ -143,7 +149,7 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                             raise ValueError("the window ends before it starts")
                         conn.execute(
                             'INSERT INTO "case" (id, title, fact, fact_at, starts_at, ends_at, must_name, must_not_name,'
-                            " kind, sure) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            " kind, sure, reader) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                             (
                                 int(row["case"]),
                                 row["title"],
@@ -156,6 +162,7 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                                 _names(row.get("must_not_name") or ""),
                                 row["kind"],
                                 row["sure"],
+                                reader,
                             ),
                         )
                     else:
@@ -188,8 +195,9 @@ def cases(dsn: str, folder: Path) -> dict[str, int]:
                     # A value the table does not take, a column the file lacks, or a time that is not one.
                     raise SeedError(f"{file}, line {number}: {_reason(refused)}") from None
         return {
-            "case": conn.execute('SELECT count(*) FROM "case"').fetchone()[0],
-            "case_event": conn.execute("SELECT count(*) FROM case_event").fetchone()[0],
+            "case": conn.execute('SELECT count(*) FROM "case" WHERE reader = %s', (reader,)).fetchone()[0],
+            "case_event": conn.execute('SELECT count(*) FROM case_event e JOIN "case" c ON c.id = e.case_id'
+                                       " WHERE c.reader = %s", (reader,)).fetchone()[0],
         }
 
 
