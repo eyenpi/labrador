@@ -143,6 +143,7 @@ def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_bud
     # The filter of step 2 is on, with its defaults: Ali, 1 December 2026, "make both work on prod".
     # X's first poll reaches back 7 days. Ali's budgets for X on prod, 1 December 2026: $6 for first
     # polls and polls for cases, raised from $4 so the cases' X events fit, and $1 for each UTC day.
+    # On 2 December Ali raised the first to $8, for the X events of the cases added that night.
     prod, default = load(ROOT / "settings/prod.toml").model_dump(), Settings().model_dump()
     changed = {name: prod[name] for name in prod if prod[name] != default[name]}
     assert changed == {
@@ -151,7 +152,7 @@ def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_bud
         "first_poll_days": 110,
         "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1},
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
-        "x_first_poll_budget_usd": 6,
+        "x_first_poll_budget_usd": 8,
         "x_daily_cap_usd": 1,
         # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
         "openalex_window_days": 110,
@@ -172,8 +173,6 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "x_first_poll_budget_usd": 5,
         "x_daily_cap_usd": 1,
         "jev_daily_cap": 15000,
-        # Ali's $10 for the four first runs of step 3, on 28 September and its three repeats.
-        "day_budget_usd": 2.5,
         # Step 3's two periods, and the $20 Ali gave on 1 December 2026 to read X's accounts over them.
         "periods": [(date(2026, 8, 26), date(2026, 10, 2)), (date(2026, 10, 19), date(2026, 11, 23))],
         "x_periods_budget_usd": 20,

@@ -10,9 +10,10 @@ x_first_poll_days = 7
 run_polls = "cases"
 
 # X is on, within the budgets Ali gave on 1 December 2026: $6 for first polls and polls for
-# cases, raised from $4 so the cases' X events fit, and $1 for each UTC day after them.
+# cases, raised from $4 so the cases' X events fit, and $1 for each UTC day after them. Ali raised
+# the first to $8 on 2 December 2026, for the X events of the cases added that night.
 connectors_on = ["web", "page", "openalex", "github", "huggingface", "x"]
-x_first_poll_budget_usd = 6
+x_first_poll_budget_usd = 8
 x_daily_cap_usd = 1
 
 # OpenAlex adds an author's institution to a work weeks later. Every poll reads as far back as a

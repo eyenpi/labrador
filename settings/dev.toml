@@ -16,10 +16,6 @@ x_daily_cap_usd = 1
 # prod's data in part 5 of the filter's build, about 10,000 items, within the $2.50 Ali gave for Jev.
 jev_daily_cap = 15000
 
-# Step 3. The first runs, on 28 September and its three repeats, may spend $10 in all: Ali's call of
-# 1 December 2026. So each of the four may spend a quarter of it.
-day_budget_usd = 2.5
-
 # Step 3's two periods. A run of the cases reads each X account over each of them once, within the $20
 # Ali gave for it on 1 December 2026, apart from the budget for first polls. The first starts on 26 August,
 # a day before step 3's first day, since a simulated day takes what was published in the day before it.
