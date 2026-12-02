@@ -5,9 +5,8 @@ first_poll_days = 110
 # X's timeline gives only an account's newest posts. Older posts a case needs come by a poll for the case.
 x_first_poll_days = 7
 
-# Ali, 1 December 2026: only the cases for now. A run gathers what the loaded cases need, and
-# polls no channel the regular way.
-run_polls = "cases"
+# Ali, 2 December 2026: prod goes live. Every channel is polled the regular way, by the default, now
+# that every case's pairs were read (34 of 34 that morning).
 
 # X is on, within the budgets Ali gave on 1 December 2026: $6 for first polls and polls for
 # cases, raised from $4 so the cases' X events fit, and $1 for each UTC day after them. Ali raised
@@ -21,8 +20,7 @@ x_daily_cap_usd = 1
 openalex_window_days = 110
 
 
-# Step 3: the day's run stays off on prod until Ali turns it on.
-day_run_on = false
+# Step 3: the day's run is on, by the default, from 2 December 2026.
 
 [read_every_days]
 # Every hour, which is 1/24 of a day: reading them costs nothing, and the first-seen time

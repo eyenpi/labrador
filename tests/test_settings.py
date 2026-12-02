@@ -139,16 +139,16 @@ def test_a_run_polls_the_regular_way_unless_a_settings_file_says_cases_only():
         Settings(run_polls="sometimes")
 
 
-def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_budgets_and_the_filter_on():
+def test_prod_runs_live_reaches_back_110_days_x_within_alis_budgets_and_the_filter_on():
     # The filter of step 2 is on, with its defaults: Ali, 1 December 2026, "make both work on prod".
     # X's first poll reaches back 7 days. Ali's budgets for X on prod, 1 December 2026: $6 for first
     # polls and polls for cases, raised from $4 so the cases' X events fit, and $1 for each UTC day.
     # On 2 December Ali raised the first to $8, for the X events of the cases added that night.
     prod, default = load(ROOT / "settings/prod.toml").model_dump(), Settings().model_dump()
     changed = {name: prod[name] for name in prod if prod[name] != default[name]}
+    # Ali, 2 December 2026: prod goes live, once every case's pairs were read. It polls the regular way, and its
+    # day runs, both by the defaults.
     assert changed == {
-        # Ali, 1 December 2026: only the cases for now. A run polls what the cases need, and no channel the regular way.
-        "run_polls": "cases",
         "first_poll_days": 110,
         "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1},
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
@@ -156,8 +156,6 @@ def test_prod_gathers_for_the_cases_only_reaches_back_110_days_x_within_alis_bud
         "x_daily_cap_usd": 1,
         # OpenAlex adds an author's institution to a work weeks later, so every poll reads as far back as a first poll.
         "openalex_window_days": 110,
-        # Step 3: prod's file keeps the day's run off until Ali turns it on.
-        "day_run_on": False,
     }
     assert prod["x_first_poll_days"] == 7
 
