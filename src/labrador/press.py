@@ -2,8 +2,9 @@
 docs/steps/3-insights.md, and docs/prompts/4-press.md.
 
 GDELT writes a file every 15 minutes, with a row for each article it saw: its address, its outlet, its title, and the
-people and organisations it names, in lower case. An article is kept when it names a lab, a person or a company we
-follow, or a company of the fund's holdings or of a case. An article is about them, never by them."""
+people and organisations it names, in lower case. An article is kept when it names a lab or a person we follow, or a
+company a case names. A company we follow or a holding of the fund is named beside those, and keeps no article alone.
+An article is about them, never by them."""
 
 import csv
 import html

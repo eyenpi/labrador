@@ -1,6 +1,6 @@
 """The press: GDELT's index of articles, a file every 15 minutes, and each kept article read from its outlet.
 
-An article is kept when it names a lab, a person or a company we follow, or a company of the holdings or of a case.
+An article is kept when it names a lab or a person we follow, or a company a case names, as press.kept says.
 Its owner is the press: it is about what it names, never by it, and the names are in its record. The article is read
 under its outlet's robots rules, only from a host that resolves to public addresses. One that can't be read keeps
 GDELT's title, with the reason. Its time is the one the article states, else the time GDELT first saw it, which the
