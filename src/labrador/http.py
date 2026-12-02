@@ -1,6 +1,8 @@
 """The request rules. Every request fetch makes goes through here."""
 
 import asyncio
+import ipaddress
+import socket
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -212,6 +214,17 @@ class Fetcher:
                     if len(body) > cap:
                         raise over
                 return response, bytes(body)
+
+
+def public(host: str) -> bool:
+    """Whether every address a host resolves to is a public one: not private, loopback, link-local or reserved,
+    such as a server's metadata address. An address from a source we don't control is asked only then."""
+    try:
+        found = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
+        return False
+    addresses = {ipaddress.ip_address(info[4][0].split("%")[0]) for info in found}
+    return bool(addresses) and all(a.is_global for a in addresses)
 
 
 def _host(name: str) -> str:

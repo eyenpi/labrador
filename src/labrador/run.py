@@ -17,7 +17,8 @@ from labrador.cases import TIMED, WAITING, Window, not_stored_yet, pairs, period
 from labrador.clock import Clock, utc_day, waited
 from labrador.connectors import CONNECTORS
 from labrador.connectors.x import handle_and_id, id_time
-from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused
+from labrador.http import FetchError, Fetcher, HostLeft, KeyRefused, Skipped, public
+from labrador.press import watchlist as press_names
 from labrador.poll import NothingFound, OutOfMoney, Poll, Purse, Result, usd
 
 
@@ -97,7 +98,7 @@ class CantPoll(Exception):
 
 def run(
     dsn, settings, *, transport=None, clock=None, started_by="person", commit="unknown", every=False, only=None,
-    case=None, posts=None,
+    case=None, posts=None, between=None,
 ) -> bool:
     """One run of fetch. False when another run holds the lock, and then nothing is done.
 
@@ -113,6 +114,9 @@ def run(
     starts. It takes only what lies inside the window, marked as found on a first poll.
     It leaves each channel as it was, so the channel's regular polls go on as if it had
     not happened, and it opens and closes no problem.
+
+    With between, a start and an end, and only, it reads those channels over that past window by hand, as a poll for
+    a case reads one, with no case: the press reads the days of a case's articles so.
 
     With posts, addresses of posts on X, it looks those posts up by their ids, each through the
     X channel of its account, paid from the budget for first polls. Like a poll for a case it reads
@@ -132,7 +136,7 @@ def run(
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
         # A poll for a case and a lookup are readings of the past by hand.
-        by_hand = case is not None or posts is not None
+        by_hand = case is not None or posts is not None or between is not None
         # What the run polls: each channel's number with what it reads of it. None polls each
         # channel that is due, the regular way.
         asks = None
@@ -160,7 +164,11 @@ def run(
                 if connector not in on:
                     raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
                 only.append(number)
-            asks = [(number, {}) for number in only]
+            if between:
+                window = Window(between[0], between[1], zones=tuple(settings.day_zones))
+                asks = [(number, {"window": window, "until": between[1]}) for number in only]
+            else:
+                asks = [(number, {}) for number in only]
         elif settings.run_polls == "cases":
             asks = [
                 (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until,
@@ -364,8 +372,16 @@ def _poll(
     def get(address, **how):
         """One request of this poll. It notes whether the poll has asked a source for anything."""
         nonlocal asked
+        allowed = hosts
+        if getattr(connector, "ANY_HOST", False):
+            # A connector such as the press asks hosts we don't know: each only when it resolves to public addresses.
+            host = urlsplit(address).hostname
+            if host and host not in hosts:
+                if not public(host):
+                    raise Skipped(f"{host} does not resolve to public addresses only, so {address} is not asked")
+                allowed = hosts | {host}
         try:
-            page = fetcher.get(address, hosts=hosts, robots=connector.ROBOTS, **how)
+            page = fetcher.get(address, hosts=allowed, robots=connector.ROBOTS, **how)
         except HostLeft as left:
             # A host that was left earlier in the run is not asked.
             asked = asked or left.asked
@@ -402,6 +418,7 @@ def _poll(
                 purse=purse,
                 until=until,
                 ids=ids,
+                names=press_names(conn) if channel["connector"] == "press" else None,
             )
             result = connector.poll(poll)
             if for_a_case:

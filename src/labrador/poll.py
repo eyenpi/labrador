@@ -119,3 +119,5 @@ class Poll:
     until: datetime | None = None
     # For a lookup, the ids of the posts it looks up. None for every other poll.
     ids: list[str] | None = None
+    # For the press, the names we follow, as press.watchlist gives them. None for every other connector.
+    names: dict | None = None

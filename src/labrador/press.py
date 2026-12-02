@@ -65,10 +65,13 @@ def watchlist_of(names: list[tuple[str, str]]) -> dict[str, tuple[str, str]]:
 def watchlist(conn) -> dict[str, tuple[str, str]]:
     """From the register, the holdings and the cases: labs and evaluators, people, companies we follow, the fund's
     holdings, and each company a case must or must not name, the words before its first comma."""
-    names = [("lab" if r[1] != "company" else "company", r[0]) for r in conn.execute("SELECT name, kind FROM org")]
-    names += [("person", r[0]) for r in conn.execute("SELECT name FROM person")]
-    names += [("holding", r[0]) for r in conn.execute("SELECT DISTINCT name FROM holding")]
-    for row in conn.execute('SELECT must_name, must_not_name FROM "case"'):
+    from psycopg.rows import tuple_row
+    rows_of = conn.cursor(row_factory=tuple_row).execute
+    names = [("lab" if r[1] != "company" else "company", r[0])
+             for r in rows_of("SELECT name, kind FROM org WHERE kind <> 'press'")]
+    names += [("person", r[0]) for r in rows_of("SELECT name FROM person")]
+    names += [("holding", r[0]) for r in rows_of("SELECT DISTINCT name FROM holding")]
+    for row in rows_of('SELECT must_name, must_not_name FROM "case"'):
         names += [("case", n.split(",")[0]) for n in (row[0] or []) + (row[1] or [])]
     return watchlist_of(names)
 

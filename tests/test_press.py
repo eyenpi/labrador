@@ -68,3 +68,65 @@ def test_only_the_request_that_asks_for_a_zip_lets_one_through():
     assert fetcher.get("https://data.gdeltproject.org/gdeltv2/a.zip", hosts={"data.gdeltproject.org"}, zipped=True).body == body
     with pytest.raises(Skipped, match="unknown type"):
         fetcher.get("https://data.gdeltproject.org/gdeltv2/a.zip", hosts={"data.gdeltproject.org"})
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("public_host", ["news.example", None])
+def test_a_poll_reads_the_index_files_since_the_last_and_keeps_each_article_that_names_us(db, dsn, public_host):
+    """Through fetch's own run, with GDELT and the outlets made up: one file names a lab and one does not. An outlet
+    whose host does not resolve to public addresses only is never asked, and its article keeps GDELT's title."""
+    import httpx
+    from datetime import timedelta
+    from labrador.run import run
+    from labrador.settings import Settings
+    db.execute("INSERT INTO org (name, kind) VALUES ('Lab One', 'lab'), ('The press', 'press')")
+    press_id = db.execute("SELECT id FROM org WHERE name = 'The press'").fetchone()["id"]
+    channel = db.execute("INSERT INTO channel (org_id, connector, address, memory) VALUES (%s, 'press', 'gdelt', %s)"
+                         " RETURNING id", (press_id, '{"next": "2026-08-05T12:00:00+00:00"}')).fetchone()["id"]
+    db.execute("UPDATE channel SET last_ok_at = '2026-08-05T11:00:00Z' WHERE id = %s", (channel,))
+    index = {
+        "20260805120000": zipped(gkg_row(1, "https://news.example/a", "news.example", orgs="lab one",
+                                         title="Lab One ships a model")),
+        "20260805121500": zipped(gkg_row(2, "https://news.example/b", "news.example", orgs="other co")),
+    }
+    article = ("<html><head><title>Lab One ships a model</title></head><body><article><p>"
+               + "Lab One shipped a model today, and its rivals took note. " * 20 + "</p></article></body></html>")
+
+    def answer(request):
+        if request.url.host == "data.gdeltproject.org":
+            name = request.url.path.rsplit("/", 1)[1].split(".")[0]
+            if name in index:
+                return httpx.Response(200, content=index[name], headers={"content-type": "application/zip"})
+            return httpx.Response(404)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, content=article.encode(), headers={"content-type": "text/html"})
+
+    from unittest import mock
+    from labrador.clock import Clock
+
+    class At(Clock):
+        def now(self):
+            return datetime(2026, 8, 5, 12, 50, tzinfo=timezone.utc)
+
+        def sleep(self, seconds):
+            pass
+
+    settings = Settings(connectors_on=["press"], press_files_per_poll=8, first_poll_days=1)
+    with mock.patch("labrador.run.public", lambda host: host == public_host):
+        run(dsn, settings, transport=httpx.MockTransport(answer), clock=At(), only=[channel])
+
+    items = db.execute("SELECT key, title, text, error, record FROM item").fetchall()
+    assert [(i["key"], i["title"]) for i in items] == [("https://news.example/a", "Lab One ships a model")]
+    if public_host:
+        assert "Lab One shipped a model today" in items[0]["text"]
+    else:
+        assert items[0]["text"] is None and "does not resolve to public addresses only" in items[0]["error"]
+    assert items[0]["record"]["gdelt"]["names"] == [{"why": "lab", "name": "Lab One"}]
+    memory = db.execute("SELECT memory FROM channel WHERE id = %s", (channel,)).fetchone()["memory"]
+    # 12:30 is 20 minutes old at 12:50 and has no file: a gap, named and passed over. The next poll starts at 12:45.
+    assert memory["next"] == "2026-08-05T12:45:00+00:00"
+    said = db.execute('SELECT error FROM "fetch" WHERE channel_id = %s', (channel,)).fetchone()["error"]
+    assert said == "GDELT had no file for 202608051230"

@@ -31,7 +31,7 @@ def test_migrate_applies_each_file_once(blank):
         "0000_migration.sql", "0001_tables.sql", "0002_run.sql", "0003_known_item.sql", "0004_case.sql",
         "0005_x_deletions.sql", "0006_filter.sql", "0007_cases_and_lookups.sql", "0008_label_sent.sql",
         "0009_pairs.sql", "0010_left_later.sql", "0011_insights.sql", "0012_periods.sql", "0013_removed_run.sql",
-        "0014_ai_team.sql", "0015_marks.sql", "0016_contributors.sql",
+        "0014_ai_team.sql", "0015_marks.sql", "0016_contributors.sql", "0017_press.sql",
     ]
     assert labrador_db.migrate(blank) == []
 
@@ -182,6 +182,13 @@ SEEN_SAFE = {
         # The rule on org.kind is widened: the version before writes only the kinds it knows.
         "DROP CONSTRAINT org_kind_check",
         "ADD CONSTRAINT org_kind_check CHECK (kind IN ('lab', 'evaluator', 'company'))",
+    },
+    "0017_press.sql": {
+        # The rules on org.kind and channel.connector are widened: the version before writes only what it knows.
+        "DROP CONSTRAINT org_kind_check",
+        "ADD CONSTRAINT org_kind_check CHECK (kind IN ('lab', 'evaluator', 'company', 'press'))",
+        "DROP CONSTRAINT channel_connector_check",
+        "ADD CONSTRAINT channel_connector_check CHECK (connector IN ('web', 'page', 'openalex', 'github', 'huggingface', 'x', 'press'))",
     },
 }
 

@@ -64,8 +64,9 @@ def _owners(conn, start: datetime, end: datetime) -> dict[tuple, list[dict]]:
     """Each owner's items in the window, but those the filter found to be no information or a repeat."""
     owners: dict[tuple, list[dict]] = {}
     for row in conn.execute(ITEMS, (start, end)).fetchall():
-        # A company is followed for a case or a holding, and is no lab: it is no contributor.
-        if row["result"] in ("not information", "repeat") or row["org_kind"] == "company":
+        # A company is followed for a case or a holding, and is no lab: it is no contributor. The press writes about
+        # labs and people, never for them.
+        if row["result"] in ("not information", "repeat") or row["org_kind"] in ("company", "press"):
             continue
         owner = ("org", row["org_id"]) if row["org_id"] else ("person", row["person_id"])
         owners.setdefault(owner, []).append(row)

@@ -5,7 +5,7 @@ Keys and passwords are not settings and are never in these files.
 """
 
 import tomllib
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Connector = Literal["web", "page", "openalex", "github", "huggingface", "x"]
+Connector = Literal["web", "page", "openalex", "github", "huggingface", "x", "press"]
 
 
 class _Strict(BaseModel):
@@ -29,6 +29,8 @@ class ReadEvery(_Strict):
     github: float = 1
     huggingface: float = 1
     x: float = 1
+    # GDELT writes a file every quarter hour, so the press is read every hour.
+    press: float = 1 / 24
 
 
 class Settings(_Strict):
@@ -299,8 +301,9 @@ class Settings(_Strict):
     contributors_item_chars: int = Field(600, ge=50)
     # The most key contributions of one owner.
     contributors_per_owner: int = Field(5, ge=1)
-    # The model, its effort, and the most tokens of one answer. The model is Ali's call from the measure of two.
-    contributors_model: str = "claude-sonnet-5-5"
+    # The model, its effort, and the most tokens of one answer. Haiku 5.5, chosen in Ali's place on 2 December 2026
+    # from the measure of two on ten owners: as many quotes passed as Sonnet 5.5, at a fifteenth of the cost.
+    contributors_model: str = "claude-haiku-5-5"
     contributors_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     contributors_max_tokens: int = Field(8000, ge=1000)
     # Days after a run's window in which the proxy counts other owners naming a contribution.
@@ -312,6 +315,11 @@ class Settings(_Strict):
         "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
     }
     batch_discount: float = Field(0.5, gt=0, le=1)
+
+    # The press. Its design is docs/prompts/4-press.md. The most index files of a quarter hour one poll reads, and
+    # how long after its quarter hour a file is surely written.
+    press_files_per_poll: int = Field(8, ge=1)
+    press_lag: timedelta = timedelta(minutes=20)
 
     # The app. The most bytes a mark's form may send.
     mark_body_bytes: int = Field(2000, ge=100)

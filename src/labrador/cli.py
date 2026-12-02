@@ -68,6 +68,9 @@ def main(argv=None) -> int:
     how.add_argument("--timer", action="store_true", help="the run was started by the timer, not by a person")
     how.add_argument("--now", action="store_true", help="poll every channel that is on, due or not")
     how.add_argument("--channel", type=int, nargs="+", help="poll these channels, by their numbers, due or not")
+    fetching.add_argument(
+        "--between", type=datetime.fromisoformat, nargs=2, metavar=("START", "END"),
+        help="with --channel: read the channels over this past window, as a poll for a case reads one, in UTC")
     how.add_argument(
         "--case",
         type=int,
@@ -256,7 +259,8 @@ def main(argv=None) -> int:
         try:
             ran = run(
                 dsn, _settings(), started_by=started_by, commit=commit, every=args.now, only=args.channel, case=args.case,
-                posts=args.post,
+                posts=args.post, between=[t.replace(tzinfo=t.tzinfo or timezone.utc) for t in args.between]
+                if args.between else None,
             )
         except CantPoll as error:
             print(f"fetch: {error}", file=sys.stderr)

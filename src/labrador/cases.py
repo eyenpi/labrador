@@ -18,7 +18,9 @@ TIMED = (
     # An error beside a text says the text is only what the listing gave.
     " i.error IS NOT NULL AS in_place_of_text,"
     # The date its source's listing gave: a sitemap's, or a feed's date of the last change.
-    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated') AS listing_date, i.first_seen_at,"
+    # Or the time GDELT first saw a press article, which is never before it was public.
+    " coalesce(i.record->'sitemap'->>'lastmod', i.record->'feed'->>'updated', i.record->'gdelt'->>'seen') AS listing_date,"
+    " i.first_seen_at,"
     # The feed's own words for the published time, when it came from a feed.
     " i.record->'feed'->>'published' AS feed_published,"
     # Whether the poll that stored it was not a first poll.
