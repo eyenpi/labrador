@@ -52,7 +52,8 @@ FILTER_DEFAULTS = {
     "jev_daily_cap": 50_000,
     "jev_tries": 3,
     "jev_failing_hours": 1,
-    "jev_connectors": ["web", "page", "openalex", "github", "huggingface", "x"],
+    # The filter reads every new item, the press's too.
+    "jev_connectors": ["web", "page", "openalex", "github", "huggingface", "x", "press"],
     # Not on the page: numbers that were written in the code before.
     "repeat_run_words": 5,
     "jev_busy_share": 0.5,

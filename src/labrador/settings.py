@@ -201,7 +201,7 @@ class Settings(_Strict):
     jev_busy_share: float = Field(0.5, gt=0, le=1)
     jev_busy_run_seconds: float = Field(300, ge=0)
     # The connectors whose items are sent to Jev. X's terms, read on 30 November 2026, allow it.
-    jev_connectors: list[Connector] = ["web", "page", "openalex", "github", "huggingface", "x"]
+    jev_connectors: list[Connector] = ["web", "page", "openalex", "github", "huggingface", "x", "press"]
     # Items labelled: the tuning set, the check set (kept, and dropped or routine), repeats, second labels.
     label_tuning: int = 200
     label_check_kept: int = 300
