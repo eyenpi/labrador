@@ -173,6 +173,8 @@ def test_dev_starts_small_and_reads_x_within_the_budgets_ali_gave():
         "x_first_poll_budget_usd": 5,
         "x_daily_cap_usd": 1,
         "jev_daily_cap": 15000,
+        # Dev polls for the cases only, so its live run has nothing new to read. Prod runs the live day.
+        "day_run_on": False,
         # Step 3's two periods, and the $20 Ali gave on 1 December 2026 to read X's accounts over them.
         "periods": [(date(2026, 8, 26), date(2026, 10, 2)), (date(2026, 10, 19), date(2026, 11, 23))],
         "x_periods_budget_usd": 20,

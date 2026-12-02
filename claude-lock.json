@@ -4,18 +4,18 @@
     "./agents/analyst.md": {
       "kind": "agent",
       "id": "agent_01UNmQtFdQ3k8mEN73bSaVTZ",
-      "version": "1",
-      "hash": "b4ac8433cf457f1ac16ab3a66dc2b5a7",
-      "remote_hash": "8bfa5cc28874c4a407f4b7ee971de189",
-      "stamp": "1"
+      "version": "2",
+      "hash": "ae57ac53d9e6da0da5a5d5662bf3bcd3",
+      "remote_hash": "5bcbe8c424489d4948c73aa059a493a8",
+      "stamp": "2"
     },
     "./agents/lead.md": {
       "kind": "agent",
       "id": "agent_01RTKYiMTQsMg2BepsKqEmJi",
-      "version": "1",
-      "hash": "09fcbb7e0073f357b0bd3fc80579a314",
-      "remote_hash": "9b14548b4b39f076d93d0f8cdaf3ec6b",
-      "stamp": "1"
+      "version": "2",
+      "hash": "c3d7d747add072c3905b7d623847a839",
+      "remote_hash": "1c5221d2ac50e0f0452d7c98c500e3b6",
+      "stamp": "2"
     },
     "./environments/run.yaml": {
       "kind": "environment",
