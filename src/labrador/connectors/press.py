@@ -37,7 +37,14 @@ def _quarters(start: datetime, end: datetime, most: int) -> list[datetime]:
 
 def poll(poll: Poll) -> Result:
     memory = poll.channel["memory"]
-    start = datetime.fromisoformat(memory["next"]) if memory.get("next") and not poll.first else poll.since
+    if poll.until is not None:
+        # A reading of the past by hand reads its window.
+        start = poll.since
+    elif memory.get("next") and not poll.first:
+        start = datetime.fromisoformat(memory["next"])
+    else:
+        # A first poll reaches back only press_first_poll: from further back, eight files an hour never catch up.
+        start = max(poll.since, poll.started - poll.settings.press_first_poll)
     # GDELT writes a file some minutes after its quarter hour: a regular poll asks only for those surely written.
     end = poll.until or poll.started - poll.settings.press_lag
     times = _quarters(start.astimezone(timezone.utc), end, poll.settings.press_files_per_poll)

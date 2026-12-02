@@ -323,6 +323,8 @@ class Settings(_Strict):
     # how long after its quarter hour a file is surely written.
     press_files_per_poll: int = Field(8, ge=1)
     press_lag: timedelta = timedelta(minutes=20)
+    # How far back the press's first poll reads. The past comes by fetch --channel --between.
+    press_first_poll: timedelta = timedelta(hours=1)
 
     # The app. The most bytes of a mark's form that are read.
     mark_body_bytes: int = Field(2000, ge=100)

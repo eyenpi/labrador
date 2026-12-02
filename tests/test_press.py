@@ -200,3 +200,36 @@ def test_an_outlet_that_refuses_costs_only_its_own_article_which_keeps_its_row_a
     assert set(items) == {"https://busy.example/a", "https://calm.example/b"}
     assert "Lab One shipped a model today" in items["https://calm.example/b"]["text"]
     assert items["https://busy.example/a"]["text"] is None and str(refusal) in items["https://busy.example/a"]["error"]
+
+
+def test_turning_the_press_on_makes_its_channel_and_its_first_poll_starts_near_now(db, dsn):
+    import httpx
+    from labrador.clock import Clock
+    from labrador.run import run
+    from labrador.settings import Settings
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.path)
+        return httpx.Response(404)
+
+    class At(Clock):
+        def now(self):
+            return datetime(2026, 12, 2, 13, 0, tzinfo=timezone.utc)
+
+        def sleep(self, seconds):
+            pass
+
+    on = Settings(connectors_on=["press"], first_poll_days=110)
+    run(dsn, Settings(connectors_on=["web"]), transport=httpx.MockTransport(answer), clock=At())
+    made_while_off = db.execute("SELECT count(*) AS n FROM channel WHERE connector = 'press'").fetchone()["n"]
+    run(dsn, on, transport=httpx.MockTransport(answer), clock=At(), every=True)
+    run(dsn, on, transport=httpx.MockTransport(answer), clock=At(), every=True)
+
+    channels = db.execute("SELECT c.address, c.paused, o.name, o.kind FROM channel c JOIN org o ON o.id = c.org_id"
+                          " WHERE c.connector = 'press'").fetchall()
+    assert made_while_off == 0
+    assert [tuple(c.values()) for c in channels] == [("gdelt", False, "The press", "press")]
+    # The first poll read from an hour before now, not from 110 days back.
+    files = sorted(p.rsplit("/", 1)[1] for p in asked if p.startswith("/gdeltv2/"))
+    assert files[0] == "20261202120000.gkg.csv.zip"

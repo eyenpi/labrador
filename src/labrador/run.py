@@ -92,6 +92,10 @@ def _case(conn, number, on, zones) -> tuple[Window, list[int]]:
     return window_of(case, events, zones), reads
 
 
+# The org that owns the press's one channel. An article is about what it names, never by it.
+PRESS_ORG = "The press"
+
+
 class CantPoll(Exception):
     """The one channel a run was asked for can't be polled. The message says why."""
 
@@ -135,6 +139,12 @@ def run(
         if not conn.execute("SELECT pg_try_advisory_lock(%s) AS mine", (LOCK,)).fetchone()["mine"]:
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
+        if "press" in on:
+            # The press has one channel, of an org of its own kind. Turning the press on makes them.
+            conn.execute("INSERT INTO org (name, kind) VALUES (%s, 'press') ON CONFLICT (name) DO NOTHING", (PRESS_ORG,))
+            conn.execute(
+                "INSERT INTO channel (org_id, connector, address) SELECT id, 'press', 'gdelt' FROM org WHERE name = %s"
+                " ON CONFLICT (connector, address) DO NOTHING", (PRESS_ORG,))
         # A poll for a case and a lookup are readings of the past by hand.
         by_hand = case is not None or posts is not None or between is not None
         # What the run polls: each channel's number with what it reads of it. None polls each
