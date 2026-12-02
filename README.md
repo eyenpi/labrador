@@ -74,6 +74,12 @@ The program is one command.
 
 It reads two names from the environment. `DATABASE_URL` is the address of the database. `LABRADOR_SETTINGS` is the path of a settings file. On this machine the command is `uv run labrador`. On a server it is `labrador`, which runs the program in Docker with its keys from Parameter Store. `labrador serve` gets only the database's address and the page's password, and no other command gets that password.
 
+## The press
+
+The press is a connector of fetch, `press`. Its one channel belongs to an org of the kind `press`, as an article is about the labs and people it names, never by them. GDELT writes an index file every quarter hour, with each article it saw, its outlet, its title, and the people and organisations it names. A poll reads the files since the last one it read, at most `press_files_per_poll`, and keeps an article that names a lab, a person or a company we follow, or a company of the holdings or of a case. The names are matched in lower case, without the words a company's legal name adds, such as Inc or Class A. The article is read from its outlet under the outlet's robots rules, and only from a host whose every address is public, never a private, loopback or link-local one. One that can't be read keeps GDELT's title and the reason. Its time is the one the article states, else the time GDELT first saw it.
+
+`labrador press --measure <day>` reads a day of the index and counts what the keep rule keeps and why, storing nothing. `labrador fetch --channel <channel> --between <start> <end>` reads a channel over a past window by hand, as a poll for a case reads one.
+
 ## The app
 
 `labrador serve` is the site the fund opens, behind one password. `/` is the reader's front page: for the investment team and for the AI team, the newest brief's alerts first, each with why it was flagged and the form to mark it, then the threads that moved or closed, the open threads, and the past briefs by day. It shows live by default, and `/sim/<simulation>` shows a simulation's days. An alert links to its reading, the reading to each claim's quote and source, and the source to its address. `/register` lists the labs and people we follow, and `/orgs/<n>` and `/people/<n>` show each one's channels, ties and recent items. `/cases/<n>` shows a case's events, the threads that hold them and their readings with their times, and then the fact. `/status` is the status page for whoever is on call. Each page is also JSON under `/api/`.
