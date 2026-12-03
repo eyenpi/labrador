@@ -55,9 +55,13 @@ def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers
     if (one := re.fullmatch(r"/sim/(\d{1,9})", path)) and (found := simulations.one(dsn, int(one[1]))):
         return _html(simulations.one_page(found, password))
     if path == "/":
+        # Today is today's reports. Before they are written, it says when they come and leads to the last day.
         newest = board.newest_live(dsn)
-        return _html(board.day_page(board.data(dsn, newest)) if newest else board.empty_page())
-    if (shown := re.fullmatch(r"/day/(\d{1,9})", path)) and (found := board.data(dsn, int(shown[1]))):
+        found = board.data(dsn, newest, settings) if newest else None
+        if found and found["run"]["at"].date() == now().date():
+            return _html(board.day_page(found))
+        return _html(board.today_page(found, settings))
+    if (shown := re.fullmatch(r"/day/(\d{1,9})", path)) and (found := board.data(dsn, int(shown[1]), settings)):
         return _html(board.day_page(found))
     if path == "/days":
         return _html(board.days_page(board.days(dsn)))

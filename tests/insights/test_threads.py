@@ -139,3 +139,25 @@ def test_an_action_without_its_reason_or_its_name_is_refused(db, dsn, missing):
         refused = thread(run, **given)
 
     assert refused.is_error and missing in refused.text
+
+
+def test_a_thread_whose_newest_news_is_older_than_the_setting_takes_no_new_item_and_is_not_reopened(db, dsn):
+    # Ali, 3 December 2026: new news is not tied to an old thread. A new product opens a thread of its own.
+    old = item(db, "https://lab.example/old", published=T - 9 * 24 * HOUR)
+    new = item(db, "https://lab.example/new", published=T - HOUR)
+    scope = simulation(dsn)
+    with sim_run(dsn, at=T - 8 * 24 * HOUR, simulation_id=scope) as before:
+        stale = ok(thread(before, action="open", title="An old launch", summary="s",
+                          items=[{"item": old, "why": "w"}], reason="r"))["id"]
+        closed = ok(thread(before, action="open", title="An old deal", summary="s",
+                           items=[{"item": old, "why": "w"}], reason="r"))["id"]
+        ok(thread(before, action="close", thread=closed, final_line="done", reason="r"))
+    with sim_run(dsn, at=T, simulation_id=scope) as run:
+        added = thread(run, action="add", thread=stale, items=[{"item": new, "why": "w"}], reason="r")
+        reopened = thread(run, action="reopen", thread=closed, reason="r")
+        opened = thread(run, action="open", title="A new launch", summary="s", items=[{"item": new, "why": "w"}], reason="r")
+        moved = thread(run, action="move", thread=ok(opened)["id"], into=stale, item_ids=[new], reason="r")
+
+    for refused in (added, reopened, moved):
+        assert refused.is_error and "more than 7 days before T" in refused.text, refused.text
+    assert not opened.is_error

@@ -101,3 +101,24 @@ def test_what_the_run_before_could_not_do_is_in_the_next_days_first_message(db, 
 
     assert "What the run of 2026-09-27 13:00 UTC could not do: Thread 82 got no reading: the run's calls ran out." in message
     assert "could not do" not in elsewhere
+
+
+def test_a_live_run_lists_no_item_published_long_before_t_and_no_thread_quiet_for_long(db, dsn):
+    # Ali, 3 December 2026: the agents read the new news. An old article that a channel shows only now is not news.
+    stale = item(db, "https://lab.example/stale", title="An old article", published=T - 30 * DAY, seen=T - HOUR,
+                 first_poll=False)
+    fresh = item(db, "https://lab.example/fresh", title="Fresh", published=T - 2 * HOUR, seen=T - HOUR, first_poll=False)
+    launch = item(db, "https://lab.example/launch", title="A launch", published=T - 11 * DAY, seen=T - 11 * DAY,
+                  first_poll=False)
+    with day.begin(dsn, T - 10 * DAY, None, Settings(), AGENTS) as before:
+        opened = answer(before, "lead", "thread", {"action": "open", "title": "A quiet launch", "summary": "s",
+                                                   "items": [{"item": launch, "why": "w"}], "reason": "r"})
+        assert not opened.is_error, opened.text
+    db.execute("UPDATE day_run SET status = 'finished'")
+
+    with day.begin(dsn, T, None, Settings(), AGENTS) as run:
+        message = day.first_message(run)
+
+    listed, threads = message.split("Open threads")
+    assert f"[{fresh}]" in listed and f"[{stale}]" not in listed
+    assert "A quiet launch" not in threads

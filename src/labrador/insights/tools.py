@@ -9,7 +9,7 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import psycopg
 from psycopg import sql
@@ -115,7 +115,7 @@ ACTIONS = {
 
 def _seen_thread(conn, run, thread_id: int) -> dict:
     found = conn.execute(
-        sql.SQL("SELECT id, title, summary, state, final_line, merged_into FROM {} WHERE id = %s").format(
+        sql.SQL("SELECT id, title, summary, state, final_line, merged_into, last_news FROM {} WHERE id = %s").format(
             _view(run, "thread")),
         (thread_id,),
     ).fetchone()
@@ -196,6 +196,15 @@ class _Thread:
             "SELECT item_id FROM thread_item WHERE thread_id = %s AND removed_by IS NULL ORDER BY id", (thread_id,))]
 
 
+def _recent(run, thread_id: int, thread: dict) -> None:
+    """A thread takes news only while its own is recent. Ali, 3 December 2026: new news, such as a new product, is
+    not tied to an old thread."""
+    days = run.settings.thread_days
+    if thread["last_news"] is not None and run.at - thread["last_news"] > timedelta(days=days):
+        raise Refused(f"Thread {thread_id}'s last news is from {thread['last_news']:%Y-%m-%d}, more than {days:g} days"
+                      " before T. New news opens a thread of its own.")
+
+
 def _thread(run, agent, given) -> Answer:
     if agent not in READERS:
         raise Refused("Only the lead keeps threads.")
@@ -219,6 +228,8 @@ def _thread(run, agent, given) -> Answer:
             summary = given.get("summary") or now["summary"]
             if action in ("add", "remove", "move", "merge", "split") and now["state"] != "open":
                 raise Refused(f"Thread {thread_id} is {now['state']}. Reopen it first.")
+            if action in ("add", "reopen"):
+                _recent(run, thread_id, now)
             if action == "add":
                 step.add(thread_id, _items(conn, run, given))
                 step.state(thread_id, title, summary, "open")
@@ -230,6 +241,7 @@ def _thread(run, agent, given) -> Answer:
                 target = _seen_thread(conn, run, into)
                 if target["state"] != "open" or into == thread_id:
                     raise Refused(f"Thread {into} is not another open thread.")
+                _recent(run, into, target)
                 moved = _item_ids(given) if action == "move" else step.members(thread_id)
                 step.remove(thread_id, moved)
                 why = f"moved from thread {thread_id}" if action == "move" else f"merged from thread {thread_id}"
@@ -438,13 +450,14 @@ def _write_report(run, given, briefs: str, readings: str) -> Answer:
     instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
     could_not = _text(given, "could_not")
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        mine = {r["id"]: r["alert"] for r in conn.execute(f"SELECT id, alert FROM {readings} WHERE run_id = %s", (run.id,))}
+        doing = "companies" if readings == "reading" else "what_to_do"
+        mine = {r["id"]: r for r in conn.execute(
+            f"SELECT id, alert, shown_by, {doing} AS doing FROM {readings} WHERE run_id = %s", (run.id,))}
+        shown = {r["id"]: r["time"] for r in conn.execute(
+            sql.SQL("SELECT id, time FROM {} WHERE id = ANY(%s)").format(_view(run, "item")),
+            ([r["shown_by"] for r in mine.values()],))}
         for story in stories:
-            if story["reading"] not in mine:
-                raise Refused(f"There is no reading {story['reading']} of this run.")
-            if story["highlight"] and not mine[story["reading"]]:
-                raise Refused(f"Reading {story['reading']} is not an alert. A highlight is a story whose reading was"
-                              " written with alert true.")
+            _fits(run, story, mine.get(story["reading"]), shown, readings)
         for entry in watching:
             _seen_thread(conn, run, entry["thread"])
         for entry in instructions:
@@ -460,6 +473,30 @@ def _write_report(run, given, briefs: str, readings: str) -> Answer:
         except psycopg.errors.UniqueViolation:
             raise Refused("This run has its report already.") from None
     return Answer(_json({"report": run.id, "stories": len(stories), "highlights": len(highlights)}))
+
+
+def _fits(run, story: dict, reading: dict | None, shown: dict, readings: str) -> None:
+    """A story is on a reading of this run, and on new news. A highlight's reading is an alert. A PM story moves a
+    listed company, and a developer's has something to do."""
+    n, settings = story["reading"], run.settings
+    if reading is None:
+        raise Refused(f"There is no reading {n} of this run.")
+    if story["highlight"] and not reading["alert"]:
+        raise Refused(f"Reading {n} is not an alert. A highlight is a story whose reading was written with alert true.")
+    time = shown.get(reading["shown_by"])
+    if time is None or run.at - time > timedelta(days=settings.report_fresh_days):
+        raise Refused(f"Reading {n} is on news from {time:%Y-%m-%d}, more than {settings.report_fresh_days:g} days"
+                      " before T. A report tells the new news: leave it out." if time else
+                      f"Reading {n} is shown by an item this run can't date. Leave it out.")
+    if readings == "reading":
+        bar = settings.report_call_probability
+        if not any(c.get("direction") in ("up", "down") and float(c.get("probability") or 0) >= bar
+                   for c in reading["doing"] or []):
+            raise Refused(f"Reading {n} moves no listed company {bar:.0%} sure or more, so it is no story for the PM"
+                          " report. Leave it out, or watch its thread.")
+    elif reading["doing"] == "nothing":
+        raise Refused(f"Reading {n} says there is nothing to do for the platform, so it is no story for the dev report."
+                      " Leave it out, or watch its thread.")
 
 
 def _write_brief(run, agent, given) -> Answer:

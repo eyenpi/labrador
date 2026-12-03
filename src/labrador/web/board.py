@@ -68,9 +68,18 @@ def _titles(conn, run_id: int, threads) -> dict:
         " ORDER BY thread_id, run_id DESC, id DESC", (sorted(threads), run_id))}
 
 
-def report(conn, run_id: int, team: str) -> dict | None:
+def _counts(team: str, r: dict, settings) -> bool:
+    """Whether a reading of a brief from before the reports is a story: for a PM it moves a listed company, for a
+    developer it has something to do."""
+    if team == "pm":
+        return any(float(c["probability"]) >= settings.report_call_probability for c in calls(r["companies"]))
+    return r["what_to_do"] != "nothing"
+
+
+def report(conn, run_id: int, team: str, settings) -> dict | None:
     """A team's report of a run, each story with its reading and its sources, the highlights first. A brief from
-    before the reports is told from its readings: its alerts are the highlights, each reading a story."""
+    before the reports is told from its readings: its alerts are the highlights, and each reading that would be a
+    story now is one."""
     briefs, readings = TEAMS[team]
     brief = conn.execute(f"SELECT headline, stories, watching, alerts FROM {briefs} WHERE run_id = %s", (run_id,)).fetchone()
     if brief is None:
@@ -80,7 +89,8 @@ def report(conn, run_id: int, team: str) -> dict | None:
     if stories is None:
         highlighted = {e["reading"]: e["line"] for e in brief["alerts"] or []}
         titles = _titles(conn, run_id, {r["thread_id"] for r in rows.values()})
-        ordered = sorted(rows.values(), key=lambda r: (-float(r["confidence"] or 0), r["id"]))
+        ordered = sorted((r for r in rows.values() if r["id"] in highlighted or _counts(team, r, settings)),
+                         key=lambda r: (-float(r["confidence"] or 0), r["id"]))
         stories = [{"reading": r["id"], "title": highlighted.get(r["id"]) or titles.get(r["thread_id"]) or "A thread",
                     "text": r["what_changed"], "highlight": r["id"] in highlighted} for r in ordered]
     stories = [s for s in stories if s["highlight"]] + [s for s in stories if not s["highlight"]]
@@ -92,7 +102,7 @@ def report(conn, run_id: int, team: str) -> dict | None:
             "watching": [w | {"title": titles.get(w["thread"])} for w in watching]}
 
 
-def data(dsn, run_id: int) -> dict | None:
+def data(dsn, run_id: int, settings) -> dict | None:
     with db.connect(dsn) as conn:
         run = conn.execute(
             "SELECT r.id AS run, r.at, r.status, r.simulation_id AS simulation,"
@@ -105,7 +115,7 @@ def data(dsn, run_id: int) -> dict | None:
             f"SELECT id FROM day_run WHERE simulation_id IS NOT DISTINCT FROM %s AND at {way} %s"
             f" ORDER BY at {order} LIMIT 1", (scope, at)).fetchone() for way, order in (("<", "DESC"), (">", "ASC")))
         simulation = conn.execute("SELECT id, title FROM simulation WHERE id = %s", (scope,)).fetchone() if scope else None
-        reports = {team: report(conn, run_id, team) for team in TEAMS}
+        reports = {team: report(conn, run_id, team, settings) for team in TEAMS}
     return {"run": run, "reports": reports, "before": before and before["id"], "after": after and after["id"],
             "simulation": simulation}
 
@@ -161,10 +171,14 @@ def _story(team: str, s: dict) -> str:
             f'<p>{escape(s["text"])}</p>{doing}{sources}</section>')
 
 
+# What a team's page says when it has no report, by the state of its run.
+NO_REPORT = {"running": "No report yet. The run is running.", "waiting": "No report yet. The dev run follows the PM run.",
+             "none": "No dev report for this day."}
+
+
 def _report(team: str, rep: dict | None, status: str | None) -> str:
     if rep is None:
-        said = ("No report yet. The run is running." if status in (None, "running")
-                else f"No report for this day. The run ended: {status}.")
+        said = NO_REPORT.get(status or "running", f"No report for this day. The run ended: {status}.")
         body = f'<p class="empty">{escape(said)}</p>'
     else:
         headline = f'<p class="headline">{escape(rep["headline"])}</p>' if rep["headline"] else ""
@@ -184,15 +198,21 @@ def day_page(d: dict) -> str:
     after = a(f"/day/{d['after']}", "→") if d["after"] else ""
     head = f'<div class="dayhead">{before}<h1>{escape(day_name(run["at"]))}</h1>{after}</div>'
     # The dev run follows the PM run, and never starts when that one did not finish.
-    dev_status = run["ai_status"] or ("running" if run["status"] in ("running", "finished") else run["status"])
+    dev_status = run["ai_status"] or {"running": "waiting", "finished": "none"}.get(run["status"], run["status"])
     reports = ('<div class="reports">' + _report("pm", d["reports"]["pm"], run["status"])
                + _report("dev", d["reports"]["dev"], dev_status) + "</div>")
     return page(day_name(run["at"]), [crumbs, head, reports], active="/sims" if sim else "/", heading=False)
 
 
-def empty_page() -> str:
-    return page("Today", ['<p class="empty">No live day yet. The day\'s reports are written at 13:00 UTC.</p>',
-                          f"<p>{a('/sims', 'See the simulations of past days →')}</p>"], active="/")
+def today_page(last: dict | None, settings) -> str:
+    """Today before its reports are written: when they come, and the last day that has them."""
+    none = "" if last else "No live day yet. "
+    body = [f'<p class="empty">{none}Today\'s reports are written at {settings.day_run_hour}:00 UTC.</p>']
+    if last:
+        body.append(f"<p>{a(f'/day/{last['run']['run']}', f'The last day: {day_name(last['run']['at'])} →')}</p>")
+    else:
+        body.append(f"<p>{a('/sims', 'See the simulations of past days →')}</p>")
+    return page("Today", body, active="/")
 
 
 def _summary(headline, highlights) -> str:

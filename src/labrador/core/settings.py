@@ -273,6 +273,14 @@ class Settings(_Strict):
     alert_probability: float = Field(0.7, ge=0.5, le=1)
     # The most stories one team's report of the day tells.
     report_stories: int = Field(6, ge=1)
+    # A story is new news: the item that shows what changed is at most this many days older than T. A live run's
+    # first message lists no item older either. Ali, 3 December 2026: nothing from two months ago.
+    report_fresh_days: float = Field(2, gt=0)
+    # A story of the PM report moves a listed company: one of its calls is at least this sure.
+    report_call_probability: float = Field(0.65, ge=0.5, le=1)
+    # A thread takes new items, and is reopened, only while its last news is at most this many days before T. New
+    # news about an older subject, such as a new product, opens a thread of its own.
+    thread_days: float = Field(7, gt=0)
     # The app's address, which the email of a day's highlights links to. Empty, the email gives the page's path.
     report_address: str = ""
     # The newest live run's alerts are mailed when the run is at most this many hours old, so a server's first

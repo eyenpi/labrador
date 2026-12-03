@@ -59,14 +59,16 @@ def day_items(conn, run) -> list[str]:
     else:
         # A live run takes what was first seen since, except what a channel's first poll found: that is
         # old news we only just read. It can still be searched.
-        new = sql.SQL("i.first_seen_at > %(since)s AND EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id"
-                      " AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
+        # Nor what a channel shows only now but was published long before: it is not news either.
+        new = sql.SQL("i.first_seen_at > %(since)s AND v.time > %(fresh)s AND EXISTS (SELECT 1 FROM sighting s"
+                      " WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
     items = conn.execute(sql.SQL(
         "SELECT v.id, v.time, v.owner, v.connector, coalesce(v.title, left(v.text, %(chars)s)) AS title, f.result,"
         " f.reason FROM {item} v"
         " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
     ).format(item=view("item"), filter=view("filter_result"), new=new),
-        {"since": since, "chars": run.settings.first_message_title_chars * 2}).fetchall()
+        {"since": since, "fresh": run.at - timedelta(days=run.settings.report_fresh_days),
+         "chars": run.settings.first_message_title_chars * 2}).fetchall()
     lines = [f"The day's items, {len(items)}, from {when(since)} to T. The filter's result is a hint only:"]
     for i in items:
         hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
@@ -95,8 +97,9 @@ def first_message(run, briefs: str = "brief") -> str:
         threads = conn.execute(sql.SQL(
             "SELECT t.id, t.title, t.summary, t.opened_at, t.last_news,"
             " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"
-            " FROM {thread} t WHERE t.state = 'open' ORDER BY t.last_news DESC NULLS LAST, t.id"
-        ).format(members=view("thread_item"), thread=view("thread"))).fetchall()
+            " FROM {thread} t WHERE t.state = 'open' AND t.last_news > %s ORDER BY t.last_news DESC NULLS LAST, t.id"
+        ).format(members=view("thread_item"), thread=view("thread")),
+            (run.at - timedelta(days=run.settings.thread_days),)).fetchall()
         before = could_not_before(conn, run, briefs)
         held = conn.execute(sql.SQL(
             "SELECT fund, document, data_as_of, public_at, name, ticker, exchange, weight_pct FROM {h}"

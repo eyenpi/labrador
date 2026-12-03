@@ -30,8 +30,9 @@ def reading(thread_id, post, **changed):
 
 
 def ai_alert(db, dsn, run_id):
-    """The AI team's session on the same run, with one alert and its brief."""
-    post = item(db, "https://lab.example/grader", text="We grade every run with a second model.", published=T - HOUR)
+    """The AI team's session on the same run, with one alert and its brief, on news of an hour before the run."""
+    at = db.execute("SELECT at FROM day_run WHERE id = %s", (run_id,)).fetchone()["at"]
+    post = item(db, "https://lab.example/grader", text="We grade every run with a second model.", published=at - HOUR)
     with ai.ai_views(dsn, run_id) as run:
         thread_id = open_thread(run, ai.AGENT, post, "A grader for agents")
         reading_id = json.loads(answer(run, ai.AGENT, "write_reading", reading(thread_id, post)).text)["reading"]

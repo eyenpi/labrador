@@ -11,7 +11,7 @@ from labrador.insights import ai
 from labrador.insights.tools import answer
 from tests.made_up.ai_readings import open_thread as open_ai_thread, reading as ai_reading
 from tests.made_up.day import HOUR, T, item, live_run, sim_run
-from tests.made_up.readings import claim, open_thread, reading, setup
+from tests.made_up.readings import LEANING, POST, claim, open_thread, reading, setup
 
 DAY = 24 * HOUR
 # A live run sees what fetch had seen by its time, and the made-up items were seen on 1 December.
@@ -37,12 +37,13 @@ def story(reading_id, title=TITLE, text=STORY, highlight=True):
 def two_readings(run, post):
     """An alert, and a reading that is none, each on a thread of its own."""
     alert = json.loads(answer(run, "analyst", "write_reading", reading(
-        open_thread(run, post), post, claim({"item": post}, "who joins us from Data Store Inc"))).text)["reading"]
+        open_thread(run, post), post, claim({"item": post}, "who joins us from Data Store Inc"),
+        companies=[LEANING])).text)["reading"]
     quiet_thread = json.loads(answer(run, "lead", "thread", {
         "action": "open", "title": "A chip", "summary": "s", "items": [{"item": post, "why": "w"}], "reason": "r"}).text)["id"]
     quiet = json.loads(answer(run, "analyst", "write_reading", reading(
-        quiet_thread, post, claim({"item": post}, "who joins us from Data Store Inc"), alert=False,
-        alert_why="No company meets the bar.")).text)["reading"]
+        quiet_thread, post, claim({"item": post}, "who joins us from Data Store Inc"),
+        companies=[LEANING | {"probability": 0.65}], alert=False, alert_why="No company meets the bar.")).text)["reading"]
     return alert, quiet, quiet_thread
 
 
@@ -96,7 +97,7 @@ def test_the_ai_teams_report_highlights_only_its_own_alerts(db, dsn):
     assert db.execute("SELECT count(*) AS n FROM brief").fetchone()["n"] == 0
 
 
-def pm_and_dev_day(db, dsn, make_run):
+def pm_and_dev_day(db, dsn, make_run, at=T):
     """A day of both teams: the lead's report with one highlight and one thread to watch, and the AI team's with one."""
     post = setup(db)
     filing = db.execute(
@@ -106,6 +107,8 @@ def pm_and_dev_day(db, dsn, make_run):
         " RETURNING id", (T - 2 * HOUR, T - HOUR),
     ).fetchone()["id"]
     grader = item(db, "https://lab.example/grader", text="We grade every run with a second model.", published=T - HOUR)
+    # The day's news was published an hour before it.
+    db.execute("UPDATE item SET published_at = %s", (at - HOUR,))
     with make_run() as run:
         thread_id = open_thread(run, post)
         alert = json.loads(answer(run, "analyst", "write_reading", reading(
@@ -177,7 +180,7 @@ def test_a_day_whose_report_is_not_written_says_so(db, dsn, page):
 
 
 def test_the_past_days_list_each_live_day_newest_first_with_its_headlines_highlights_and_a_mail_mark(db, dsn, page):
-    first, _, _ = pm_and_dev_day(db, dsn, lambda: live_run(dsn, at=LIVE))
+    first, _, _ = pm_and_dev_day(db, dsn, lambda: live_run(dsn, at=LIVE), at=LIVE)
     with live_run(dsn, at=LIVE + DAY) as quiet:
         written = answer(quiet, "lead", "write_brief", report([], headline="A quiet day."))
         assert not written.is_error, written.text
@@ -187,3 +190,53 @@ def test_the_past_days_list_each_live_day_newest_first_with_its_headlines_highli
     order = [shown.index(escape(s)) for s in ("A quiet day.", HEADLINE, TITLE, DEV_TITLE)]
     assert order == sorted(order)
     assert shown.count("✉") == 1 and f'href="/day/{first}"' in shown and f'href="/day/{quiet.id}"' in shown
+
+
+def test_a_pm_story_moves_a_listed_company_a_dev_story_has_something_to_do_and_every_story_is_new_news(db, dsn):
+    # Ali, 3 December 2026: a PM reads what moves a company, and nothing from two months ago.
+    post = setup(db)
+    old = item(db, "https://lab.example/old", text=POST, published=T - 5 * DAY)
+    weak = {"name": "Data Store Inc", "ticker": "DATA", "direction": "down", "probability": 0.6, "tie": "named",
+            "size": "small", "how_it_earns": "Subscriptions.", "what_changes": "Little."}
+    with sim_run(dsn) as run:
+        mild = json.loads(answer(run, "analyst", "write_reading", reading(
+            open_thread(run, post), post, claim({"item": post}, "who joins us from Data Store Inc"), companies=[weak],
+            alert=False, alert_why="Too weak.")).text)["reading"]
+        stale_thread = json.loads(answer(run, "lead", "thread", {
+            "action": "open", "title": "Old", "summary": "s", "items": [{"item": old, "why": "w"}], "reason": "r"}).text)["id"]
+        stale = json.loads(answer(run, "analyst", "write_reading", reading(
+            stale_thread, old, claim({"item": old}, "who joins us from Data Store Inc"))).text)["reading"]
+        no_call = answer(run, "lead", "write_brief", report([story(mild, highlight=False)]))
+        too_old = answer(run, "lead", "write_brief", report([story(stale)]))
+    grader = item(db, "https://lab.example/grader", text="We grade every run with a second model.", published=T - HOUR)
+    with ai.ai_views(dsn, run.id) as ai_run:
+        nothing = json.loads(answer(ai_run, ai.AGENT, "write_reading", ai_reading(
+            open_ai_thread(ai_run, ai.AGENT, grader, "A grader"), grader, what_to_do="nothing", alert=False,
+            confidence=0.5)).text)["reading"]
+        idle = answer(ai_run, ai.AGENT, "write_brief", report([story(nothing, highlight=False)], headline=DEV_HEADLINE))
+
+    assert no_call.is_error and "moves no listed company 65% sure or more" in no_call.text, no_call.text
+    assert too_old.is_error and "more than 2 days before T" in too_old.text, too_old.text
+    assert idle.is_error and "nothing to do" in idle.text, idle.text
+
+
+def test_today_shows_only_todays_reports_and_before_they_are_written_says_when_and_leads_to_the_last_day(db, dsn, page):
+    # Ali, 3 December 2026: Today is today. The server's clock says 29 November, noon.
+    with live_run(dsn, at=datetime(2026, 11, 28, 13, 0, tzinfo=timezone.utc)) as yesterday:
+        assert not answer(yesterday, "lead", "write_brief", report([], headline="Yesterday was quiet.")).is_error
+    before = page("/").text
+    with live_run(dsn, at=datetime(2026, 11, 29, 11, 0, tzinfo=timezone.utc)) as today:
+        assert not answer(today, "lead", "write_brief", report([], headline="Today is quiet.")).is_error
+    after = page("/").text
+
+    assert "Today's reports are written at 13:00 UTC." in before and f'href="/day/{yesterday.id}"' in before
+    assert "Yesterday was quiet." not in before
+    assert "Today is quiet." in after
+
+
+def test_a_day_whose_dev_run_never_came_says_so(db, dsn, page):
+    with sim_run(dsn) as run:
+        assert not answer(run, "lead", "write_brief", report([], headline="Quiet.")).is_error
+    db.execute("UPDATE day_run SET status = 'finished'")
+
+    assert "No dev report for this day." in page(f"/day/{run.id}").text

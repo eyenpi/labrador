@@ -9,8 +9,8 @@ import pytest
 
 from labrador.cli import main
 from labrador.insights.tools import answer
-from tests.made_up.day import HOUR, T, live_run, sim_run
-from tests.made_up.readings import LEANING, claim, open_thread, reading, setup
+from tests.made_up.day import HOUR, T, item, live_run, sim_run
+from tests.made_up.readings import LEANING, POST, claim, open_thread, reading, setup
 
 LINE = "Data Store Inc loses its chief executive to a lab."
 STORY = "A lab hired Data Store's chief executive. Investors are likely to expect less from it for a while."
@@ -35,6 +35,13 @@ def day(db, dsn, run, post, alert=True):
     return r.id, reading_id
 
 
+def fresh_post(db):
+    """The made-up post, published an hour before the live day, as the day's news is."""
+    post = setup(db)
+    db.execute("UPDATE item SET published_at = %s WHERE id = %s", (LIVE - HOUR, post))
+    return post
+
+
 def mail(capsys, *args):
     assert main(["mail", *args]) == 0
     return capsys.readouterr().out
@@ -43,7 +50,8 @@ def mail(capsys, *args):
 def test_a_live_days_highlight_is_mailed_with_its_story_its_calls_and_the_link_to_the_days_reports(db, dsn, capsys, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
-    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
+    post = fresh_post(db)
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), post)
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00")
 
@@ -66,8 +74,9 @@ def test_nothing_is_mailed_twice_or_late_or_without_a_highlight_or_from_a_simula
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
     post = setup(db)
-    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), post)
-    quiet, _ = day(db, dsn, live_run(dsn, at=LIVE + 24 * HOUR), post, alert=False)
+    new = item(db, "https://lab.example/new", text=POST, published=LIVE - HOUR)
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), new)
+    quiet, _ = day(db, dsn, live_run(dsn, at=LIVE + 24 * HOUR), new, alert=False)
     simulated, _ = day(db, dsn, sim_run(dsn, at=T), post)
 
     # The run the server sent last.
@@ -85,7 +94,8 @@ def test_the_dev_reports_highlights_follow_the_pm_reports_under_their_own_headin
     from tests.made_up.ai_readings import ai_alert
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
-    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
+    post = fresh_post(db)
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), post)
     ai_alert(db, dsn, run_id)
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00")
@@ -115,7 +125,8 @@ def test_a_day_whose_only_highlight_is_the_dev_reports_is_mailed(db, dsn, capsys
     from tests.made_up.ai_readings import ai_alert
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
-    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), setup(db), alert=False)
+    post = fresh_post(db)
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), post, alert=False)
     ai_alert(db, dsn, run_id)
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00").splitlines()

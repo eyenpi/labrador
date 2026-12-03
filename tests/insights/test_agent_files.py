@@ -158,3 +158,14 @@ def test_the_ai_teams_prompt_gives_its_alert_bar_and_asks_for_an_alert_whenever_
     bar = f"{Settings().ai_alert_confidence:g}"
     assert f"adopt or try with a confidence of {bar} or more, set alert to true" in text
     assert "Alerts are rare" not in text and "A day with no alert is a normal day" not in text
+
+
+def test_the_prompts_give_the_report_and_thread_rules_with_the_numbers_code_holds():
+    # Ali, 3 December 2026: new news only, a new product never tied to an old thread, and a PM story moves a company.
+    from labrador.core.settings import Settings
+    s = Settings()
+    for name in ("lead", "ai-team"):
+        text = (ROOT / "agents" / f"{name}.md").read_text()
+        assert f"for {s.thread_days:g} days after its last news" in text, name
+        assert f"published in the last {s.report_fresh_days:g} days" in text, name
+    assert f"a call {s.report_call_probability:g} sure or more" in (ROOT / "agents" / "lead.md").read_text()
