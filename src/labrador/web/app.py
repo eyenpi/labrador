@@ -14,7 +14,8 @@ from urllib.parse import parse_qs
 
 from labrador.core import db
 from labrador.core.text import when
-from labrador.web.insights import TITLE, as_json, thread as investment_thread, thread_page
+from labrador.fetch.evaluate import case_views
+from labrador.web.insights import TITLE, answer as investment_page, as_json, thread as investment_thread, thread_page
 from labrador.web.ui import a, from_this_site, page, signed, source_link, spent
 
 MARKS = ("useful", "not useful", "late", "repeat")
@@ -394,7 +395,6 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
         # The investment team's run page is step 3's; it gains a link to the AI team's brief of the same run.
         if api:
             return None
-        from labrador.web.insights import answer as investment_page
         shown = investment_page(dsn, path)
         if shown is None:
             return None
@@ -424,7 +424,6 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
 def case_section(dsn, settings, number: int) -> str:
     """What a case's page adds after its events: each thread in any scope that holds one of its events, with the
     thread's readings and their times, and then the fact, as a record."""
-    from labrador.fetch.evaluate import case_views
     with db.connect(dsn) as conn:
         view = next((v for v in case_views(conn, settings)[0] if v.case["id"] == number), None)
         if view is None:

@@ -5,6 +5,8 @@ A channel is never deleted. It is paused, and its items stay.
 
 import psycopg
 
+from labrador.fetch.run import LOCK
+
 
 class RegisterError(Exception):
     """The row does not fit the register. The message says why."""
@@ -95,8 +97,6 @@ def paths(dsn, channel_id: int, only: list[str]) -> None:
     channel's next poll is a first poll: it forgets what the sitemap listed before, and what it
     stores is marked as found on a first poll.
     """
-    from labrador.fetch.run import LOCK
-
     with psycopg.connect(dsn) as conn:
         # The run's own lock: a poll that is going would write its memory over the change when it ends.
         if not conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK,)).fetchone()[0]:

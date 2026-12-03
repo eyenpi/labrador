@@ -11,6 +11,7 @@ our items show it, and on how many kinds of channel. Each becomes its rank among
 
 import json
 import logging
+import random
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -279,7 +280,6 @@ def proxy_numbers(echoes: list[dict]) -> dict:
 def sample(dsn: str, run_id: int, n: int, seed: int) -> list[dict]:
     """A sample of a run's contributions for a person to judge, drawn evenly across the four quarters of scores. The
     person writes yes or no in key: is it one of the owner's key contributions of the window?"""
-    import random
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         rows = conn.execute(
             "SELECT c.id, coalesce(o.name, p.name) AS owner, c.name, c.what, c.kind, c.on_date, c.score, c.items"

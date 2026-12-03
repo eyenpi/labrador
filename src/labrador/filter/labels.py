@@ -13,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from statistics import NormalDist
 
+import anthropic
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -37,8 +38,6 @@ class Batches:
     """Anthropic's Message Batches API."""
 
     def __init__(self, key):
-        import anthropic
-
         self.client = anthropic.Anthropic(api_key=key)
 
     def create(self, requests) -> str:
