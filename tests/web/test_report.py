@@ -101,8 +101,9 @@ def pm_and_dev_day(db, dsn, make_run):
     post = setup(db)
     filing = db.execute(
         "INSERT INTO source (kind, address, title, text, public_at, stored_at, record) VALUES ('filing',"
-        " 'https://www.sec.gov/Archives/edgar/data/1/000000000026000001/a.htm', 'Data Store Inc, 8-K',"
-        " 'Item 5.02. Our chief executive has resigned.', %s, %s, '{}') RETURNING id", (T - 2 * HOUR, T - HOUR),
+        " 'https://www.sec.gov/Archives/edgar/data/1/000000000026000001/data-20260928.htm', '8-K data-20260928.htm',"
+        " 'Item 5.02. Our chief executive has resigned.', %s, %s, '{\"form\": \"8-K\", \"file\": \"data-20260928.htm\"}')"
+        " RETURNING id", (T - 2 * HOUR, T - HOUR),
     ).fetchone()["id"]
     grader = item(db, "https://lab.example/grader", text="We grade every run with a second model.", published=T - HOUR)
     with make_run() as run:
@@ -142,7 +143,9 @@ def test_a_days_page_is_the_pm_report_then_the_dev_report_each_highlight_first_w
     assert re.search(r"BUY</span>\s*<b class=\"ticker\">CHIP</b>", shown)
     # Each source links to where it was published, by who published it and when.
     assert 'href="https://lab.example/platform"' in shown and "A platform for companies" in shown
-    assert 'href="https://www.sec.gov/Archives/edgar/data/1/000000000026000001/a.htm"' in shown
+    # A filing is named by the company's ticker and its form, not by its file.
+    assert 'href="https://www.sec.gov/Archives/edgar/data/1/000000000026000001/data-20260928.htm">DATA 8-K</a>' in shown
+    assert ">8-K data-20260928.htm<" not in shown
     # One page, nothing to click through to: no readings, no act-now box, no records at the foot.
     assert "/readings/" not in shown and "Act now" not in shown and 'href="/cases"' not in shown
     nav = re.search(r"<nav>(.*?)</nav>", shown, re.S)[1]

@@ -5,6 +5,7 @@ its sources, linked to where they were published. A day is one run of the day, l
 
 The past days list each live day with both headlines and highlights. A live day with a highlight was mailed."""
 
+import re
 from html import escape
 from urllib.parse import urlsplit
 
@@ -45,9 +46,19 @@ def _sources(conn, claims) -> list[dict]:
         "  JOIN channel c ON c.id = s.channel_id LEFT JOIN org o ON o.id = c.org_id LEFT JOIN person p ON p.id = c.person_id"
         "  WHERE s.item_id = i.id ORDER BY s.seen_at LIMIT 1) w ON true WHERE i.id = ANY(%s)", (items,)).fetchall()
     found += conn.execute(
-        "SELECT address, title AS what, public_at AS at, 'SEC filing' AS who, 'sec' AS connector FROM source"
-        " WHERE id = ANY(%s)", (filings,)).fetchall()
+        "SELECT address, title AS what, public_at AS at, 'SEC filing' AS who, 'sec' AS connector,"
+        " record->>'form' AS form, record->>'file' AS file FROM source WHERE id = ANY(%s)", (filings,)).fetchall()
+    for f in found:
+        if f["connector"] == "sec" and f["form"]:
+            f["what"] = _filing(f["form"], f["file"] or "")
     return sorted(found, key=lambda s: s["at"])
+
+
+def _filing(form: str, file: str) -> str:
+    """A filing as a reader names it: its form, after the company's ticker when its file is named by it, such as
+    nvda-20260726.htm."""
+    ticker = re.fullmatch(r"([a-z]{1,5})-\d{8}\.htm", file)
+    return f"{ticker[1].upper()} {form}" if ticker else form
 
 
 def _titles(conn, run_id: int, threads) -> dict:
