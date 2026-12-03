@@ -9,7 +9,7 @@ would not hold: SQL can call set_config('role', ...) and switch back.
 
 import json
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -50,8 +50,27 @@ def write_item_times(conn, zones) -> int:
     return len(times)
 
 
-# The views, by name. {t} is the run's time, {scope} its simulation or NULL for live, and {seen} the rule
-# for an item the run can see.
+def day_start(conn, at: datetime, simulation_id: int | None) -> datetime:
+    """Where the day's items start: the time of the scope's run before this one. A live run counts only a
+    finished one. With none, a day before T."""
+    if simulation_id is not None:
+        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id = %s AND at < %s",
+                             (simulation_id, at)).fetchone()["at"]
+    else:
+        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id IS NULL AND at < %s"
+                             " AND status = 'finished'", (at,)).fetchone()["at"]
+    return found or at - timedelta(days=1)
+
+
+# Which items are the day's. A simulated day takes what was published since the day before, as if it had been seen
+# then. A live run takes what was first seen since, except what a channel's first poll found: that is old news we
+# only just read. Nor what a channel shows only now but was published long before: it is not news either.
+NEW_IN_A_SIMULATION = "v.time > {since}"
+NEW_LIVE = ("i.first_seen_at > {since} AND v.time > {fresh} AND EXISTS (SELECT 1 FROM public.sighting s"
+            " WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
+
+# The views, by name. {t} is the run's time, {scope} its simulation or NULL for live, {seen} the rule for an item
+# the run can see, {schema} the run's own views, and {new} the rule for an item of the day, from {since}.
 VIEWS = {
     "item": """
         SELECT i.id, i.address, i.title, i.text, coalesce(t.at, i.first_seen_at) AS time, length(i.text) AS chars,
@@ -89,6 +108,12 @@ VIEWS = {
         LEFT JOIN public.item_time t ON t.item_id = i.id
         WHERE {seen}
         ORDER BY f.item_id, f.decided_at DESC, f.id DESC""",
+    # The day's items, each with the filter's result as a hint. Every agent reads them here, so all go by one rule.
+    "day_item": """
+        SELECT v.id, v.time, v.owner, v.connector, v.title, f.result AS filter, f.reason AS filter_reason
+        FROM {schema}.item v JOIN public.item i ON i.id = v.id
+        LEFT JOIN {schema}.filter_result f ON f.item_id = v.id
+        WHERE {new}""",
     "holding": """
         SELECT id, fund, document, kind, data_as_of, public_at, rank, name, isin, ticker, exchange, security_type,
                weight_pct, address
@@ -171,22 +196,26 @@ def drop_all(conn) -> None:
 
 
 def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, hide_readings_of: int | None = None,
-               reader: str = "investment") -> str:
+               reader: str = "investment", *, fresh_days: float) -> str:
     """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to.
 
     A thread read again as a past run had it hides the readings that run wrote, as they were not there yet. The
-    reader is whose run it is: the investment team's, the AI team's, or the register agent's."""
+    reader is whose run it is: the investment team's, the AI team's, or the register agent's. A live day's item was
+    published at most fresh_days before T."""
     schema = schema_of(run_id)
     seen = "t.at <= {t}" if simulation_id is not None else "i.first_seen_at <= {t}"
+    new = NEW_IN_A_SIMULATION if simulation_id is not None else NEW_LIVE
     values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of),
-              "reader": sql.Literal(reader)}
+              "reader": sql.Literal(reader), "schema": sql.Identifier(schema),
+              "fresh": sql.Literal(at - timedelta(days=fresh_days))}
     views = _views_of(reader)
     password = secrets.token_urlsafe(32)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         drop_all(conn)
+        values["since"] = sql.Literal(day_start(conn, at, simulation_id))
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         for name, body in views.items():
-            query = sql.SQL(body.replace("{seen}", seen)).format(**values)
+            query = sql.SQL(body.replace("{seen}", seen).replace("{new}", new)).format(**values)
             conn.execute(sql.SQL("CREATE VIEW {}.{} AS ").format(sql.Identifier(schema), sql.Identifier(name)) + query)
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(ROLE)))
         conn.execute(

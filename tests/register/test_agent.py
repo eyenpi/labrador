@@ -221,6 +221,7 @@ def test_the_register_session_proposes_as_the_register_agent_and_is_finished_whe
 def test_the_first_message_gives_the_register_at_t_the_changes_that_wait_and_what_the_run_before_could_not_do(db, dsn):
     post = the_register(db)
     person(db, "Bo Free")
+    item(db, "https://news.example/today", title="A post of the second day", published=T + 23 * HOUR)
     scope = db.execute("INSERT INTO simulation (starts_on, ends_on, agents, created_at) VALUES"
                        " ('2026-09-28', '2026-09-29', '{}', now()) RETURNING id").fetchone()["id"]
     first = finished_run(dsn, T, scope)
@@ -233,6 +234,10 @@ def test_the_first_message_gives_the_register_at_t_the_changes_that_wait_and_wha
     message = sessions.sent[0]["content"][0]["text"]
     waiting = db.execute("SELECT id FROM register_change").fetchone()["id"]
     assert message.startswith("The run's time T is 2026-09-29 13:00 UTC.")
+    # Ali, 3 December 2026: the agents query the day's items, rather than get all of them in the first message.
+    assert ("The day's items, 1, from 2026-09-28 13:00 UTC to T, are in the view day_item, each with the filter's"
+            " result as a hint. screen takes at most 100 items a call.") in message
+    assert "A post of the second day" not in message
     assert "People, each with the orgs they are at: Ada Example (Lab One); Bo Free (no open tie)." in message
     assert "Orgs: Lab One (lab); Lab Two (lab)." in message
     assert (f"Changes proposed before that wait for a person, 1:\n[{waiting}] Ada Example left Lab One and joined"

@@ -36,42 +36,24 @@ RUN_SETTINGS = (
 )
 
 
-def _since(conn, run) -> datetime:
-    """Where the day's items start: the time of the scope's run before this one. A live run counts only a
-    finished one. With none, a day before T."""
-    if run.simulation_id is not None:
-        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id = %s AND at < %s",
-                             (run.simulation_id, run.at)).fetchone()["at"]
-    else:
-        found = conn.execute("SELECT max(at) AS at FROM day_run WHERE simulation_id IS NULL AND at < %s"
-                             " AND status = 'finished'", (run.at,)).fetchone()["at"]
-    return found or run.at - timedelta(days=1)
-
-
-def day_items(conn, run) -> list[str]:
-    """The day's items as a first message lists them, from the scope's run before to T, with the filter's result as
-    a hint."""
+def day_items(conn, run, listed: bool = True) -> list[str]:
+    """The day's items as a first message gives them, from the scope's run before to T, with the filter's result as
+    a hint. They are the view day_item's. Not listed, the message says how many there are and where, and the agent
+    queries them."""
     view = lambda name: sql.Identifier(views.schema_of(run.id), name)  # noqa: E731
-    since = _since(conn, run)
-    if run.simulation_id is not None:
-        # A simulated day takes what was published since the day before, as if it had been seen then.
-        new = sql.SQL("v.time > %(since)s")
-    else:
-        # A live run takes what was first seen since, except what a channel's first poll found: that is
-        # old news we only just read. It can still be searched.
-        # Nor what a channel shows only now but was published long before: it is not news either.
-        new = sql.SQL("i.first_seen_at > %(since)s AND v.time > %(fresh)s AND EXISTS (SELECT 1 FROM sighting s"
-                      " WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
+    since = views.day_start(conn, run.at, run.simulation_id)
+    if not listed:
+        count = conn.execute(sql.SQL("SELECT count(*) AS n FROM {}").format(view("day_item"))).fetchone()["n"]
+        return [f"The day's items, {count}, from {when(since)} to T, are in the view day_item, each with the filter's"
+                f" result as a hint. screen takes at most {run.settings.screen_items} items a call."]
     items = conn.execute(sql.SQL(
-        "SELECT v.id, v.time, v.owner, v.connector, coalesce(v.title, left(v.text, %(chars)s)) AS title, f.result,"
-        " f.reason FROM {item} v"
-        " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
-    ).format(item=view("item"), filter=view("filter_result"), new=new),
-        {"since": since, "fresh": run.at - timedelta(days=run.settings.report_fresh_days),
-         "chars": run.settings.first_message_title_chars * 2}).fetchall()
+        "SELECT d.id, d.time, d.owner, d.connector, coalesce(d.title, left(v.text, %(chars)s)) AS title,"
+        " d.filter, d.filter_reason FROM {day} d JOIN {item} v ON v.id = d.id ORDER BY d.time, d.id"
+    ).format(day=view("day_item"), item=view("item")),
+        {"chars": run.settings.first_message_title_chars * 2}).fetchall()
     lines = [f"The day's items, {len(items)}, from {when(since)} to T. The filter's result is a hint only:"]
     for i in items:
-        hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
+        hint = f"filter: {i['filter']} ({i['filter_reason']})" if i["filter"] else "filter: none"
         title = " ".join((i["title"] or "(no title)").split())[: run.settings.first_message_title_chars]
         lines.append(f"[{i['id']}] {when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
     return lines
@@ -88,12 +70,13 @@ def could_not_before(conn, run, briefs: str) -> list[str]:
     return []
 
 
-def first_message(run, briefs: str = "brief") -> str:
+def first_message(run, briefs: str = "brief", listed: bool = True) -> str:
     """The first message of the session, written from the database as of the run's time. The briefs are the
-    table whose run before says what it could not do: the AI team's session reads its own, ai_brief."""
+    table whose run before says what it could not do: the AI team's session reads its own, ai_brief. Not listed,
+    the day's items are left for the agent to query."""
     view = lambda name: sql.Identifier(views.schema_of(run.id), name)  # noqa: E731
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        items = day_items(conn, run)
+        items = day_items(conn, run, listed)
         threads = conn.execute(sql.SQL(
             "SELECT t.id, t.title, t.summary, t.opened_at, t.last_news,"
             " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"
@@ -218,7 +201,7 @@ def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings,
                 raise RunExists(f"A run of {at:%Y-%m-%d %H:%M} UTC in {scope} is there already.") from None
             conn.commit()
             views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, at, simulation_id)
+        agent_dsn = views.open_views(dsn, run_id, at, simulation_id, fresh_days=settings.report_fresh_days)
     except BaseException:
         lock.close()
         raise
@@ -235,7 +218,8 @@ def reopen(dsn: str, run_id: int, settings: Settings, reader: str) -> Run:
             if not found:
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], reader=reader)
+        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], reader=reader,
+                                     fresh_days=settings.report_fresh_days)
     except BaseException:
         lock.close()
         raise
@@ -565,7 +549,8 @@ def ask(dsn: str, run_id: int, tool: str, given: dict, settings: Settings) -> to
             if not found:
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"])
+        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"],
+                                     fresh_days=settings.report_fresh_days)
     except BaseException:
         lock.close()
         raise
@@ -592,7 +577,8 @@ def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, ag
             if not found:
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], hide_readings_of=run_id)
+        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], hide_readings_of=run_id,
+                                     fresh_days=settings.report_fresh_days)
     except BaseException:
         lock.close()
         raise

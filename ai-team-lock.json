@@ -4,10 +4,10 @@
     "./agents/ai-team.md": {
       "kind": "agent",
       "id": "agent_01PrDmsNU4PqHKeRrjgKRJdb",
-      "version": "5",
-      "hash": "4dd3a3a45ffd99c5a68833755e28d32c",
-      "remote_hash": "269e6b6e39d962a279d6e484cd8204f1",
-      "stamp": "5"
+      "version": "6",
+      "hash": "d383502387edda776f20f394424aa80a",
+      "remote_hash": "30f1c6b08fcb5d2aa165c61e877b7b9c",
+      "stamp": "6"
     }
   }
 }

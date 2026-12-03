@@ -40,11 +40,11 @@ def views(dsn: str, run_id: int, settings: Settings = Settings()) -> day.Run:
 
 
 def first_message(run) -> str:
-    """T, the day's items, the register as it stood at T, and the changes proposed before that still wait for a
-    person."""
+    """T, how many items the day has and where they are, the register as it stood at T, and the changes proposed
+    before that still wait for a person."""
     view = lambda name: sql.Identifier(run_views.schema_of(run.id), name)  # noqa: E731
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        items = day.day_items(conn, run)
+        items = day.day_items(conn, run, listed=False)
         orgs = conn.execute(sql.SQL("SELECT name, kind FROM {} ORDER BY kind, name").format(view("org"))).fetchall()
         people = conn.execute(sql.SQL(
             "SELECT p.name, string_agg(o.name, ', ' ORDER BY o.name) FILTER (WHERE a.until_date IS NULL) AS now_at"

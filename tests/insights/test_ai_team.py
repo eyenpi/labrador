@@ -248,3 +248,18 @@ def test_the_ai_session_is_told_what_its_own_run_before_could_not_do_and_not_the
     first_message = sessions.sent[0]["content"][0]["text"]
     assert "The AI team could not read a long paper." in first_message
     assert "ran out of calls" not in first_message
+
+
+def test_the_ai_session_is_told_how_many_items_the_day_has_and_where_they_are_and_not_each_item(db, dsn):
+    # Ali, 3 December 2026: the agents query the day's items, rather than get all of them in the first message.
+    item(db, "https://lab.example/a", title="A grader for agents", published=T - HOUR)
+    item(db, "https://lab.example/b", title="A faster kernel", published=T - 2 * HOUR)
+    run_id = finished_run(dsn)
+
+    sessions = go_ai(dsn, run_id, [call(101, "write_brief", BRIEF), idle(101, "end_turn")],
+                     settings=Settings(screen_items=7))
+
+    first_message = sessions.sent[0]["content"][0]["text"]
+    assert ("The day's items, 2, from 2026-09-27 13:00 UTC to T, are in the view day_item, each with the filter's"
+            " result as a hint. screen takes at most 7 items a call.") in first_message
+    assert "A grader for agents" not in first_message and "A faster kernel" not in first_message

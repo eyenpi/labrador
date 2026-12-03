@@ -1,12 +1,14 @@
 """The first message of a run's session: the day's items with the filter's result as a hint, the open
-threads, and each fund's positions in its newest document public by T."""
+threads, and each fund's positions in its newest document public by T. And the view day_item, where every agent
+reads the day's items by the same rule."""
 
 from datetime import timedelta
 
 from labrador.core.settings import Settings
-from labrador.insights import day
+from labrador.insights import ai, day
 from labrador.insights.tools import answer
-from tests.made_up.day import HOUR, T, item, simulation
+from labrador.register import agent as register_agent
+from tests.made_up.day import HOUR, T, item, rows, sim_run, simulation
 
 DAY = timedelta(days=1)
 AGENTS = {"lead": {"id": "agent_lead", "version": 1}}
@@ -122,3 +124,40 @@ def test_a_live_run_lists_no_item_published_long_before_t_and_no_thread_quiet_fo
     listed, threads = message.split("Open threads")
     assert f"[{fresh}]" in listed and f"[{stale}]" not in listed
     assert "A quiet launch" not in threads
+
+
+def test_a_live_runs_agents_read_the_days_items_from_the_view_day_item_by_the_rule_of_the_list(db, dsn):
+    # Ali, 3 December 2026: the agents query the day's items, rather than get all of them in the first message.
+    done = day.begin(dsn, T - DAY, None, Settings(), AGENTS)
+    done.close()
+    db.execute("UPDATE day_run SET status = 'finished'")
+    item(db, "https://lab.example/before", seen=T - DAY - HOUR, first_poll=False)
+    fresh = item(db, "https://lab.example/fresh", seen=T - HOUR, first_poll=False)
+    item(db, "https://lab.example/old", seen=T - HOUR, first_poll=True)
+    item(db, "https://lab.example/stale", published=T - 30 * DAY, seen=T - HOUR, first_poll=False)
+    item(db, "https://lab.example/later", seen=T + HOUR, first_poll=False)
+
+    with day.begin(dsn, T, None, Settings(), AGENTS) as run:
+        listed = rows(answer(run, "lead", "query", {"sql": "SELECT id FROM day_item ORDER BY id"}))
+
+    assert listed == [[fresh]]
+
+
+def test_a_simulated_days_items_are_in_day_item_with_the_filters_hint_for_each_team_and_the_register_agent(db, dsn):
+    item(db, "https://lab.example/yesterday", published=T - DAY - HOUR)
+    today = item(db, "https://lab.example/today", title="Today's post", published=T - HOUR)
+    item(db, "https://lab.example/tomorrow", published=T + HOUR)
+    db.execute(
+        "INSERT INTO filter_result (item_id, questions, model, settings, result, reason, run_at, decided_at)"
+        " VALUES (%s, 2, 'jev', '{}', 'kept', 'kept: first hand', now(), now())", (today,))
+    asked = {"sql": "SELECT id, time, owner, connector, title, filter, filter_reason FROM day_item ORDER BY id"}
+
+    with sim_run(dsn) as run:
+        lead = rows(answer(run, "lead", "query", asked))
+    with ai.ai_views(dsn, run.id) as ai_run:
+        ai_team = rows(answer(ai_run, ai.AGENT, "query", asked))
+    with register_agent.views(dsn, run.id) as register_run:
+        register = rows(answer(register_run, register_agent.AGENT, "query", asked))
+
+    expected = [[today, "2026-09-28T12:00:00+00:00", "Lab One", "web", "Today's post", "kept", "kept: first hand"]]
+    assert (lead, ai_team, register) == (expected, expected, expected)

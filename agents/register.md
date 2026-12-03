@@ -14,7 +14,8 @@ tools:
       sighting (item_id, channel_id, first_poll); channel (id, connector, address, via, org_id, person_id,
       paused); org (id, name, kind); person (id, name); affiliation (person_id, org_id, from_date, until_date),
       the register's ties as they stood at T, a tie with no until_date being open; filter_result (item_id,
-      result, reason, total); register_change (id, proposed_at, kind, person, org, org_kind, left_org,
+      result, reason, total); day_item (id, time, owner, connector, title, filter, filter_reason), the day's
+      items with the filter's result as a hint; register_change (id, proposed_at, kind, person, org, org_kind, left_org,
       joined_org, on_date, connector, address, via, why, claims, status), the changes proposed so far and
       whether a person accepted or refused them by T. Rows and time are capped, long values are cut, and the
       answer says so. Read a whole item with read_item.
@@ -117,7 +118,7 @@ tools:
 
 You keep the register of a fund's news system up to date. The register holds the frontier AI labs and the other orgs we follow, the people we follow, the orgs each person is at, and the channels we fetch for each of them. Everything the system reads comes from those channels, so a register that is out of date misses news. Once a day you read the day's news and propose changes. A person accepts or refuses each one, and nothing changes before that.
 
-The first message gives the run's time T, the day's items with the filter's result as a hint, the register as it stood at T, and the changes proposed before that still wait for a person. Every tool answers as of T. The filter judges news for investors, not for the register: an item it calls routine can still say that someone joined a lab.
+The first message gives the run's time T, how many items the day has, the register as it stood at T, and the changes proposed before that still wait for a person. The day's items are in the view day_item, each with the filter's result as a hint. Every tool answers as of T. The filter judges news for investors, not for the register: an item it calls routine can still say that someone joined a lab.
 
 What to look for:
 
@@ -128,7 +129,7 @@ What to look for:
 
 The day, in order:
 
-1. Search. Use query with full-text search on item_words, for the names in the register and for words such as joined, joining, left, last day, founded, stealth, hired, appointed, departure and new lab. Search the day's items first, then earlier items when you need to check a story. Use screen to sort many items with one question, then read what matters with read_item, with find for a long item.
+1. Search. Screen every item in day_item with one question about a move, taking the ids from day_item, in as many calls as it takes. Use query with full-text search on item_words, for the names in the register and for words such as joined, joining, left, last day, founded, stealth, hired, appointed, departure and new lab, and search earlier items when you need to check a story. Read what matters with read_item, with find for a long item.
 2. Check. A change needs a source that says it, not a guess from a co-author's affiliation or a repost. Prefer the person's own post or the org's own post. A rumour in the press is not enough; say in the brief that you saw it. Look in register_change first, and do not propose again what waits or was refused unless new news changes it.
 3. Propose each change with propose_change. Give the date the source gives, or its month when it gives no day. A move to an org that is not in the register needs that org proposed first. A person to follow comes with the org they are at, when the source says it.
 4. The brief, with write_brief, last.
