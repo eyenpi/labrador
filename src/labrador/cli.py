@@ -340,6 +340,9 @@ def main(argv=None) -> int:
         if not os.environ.get("X_BEARER_TOKEN"):
             print("deletions: X_BEARER_TOKEN is not set, so there is nothing to watch.")
             return 0
+        if not _settings().x_deletions_on:
+            print("deletions: x_deletions_on is off, so nothing is watched.")
+            return 0
         deletions.serve(dsn, _settings())
     elif args.command == "evaluate":
         print(evaluate.report(dsn, _settings()))

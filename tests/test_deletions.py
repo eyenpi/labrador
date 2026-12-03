@@ -25,7 +25,8 @@ STREAM = f"{API}/activity/stream"
 SUBSCRIPTIONS = f"{API}/activity/subscriptions"
 JSON = "application/json; charset=utf-8"
 LAB_ID = "1500000000000000001"
-X_ON = Settings(connectors_on=["web", "page", "openalex", "github", "huggingface", "x"], x_daily_cap_usd=1)
+X_ON = Settings(connectors_on=["web", "page", "openalex", "github", "huggingface", "x"], x_daily_cap_usd=1,
+                x_deletions_on=True)
 
 
 @pytest.fixture(autouse=True)
@@ -434,6 +435,36 @@ def test_the_command_without_an_x_key_ends_at_once_and_asks_nothing(dsn, tmp_pat
     assert main(["deletions"]) == 0
 
     assert "X_BEARER_TOKEN" in capsys.readouterr().out
+
+
+def test_the_service_is_off_unless_the_settings_turn_it_on_and_then_it_ends_at_once(dsn, tmp_path, monkeypatch, capsys):
+    # Ali, 3 December 2026: Labrador is not a real product, so the posts deleted on X are not followed.
+    assert Settings().x_deletions_on is False
+    settings = tmp_path / "settings.toml"
+    settings.write_text("")
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(settings))
+
+    # The key is there. The service still asks X nothing, so no request goes out and nothing is spent.
+    assert main(["deletions"]) == 0
+
+    assert "x_deletions_on" in capsys.readouterr().out
+
+
+def test_with_the_service_off_a_run_opens_no_problem_of_it_and_closes_the_ones_open(db, dsn):
+    lab = x_channel(db)
+    hold(db, lab, "1862000000000000400", seen_at=NOON - timedelta(hours=1))
+    was_away(db, NOON - timedelta(minutes=20))
+    db.execute("INSERT INTO x_recheck (item_id) SELECT id FROM item")
+    for kind in ("x_recheck_waits", "x_stream_away"):
+        db.execute("INSERT INTO problem (kind, what, since, try) VALUES (%s, 'It waits.', %s, 'Wait.')",
+                   (kind, NOON - timedelta(hours=2)))
+
+    run(dsn, X_ON.model_copy(update={"x_deletions_on": False}), transport=Net().transport, clock=Clock(NOON))
+
+    assert db.execute("SELECT kind FROM problem WHERE cleared_at IS NULL").fetchall() == []
+    # The posts that waited to be looked up again cost nothing: nothing looks them up.
+    assert count(db, "x_lookup") == 0
 
 
 def test_a_stream_away_for_longer_than_x_is_asked_to_reach_back_is_opened_from_now(db, dsn):

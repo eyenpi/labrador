@@ -159,7 +159,12 @@ def deletions_away(conn, settings, now) -> None:
     The service closes it when the stream is back. A version from before the service does not ask.
 
     Before the stream was ever open, the time it is away from is when the first post was stored.
+    With the service off, nothing of it is a problem, and its problems close.
     """
+    if not settings.x_deletions_on:
+        for kind in (X_STREAM_AWAY, X_RECHECK_WAITS):
+            cleared(conn, kind, now)
+        return
     away = conn.execute(
         "SELECT coalesce((SELECT max(alive_at) FROM x_stream),"
         " (SELECT min(first_seen_at) FROM item WHERE key LIKE 'x:post:%')) AS since"

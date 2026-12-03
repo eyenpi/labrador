@@ -107,6 +107,9 @@ class Settings(_Strict):
     x_page_size: int = Field(100, ge=5, le=100)
     # The least time between two pages of X's full-archive search, which X allows once a second.
     x_search_pause_seconds: float = Field(1, ge=0)
+    # Whether the deletion service follows the posts deleted on X and looks held posts up again. Off, by Ali's
+    # call of 3 December 2026: Labrador is not a real product. X's money then goes to the polls alone.
+    x_deletions_on: bool = False
     # The deletion stream. Coming back, it asks X for what came since its last line, if that is no
     # further back than this. X accepted 2 hours in the one-dollar test.
     x_stream_reach_back_hours: float = Field(2, ge=0)
