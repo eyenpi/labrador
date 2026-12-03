@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from labrador.settings import Settings
-from labrador.tools import answer
+from labrador.core.settings import Settings
+from labrador.insights.tools import answer
 from tests.made_up import add_case
 from tests.made_up_day import HOUR, T, item, live_run, rows, sim_run
 

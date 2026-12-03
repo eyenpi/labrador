@@ -9,9 +9,9 @@ from datetime import datetime
 import httpx
 import pytest
 
-from labrador.run import run
-from labrador.settings import Settings
-from labrador.status_page import make_server
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
+from labrador.web.server import make_server
 from tests.made_up import FEED, NOON, POST, UTC, Clock, Net, add_case, add_web_channel, lab, post
 
 PASSWORD = "a-made-up-password"

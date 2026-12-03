@@ -6,7 +6,7 @@ import json
 import re
 from datetime import timedelta
 
-from labrador.tools import answer
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, live_run, sim_run
 from tests.test_app import ai_alert, simulation_of
 from tests.test_insights_page import day_with_an_alert

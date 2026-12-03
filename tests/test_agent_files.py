@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from labrador.tools import TOOLS
+from labrador.insights.ai import PLATFORM
+from labrador.insights.tools import TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,7 +50,7 @@ def test_the_ai_teams_agent_keeps_its_threads_and_writes_its_brief_with_tools_th
 def test_the_ai_teams_prompt_and_platform_name_nothing_its_cases_must_name():
     # The AI team's cases test whether its agent finds these by itself.
     names = ["Mistral", "Large 4", "Claude Code", "mods", "Qwen", "Qwen-Image"]
-    for path in (ROOT / "agents" / "ai-team.md", ROOT / "src" / "labrador" / "platform.md"):
+    for path in (ROOT / "agents" / "ai-team.md", PLATFORM):
         text = path.read_text()
         assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], path.name
 
@@ -73,7 +74,7 @@ def test_a_runs_agents_are_the_lead_at_the_locks_version_the_analyst_its_roster_
 
     from anthropic.types.beta import BetaManagedAgentsAgent
 
-    from labrador import day
+    from labrador.insights import day
     from tests.made_up_session import LEAD
 
     lock = tmp_path / "claude-lock.json"
@@ -101,7 +102,7 @@ def test_a_trial_lock_with_agents_alone_runs_in_the_main_locks_environment(tmp_p
 
     from anthropic.types.beta import BetaManagedAgentsAgent
 
-    from labrador import day
+    from labrador.insights import day
     from tests.made_up_session import LEAD
 
     main = tmp_path / "claude-lock.json"
@@ -124,7 +125,7 @@ def test_a_trial_lock_with_agents_alone_runs_in_the_main_locks_environment(tmp_p
 
 
 def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_locks_environment():
-    from labrador import ai
+    from labrador.insights import ai
     agents = ai.agents_now()
     lock = json.loads((ROOT / "ai-team-lock.json").read_text())["resources"]["./agents/ai-team.md"]
     main = json.loads((ROOT / "claude-lock.json").read_text())["resources"]["./environments/run.yaml"]
@@ -136,7 +137,7 @@ def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_lo
 def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
     # The agents talked themselves out of every alert while the bar was "a sure lean". They are told the
     # number, and it is the setting's default, which code refuses an alert below.
-    from labrador.settings import Settings
+    from labrador.core.settings import Settings
 
     bar = f"{Settings().alert_probability:g}"
     for name in ("lead", "analyst"):
@@ -147,7 +148,7 @@ def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
 def test_the_ai_teams_prompt_gives_its_alert_bar_and_asks_for_an_alert_whenever_a_reading_meets_it():
     # On the nine simulated days of 2 December the agent met the bar twice, adopt at 0.75 and try at 0.7, and asked
     # for no alert, while its prompt said alerts are rare. It is told the rule code holds, with the setting's number.
-    from labrador.settings import Settings
+    from labrador.core.settings import Settings
 
     text = (ROOT / "agents/ai-team.md").read_text()
     bar = f"{Settings().ai_alert_confidence:g}"

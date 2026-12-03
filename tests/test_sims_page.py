@@ -9,9 +9,9 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 
-from labrador import sims
-from labrador.settings import Settings
-from labrador.status_page import make_server
+from labrador.insights import simulations
+from labrador.core.settings import Settings
+from labrador.web.server import make_server
 from tests.test_sims import AGENTS, AI_AGENTS, NOW, ON, NoWait, days_of
 
 PASSWORD = "a made-up password"
@@ -44,7 +44,7 @@ def test_the_form_asks_for_a_simulation_and_its_page_follows_it_day_by_day(db, d
                                              "token": token}))
     asked = int(started.headers["location"].rsplit("/", 1)[1])
     waiting = site(f"/sim/{asked}")
-    sims.step(dsn, NOW, ON, days_of(1), AGENTS, AI_AGENTS, clock=NoWait())
+    simulations.step(dsn, NOW, ON, days_of(1), AGENTS, AI_AGENTS, clock=NoWait())
     one_day = site(f"/sim/{asked}")
 
     assert listing.status_code == 200 and '<form method="get" action="/sims/new"' in listing.text
@@ -85,7 +85,7 @@ def test_a_form_from_another_site_starts_nothing(db, site):
 
 
 def test_a_reader_stops_a_simulation_and_runs_it_again_from_its_page(db, dsn, site):
-    asked = sims.ask(dsn, "Two days", date(2026, 9, 27), date(2026, 9, 28), NOW, ON)
+    asked = simulations.ask(dsn, "Two days", date(2026, 9, 27), date(2026, 9, 28), NOW, ON)
     shown = site(f"/sim/{asked}").text
 
     stopped = site(f"/sim/{asked}/stop?token={form_token(shown)}")

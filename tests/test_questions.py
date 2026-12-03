@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from labrador.questions import FILE, load
+from labrador.filter.questions import FILE, load
 
 # The eleven questions of the page "Step 2: filter", in its order and its words.
 PAGE = {

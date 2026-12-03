@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 
 import httpx
 
-from labrador.settings import Settings
+from labrador.core.settings import Settings
 
 UTC = timezone.utc
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)

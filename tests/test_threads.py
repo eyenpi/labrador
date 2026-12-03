@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from labrador.settings import Settings
-from labrador.tools import answer
+from labrador.core.settings import Settings
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, rows, sim_run, simulation
 
 

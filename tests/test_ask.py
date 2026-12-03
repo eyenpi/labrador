@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from labrador import day
+from labrador.insights import day
 from labrador.cli import main
-from labrador.settings import Settings
+from labrador.core.settings import Settings
 from tests.made_up_day import HOUR, T, item, rows, sim_run
 from tests.test_readings import claim, open_thread, reading, setup
 

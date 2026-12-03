@@ -3,9 +3,9 @@
 import pytest
 
 from labrador.cli import main
-from labrador.register import RegisterError, add_channel, add_org, add_person, pause, resume
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.register.edit import RegisterError, add_channel, add_org, add_person, pause, resume
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import FEED, NOON, Clock, Net, add_web_channel, count, lab, one, post, rss
 
 
@@ -230,7 +230,7 @@ def test_paths_wait_for_no_run_and_are_refused_while_one_is_going(db, dsn, capsy
     # A poll of the channel that is going would write its memory over the change when it ends.
     import psycopg
 
-    from labrador.run import LOCK
+    from labrador.fetch.run import LOCK
 
     monkeypatch.setenv("DATABASE_URL", dsn)
     add_org(dsn, "Lab One", "lab")

@@ -5,9 +5,9 @@ from datetime import datetime
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador.cases import pairs
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.cases import pairs
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import (
     FEED,
     NOON,

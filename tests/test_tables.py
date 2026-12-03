@@ -4,7 +4,7 @@ from importlib import resources
 import psycopg
 import pytest
 
-from labrador import db as labrador_db
+from labrador.core import db as labrador_db
 from tests.made_up import count
 
 # The eight tables of the page, run, which records each run of fetch, the known items,

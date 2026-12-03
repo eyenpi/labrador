@@ -10,11 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from labrador.connectors import CONNECTORS
-from labrador.http import KeyRefused
-from labrador.poll import Found, Result
-from labrador.run import CantPoll, run
-from labrador.settings import Settings
+from labrador.fetch.connectors import CONNECTORS
+from labrador.fetch.http import KeyRefused
+from labrador.fetch.poll import Found, Result
+from labrador.fetch.run import CantPoll, run
+from labrador.core.settings import Settings
 from tests.made_up import (
     FEED,
     NOON,

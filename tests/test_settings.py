@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from labrador.settings import Settings, load
+from labrador.core.settings import Settings, load
 
 ROOT = Path(__file__).parent.parent
 

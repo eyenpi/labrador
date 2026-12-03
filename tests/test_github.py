@@ -7,8 +7,8 @@ from itertools import count as numbers
 
 import pytest
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, one, polls
 
 API = "https://api.github.com"
@@ -460,7 +460,7 @@ def test_a_readme_that_cant_be_had_does_not_hide_the_repositorys_releases(db, ds
 
 
 def test_a_poll_for_a_case_that_left_a_repository_to_a_later_try_does_not_finish_its_pair(db, dsn):
-    from labrador.cases import pairs
+    from labrador.fetch.cases import pairs
     from tests.made_up import add_case
     import psycopg
     from psycopg.rows import dict_row

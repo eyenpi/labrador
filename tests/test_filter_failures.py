@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import httpx2
 
-from labrador.settings import Settings
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, add_channel, count
 from tests.made_up_jev import KEPT, Jev, busy, down, good, refused, slow, too_long
 from tests.test_filter_run import add_item, go, results

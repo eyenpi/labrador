@@ -3,8 +3,8 @@ scope. The investment run never sees the AI team's threads."""
 
 import json
 
-from labrador import ai, day
-from labrador.tools import answer
+from labrador.insights import ai, day
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, rows, sim_run, simulation
 
 
@@ -121,8 +121,8 @@ from decimal import Decimal  # noqa: E402
 
 import pytest  # noqa: E402
 
-from labrador.clock import Clock  # noqa: E402
-from labrador.settings import Settings  # noqa: E402
+from labrador.core.clock import Clock  # noqa: E402
+from labrador.core.settings import Settings  # noqa: E402
 from tests.made_up_session import call, client, idle  # noqa: E402
 
 AGENTS = {"lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2},
@@ -235,7 +235,7 @@ def test_the_timer_starts_the_ai_session_after_todays_finished_live_run_and_not_
 
 
 def test_the_ai_teams_cases_load_from_their_own_files_and_leave_the_investment_teams_cases_alone(db, dsn, seed_folder):
-    from labrador.seed import cases, seed
+    from labrador.register.seed import cases, seed
     seed(dsn, seed_folder)
     (seed_folder / "ai_cases.csv").write_text(
         "case,title,fact,fact_time,start,end,must_name,must_not_name,kind,sure\n"

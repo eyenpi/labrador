@@ -1,7 +1,7 @@
 """Watched pages. Every page here is made up, in the shape of the real docs pages."""
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, Net, add_channel, count, one, polls
 
 CHANGELOG = "https://lab.example/docs/changelog/"

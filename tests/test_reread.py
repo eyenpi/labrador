@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from labrador import day
-from labrador.settings import Settings
+from labrador.insights import day
+from labrador.core.settings import Settings
 from tests.made_up_day import HOUR, T, item, sim_run
 from tests.made_up_session import call, client, idle
 from tests.test_readings import LEANING, claim, open_thread, reading, setup

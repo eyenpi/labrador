@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from labrador.run import run
-from labrador.settings import Settings
-from labrador.status import report
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
+from labrador.ops.status import report
 from tests.made_up import FEED, NOON, UTC, Clock, Net, add_case, add_channel, add_web_channel, lab, post
 
 ONE_TRY = Settings(retry_waits_seconds=[], failures_before_problem=2)
@@ -118,7 +118,7 @@ def test_status_marks_it_when_no_run_has_ever_finished(db, dsn):
 
 
 def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(db, dsn):
-    from labrador.status import page
+    from labrador.ops.status import page
 
     channel = add_web_channel(db, FEED)
     db.execute(
@@ -132,7 +132,7 @@ def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(
 
 
 def test_status_counts_each_result_of_the_filter_s_last_run_by_connector(db, dsn):
-    from labrador import filter as labrador_filter
+    from labrador.filter import run as filter_run
     from tests.made_up_jev import OFF_TOPIC, ROUTINE, Jev
     from tests.test_filter_run import add_item
 
@@ -144,12 +144,12 @@ def test_status_counts_each_result_of_the_filter_s_last_run_by_connector(db, dsn
     jev = Jev()
     jev.put("Office move", ROUTINE)
     clock = Clock(NOON)
-    labrador_filter.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
+    filter_run.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
     # A later run counts alone.
     add_item(db, web, "c", "A cooking show")
     jev.put("A cooking show", OFF_TOPIC)
     clock.forward(hours=1)
-    labrador_filter.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
+    filter_run.run(dsn, Settings(jev_retry_seconds=0), key="k", transport=jev.transport, clock=clock)
 
     text = report(dsn, Settings(), commit="3f2c1ab", now=NOON + timedelta(hours=1))
 
@@ -158,7 +158,7 @@ def test_status_counts_each_result_of_the_filter_s_last_run_by_connector(db, dsn
 
 
 def test_a_problem_of_the_filter_says_it_is_the_filter_s(db, dsn):
-    from labrador import problems
+    from labrador.core import problems
 
     problems.opened(db, problems.JEV_FAILING, what="Jev has given no answer since 2026-11-29 11:00 UTC.",
                     since=NOON, to_try="Look at TypeSafe's status page.")

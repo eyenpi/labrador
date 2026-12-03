@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from labrador.cases import item_time
+from labrador.fetch.cases import item_time
 
 
 def at(day, hour=0, minute=0):

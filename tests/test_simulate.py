@@ -4,8 +4,8 @@ A day that fails is removed with what it wrote, and the simulation goes on from 
 from datetime import date, timedelta
 from decimal import Decimal
 
-from labrador import day
-from labrador.settings import Settings
+from labrador.insights import day
+from labrador.core.settings import Settings
 from tests.made_up_day import HOUR, T, item
 from tests.made_up_session import call, client, idle
 from tests.test_session import AGENTS, BRIEF, NoWait

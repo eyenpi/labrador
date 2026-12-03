@@ -6,7 +6,7 @@ import io
 import zipfile
 from datetime import date, datetime, timezone
 
-from labrador import press
+from labrador.fetch import press
 
 
 def gkg_row(n, address, outlet, persons="", orgs="", title="A title", stamp="20260805120000"):
@@ -57,9 +57,9 @@ def test_the_keep_rule_matches_our_names_as_gdelt_writes_them_and_says_why():
 def test_only_the_request_that_asks_for_a_zip_lets_one_through():
     import httpx
     import pytest
-    from labrador.clock import Clock
-    from labrador.http import Fetcher, Skipped
-    from labrador.settings import Settings
+    from labrador.core.clock import Clock
+    from labrador.fetch.http import Fetcher, Skipped
+    from labrador.core.settings import Settings
     body = zipped(gkg_row(1, "https://news.example/a", "news.example"))
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body,
                                                                    headers={"content-type": "application/zip"}))
@@ -79,8 +79,8 @@ def test_a_poll_reads_the_index_files_since_the_last_and_keeps_each_article_that
     whose host does not resolve to public addresses only is never asked, and its article keeps GDELT's title."""
     import httpx
     from datetime import timedelta
-    from labrador.run import run
-    from labrador.settings import Settings
+    from labrador.fetch.run import run
+    from labrador.core.settings import Settings
     db.execute("INSERT INTO org (name, kind) VALUES ('Lab One', 'lab'), ('The press', 'press')")
     press_id = db.execute("SELECT id FROM org WHERE name = 'The press'").fetchone()["id"]
     channel = db.execute("INSERT INTO channel (org_id, connector, address, memory) VALUES (%s, 'press', 'gdelt', %s)"
@@ -105,7 +105,7 @@ def test_a_poll_reads_the_index_files_since_the_last_and_keeps_each_article_that
         return httpx.Response(200, content=article.encode(), headers={"content-type": "text/html"})
 
     from unittest import mock
-    from labrador.clock import Clock
+    from labrador.core.clock import Clock
 
     class At(Clock):
         def now(self):
@@ -115,7 +115,7 @@ def test_a_poll_reads_the_index_files_since_the_last_and_keeps_each_article_that
             pass
 
     settings = Settings(connectors_on=["press"], press_files_per_poll=8, first_poll_days=1)
-    with mock.patch("labrador.run.public", lambda host: host == public_host):
+    with mock.patch("labrador.fetch.run.public", lambda host: host == public_host):
         run(dsn, settings, transport=httpx.MockTransport(answer), clock=At(), only=[channel])
 
     items = db.execute("SELECT key, title, text, error, record FROM item").fetchall()
@@ -144,15 +144,15 @@ def test_a_holding_or_a_company_alone_keeps_no_article_and_is_named_beside_a_lab
 
 
 def test_a_press_article_with_no_time_of_its_own_is_in_a_window_by_the_time_gdelt_saw_it():
-    from labrador.cases import Window, not_stored_yet
-    from labrador.poll import Found
+    from labrador.fetch.cases import Window, not_stored_yet
+    from labrador.fetch.poll import Found
     seen = Found(key="https://news.example/a", address="https://news.example/a",
                  record={"gdelt": {"seen": "2026-08-05T00:00:00+00:00"}})
     window = Window(datetime(2026, 8, 4, 23, 0, tzinfo=timezone.utc), datetime(2026, 8, 5, 1, 0, tzinfo=timezone.utc))
 
     assert window.takes(seen.key, not_stored_yet(seen))
     # GDELT's quarter hour at midnight is a time, not a date that stands for the whole day.
-    from labrador.cases import item_time
+    from labrador.fetch.cases import item_time
     assert item_time(not_stored_yet(seen)) == (datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc), "the time GDELT first saw it")
 
 
@@ -160,9 +160,9 @@ def test_a_press_article_with_no_time_of_its_own_is_in_a_window_by_the_time_gdel
 def test_an_outlet_that_refuses_costs_only_its_own_article_which_keeps_its_row_and_the_reason(db, dsn, refusal):
     import httpx
     from unittest import mock
-    from labrador.clock import Clock
-    from labrador.run import run
-    from labrador.settings import Settings
+    from labrador.core.clock import Clock
+    from labrador.fetch.run import run
+    from labrador.core.settings import Settings
     db.execute("INSERT INTO org (name, kind) VALUES ('Lab One', 'lab'), ('The press', 'press')")
     press_id = db.execute("SELECT id FROM org WHERE name = 'The press'").fetchone()["id"]
     channel = db.execute("INSERT INTO channel (org_id, connector, address) VALUES (%s, 'press', 'gdelt') RETURNING id",
@@ -190,9 +190,9 @@ def test_an_outlet_that_refuses_costs_only_its_own_article_which_keeps_its_row_a
         def sleep(self, seconds):
             pass
 
-    from labrador.cases import Window
+    from labrador.fetch.cases import Window
     settings = Settings(connectors_on=["press"], retry_waits_seconds=[])
-    with mock.patch("labrador.run.public", lambda host: True):
+    with mock.patch("labrador.fetch.run.public", lambda host: True):
         run(dsn, settings, transport=httpx.MockTransport(answer), clock=At(), only=[channel],
             between=[datetime(2026, 8, 5, 12, 0, tzinfo=timezone.utc), datetime(2026, 8, 5, 12, 10, tzinfo=timezone.utc)])
 
@@ -204,9 +204,9 @@ def test_an_outlet_that_refuses_costs_only_its_own_article_which_keeps_its_row_a
 
 def test_turning_the_press_on_makes_its_channel_and_its_first_poll_starts_near_now(db, dsn):
     import httpx
-    from labrador.clock import Clock
-    from labrador.run import run
-    from labrador.settings import Settings
+    from labrador.core.clock import Clock
+    from labrador.fetch.run import run
+    from labrador.core.settings import Settings
     asked = []
 
     def answer(request):

@@ -5,8 +5,8 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_case, add_web_channel, article, keys, one, polls
 
 SITEMAP = "https://lab.example/sitemap.xml"

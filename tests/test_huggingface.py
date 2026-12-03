@@ -3,8 +3,8 @@
 import json
 from datetime import datetime
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_channel, keys, one, polls
 
 ORG = "lab-one"

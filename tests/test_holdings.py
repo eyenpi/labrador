@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from labrador.cli import main
-from labrador.seed import SeedError, holdings
+from labrador.register.seed import SeedError, holdings
 
 HEADER = "fund,document,kind,data_as_of,public_from,public_from_source,rank,name,isin,ticker,exchange,security_type,weight_pct,source\n"
 # Made up, in the shape of the real file: a report lists every position and has no rank, a factsheet its

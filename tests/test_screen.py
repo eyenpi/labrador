@@ -4,8 +4,8 @@ import json
 
 import httpx2
 
-from labrador.settings import Settings
-from labrador.tools import answer
+from labrador.core.settings import Settings
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, sim_run
 from tests.made_up_jev import MODEL, QUICK, Jev, down
 

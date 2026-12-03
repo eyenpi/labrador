@@ -4,8 +4,8 @@ case's page, behind the status page's password."""
 import json
 import re
 
-from labrador import ai
-from labrador.tools import answer
+from labrador.insights import ai
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item
 from tests.test_ai_team import open_thread as open_ai_thread, reading as ai_reading_input
 from tests.test_insights_page import day_with_an_alert
@@ -100,7 +100,7 @@ def test_a_mark_is_refused_from_another_site_without_its_token_or_on_what_is_no_
 
 
 def test_the_register_lists_labs_and_people_and_each_page_shows_its_channels_ties_and_recent_items(db, dsn, page, seed_folder):
-    from labrador.seed import seed
+    from labrador.register.seed import seed
     seed(dsn, seed_folder)
     lab = db.execute("SELECT id FROM org WHERE name = 'Lab One'").fetchone()["id"]
     bo = db.execute("SELECT id FROM person WHERE name = 'Bo Sample'").fetchone()["id"]

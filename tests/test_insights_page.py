@@ -4,7 +4,7 @@ claim quotes, behind the same password. The same data is JSON under /api/."""
 import json
 from datetime import timedelta
 
-from labrador.tools import answer
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, sim_run
 from tests.test_readings import LEANING, claim, open_thread, reading, setup
 from tests.test_status_page import page  # noqa: F401, the fixture

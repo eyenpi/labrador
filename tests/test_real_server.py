@@ -17,8 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 from labrador.cli import main
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import add_case, add_web_channel, article, count, entry, one, rss
 
 

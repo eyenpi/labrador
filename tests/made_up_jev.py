@@ -13,8 +13,8 @@ from datetime import timedelta
 import httpx2
 from backports import zstd
 
-from labrador.questions import NAMES
-from labrador.settings import Settings
+from labrador.filter.questions import NAMES
+from labrador.core.settings import Settings
 
 MODEL = "jev-1.14.0"
 # The library waits nothing between its own tries, so a test does not sleep.

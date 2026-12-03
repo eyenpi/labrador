@@ -1,6 +1,6 @@
 import pytest
 
-from labrador.keys import web_key
+from labrador.core.keys import web_key
 
 # The page address in one fixed form: https, lower-case host, no fragment,
 # no tracking parameters, one rule for the last slash.
@@ -58,6 +58,6 @@ ITEM_KEYS = {
 
 @pytest.mark.parametrize("address", ITEM_KEYS)
 def test_the_key_of_the_item_at_an_address_whichever_connector_finds_it(address):
-    from labrador.keys import item_key
+    from labrador.core.keys import item_key
 
     assert item_key(address) == ITEM_KEYS[address]

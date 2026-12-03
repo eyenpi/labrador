@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from labrador.filter import on_case, run
+from labrador.filter.run import on_case, run
 from tests.made_up import UTC, Clock, add_case, add_channel, count
 from tests.made_up_jev import KEPT, OFF_TOPIC, QUICK, Jev
 from tests.test_filter_run import add_item, results
@@ -93,7 +93,7 @@ def test_a_case_that_does_not_exist_says_so(dsn, db):
 def test_a_case_says_so_when_another_run_holds_the_lock(dsn, db):
     import psycopg
 
-    from labrador.filter import LOCK
+    from labrador.filter.run import LOCK
 
     lab(db)
     with psycopg.connect(dsn, autocommit=True) as other:

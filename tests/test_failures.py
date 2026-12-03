@@ -3,8 +3,8 @@
 import httpx
 import pytest
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import (
     FEED,
     NOON,

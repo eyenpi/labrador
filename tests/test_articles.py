@@ -4,8 +4,8 @@ from datetime import timedelta
 
 import httpx
 
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import (
     FEED,
     HOURLY,
@@ -313,16 +313,16 @@ def test_an_article_page_that_breaks_the_reader_is_that_articles_failure_only(db
 
 
 def test_an_error_nobody_foresaw_while_reading_one_article_counts_as_a_try_of_that_article(db, dsn, monkeypatch):
-    import labrador.article
+    import labrador.fetch.article
 
-    real = labrador.article.read_article
+    real = labrador.fetch.article.read_article
 
     def breaks_on_one(body, address, *rest):
         if address == POST:
             raise RecursionError("a made-up fault deep in a library")
         return real(body, address, *rest)
 
-    monkeypatch.setattr(labrador.article, "read_article", breaks_on_one)
+    monkeypatch.setattr(labrador.fetch.article, "read_article", breaks_on_one)
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"), post(net, "/news/fine", "A fine post"))

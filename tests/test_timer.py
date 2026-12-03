@@ -2,8 +2,8 @@
 
 import pytest
 
-from labrador.settings import Settings
-from labrador.timer import calendar
+from labrador.core.settings import Settings
+from labrador.ops.timer import calendar
 
 # systemd's calendar form: a step after a slash, counted from the value before it.
 # Each line here was accepted by systemd-analyze calendar on Amazon Linux 2023.

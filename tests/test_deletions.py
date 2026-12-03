@@ -14,10 +14,10 @@ import httpx
 import pytest
 from psycopg.types.json import Jsonb
 
-from labrador import deletions
+from labrador.fetch import deletions
 from labrador.cli import main
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, Net, add_channel, answer, count, keys, one
 
 API = "https://api.x.com/2"

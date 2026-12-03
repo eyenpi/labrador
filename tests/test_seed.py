@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from labrador.seed import SeedError, cases, known, seed
+from labrador.register.seed import SeedError, cases, known, seed
 from tests.made_up import count
 
 def rows(db, sql):

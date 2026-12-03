@@ -7,7 +7,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
-from labrador import db as labrador_db
+from labrador.core import db as labrador_db
 
 SERVER = os.environ["LABRADOR_TEST_DSN"]
 

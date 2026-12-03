@@ -16,17 +16,20 @@ from datetime import date, datetime, timedelta, timezone
 import anthropic
 import psycopg
 
-from labrador import ai, contributors, day, db, deletions, evaluate, mail, marks_file, settings
-from labrador import filter as labrador_filter
-from labrador import labels
-from labrador.clock import Clock
-from labrador import register
-from labrador.check import wrong
-from labrador.run import CantPoll, run
-from labrador.seed import SeedError, cases, holdings, known, seed
-from labrador.status import plain, report
-from labrador.status_page import make_server
-from labrador.timer import calendar
+from labrador.insights import ai, contributors, day
+from labrador.core import db, settings
+from labrador.fetch import deletions, evaluate
+from labrador.ops import mail, marks
+from labrador.filter import run as filter_run
+from labrador.filter import labels
+from labrador.core.clock import Clock
+from labrador.register import edit as register
+from labrador.ops.check import wrong
+from labrador.fetch.run import CantPoll, run
+from labrador.register.seed import SeedError, cases, holdings, known, seed
+from labrador.ops.status import plain, report
+from labrador.web.server import make_server
+from labrador.ops.timer import calendar
 
 
 def _settings():
@@ -195,7 +198,7 @@ def main(argv=None) -> int:
     logging.getLogger("typesafe_sdk").setLevel(logging.WARNING)
     if args.command == "marked":
         # A marked file is read on a person's own machine, with no database.
-        print("\n".join(marks_file.numbers(args.file)))
+        print("\n".join(marks.numbers(args.file)))
         return 0
     if args.command == "timer":
         print(calendar(_settings()))
@@ -305,10 +308,10 @@ def main(argv=None) -> int:
         # The key is read from the environment and handed on, never printed.
         key = os.environ.get("TYPESAFE_API_KEY")
         if args.case is not None:
-            lines, every = labrador_filter.on_case(dsn, _settings(), args.case, key=key)
+            lines, every = filter_run.on_case(dsn, _settings(), args.case, key=key)
             print("\n".join(plain(line) for line in lines))
             return 0 if every else 1
-        if not labrador_filter.run(dsn, _settings(), key=key):
+        if not filter_run.run(dsn, _settings(), key=key):
             print("Another run of the filter holds the lock. Nothing done.")
     elif args.command == "mail":
         if args.problems_after is not None:
@@ -368,8 +371,8 @@ def main(argv=None) -> int:
                 if not loaded.simulations_from_page:
                     print("Simulations are not started from the page here.")
                     return 0
-                from labrador import sims
-                sims.serve(dsn, loaded, client, day.agents_now(client), ai.agents_now())
+                from labrador.insights import simulations
+                simulations.serve(dsn, loaded, client, day.agents_now(client), ai.agents_now())
             elif args.resume is not None:
                 print("finished" if day.resume(dsn, args.resume, loaded, client) else "stopped")
             elif args.start and args.end:
@@ -381,8 +384,8 @@ def main(argv=None) -> int:
             print(f"{args.command}: {refused}", file=sys.stderr)
             return 1
     elif args.command == "press" and args.measure:
-        from labrador import press
-        from labrador.http import Fetcher
+        from labrador.fetch import press
+        from labrador.fetch.http import Fetcher
         loaded = _settings()
         fetcher = Fetcher(loaded, Clock())
         with psycopg.connect(dsn) as conn:
@@ -391,9 +394,9 @@ def main(argv=None) -> int:
         found["watchlist"] = len(watch)
         print(json.dumps(found, indent=1, default=str))
     elif args.command == "ai-team" and args.alerts:
-        print(marks_file.write(ai.alerts_sample(dsn)), end="")
+        print(marks.write(ai.alerts_sample(dsn)), end="")
     elif args.command == "contributors" and args.sample is not None:
-        print(marks_file.write(contributors.sample(dsn, args.sample, args.n, seed=args.sample)), end="")
+        print(marks.write(contributors.sample(dsn, args.sample, args.n, seed=args.sample)), end="")
     elif args.command == "contributors" and args.proxy is not None:
         loaded = _settings()
         with psycopg.connect(dsn) as conn:

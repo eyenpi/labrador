@@ -7,10 +7,10 @@ from decimal import Decimal
 from anthropic.types.messages import MessageBatchIndividualResponse
 from psycopg.types.json import Jsonb
 
-from labrador import labels
-from labrador.filter import run
-from labrador.questions import NAMES
-from labrador.settings import Settings
+from labrador.filter import labels
+from labrador.filter.run import run
+from labrador.filter.questions import NAMES
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, add_case, add_channel, count
 from tests.made_up_jev import KEPT, OFF_TOPIC, ROUTINE, Jev
 from tests.test_filter_run import add_item
@@ -330,7 +330,7 @@ SEEN = {2: "c12ec06aad9997fc545be94cf8720b49fa2543c35287f73875ec5a8ae0596169"}
 def test_a_change_to_the_labeller_s_instructions_comes_with_a_new_version():
     import hashlib
 
-    from labrador.questions import FILE
+    from labrador.filter.questions import FILE
 
     # The instructions hold the questions, so a change to either is a change to the instructions.
     assert SEEN.get(labels.PROMPT_VERSION) == hashlib.sha256(labels.PROMPT.read_bytes() + FILE.read_bytes()).hexdigest()

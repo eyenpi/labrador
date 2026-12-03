@@ -6,9 +6,9 @@ from decimal import Decimal
 
 import pytest
 
-from labrador import day
-from labrador.clock import Clock
-from labrador.settings import Settings
+from labrador.insights import day
+from labrador.core.clock import Clock
+from labrador.core.settings import Settings
 from tests.made_up_day import HOUR, T, item, simulation
 from tests.made_up_session import Dropped, call, client, idle, thread_created
 

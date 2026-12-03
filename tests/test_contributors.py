@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 from anthropic.types.messages import MessageBatchIndividualResponse
 
-from labrador import contributors
-from labrador.clock import Clock
-from labrador.settings import Settings
+from labrador.insights import contributors
+from labrador.core.clock import Clock
+from labrador.core.settings import Settings
 from tests.made_up_day import item
 
 UTC = timezone.utc
@@ -137,14 +137,14 @@ def test_the_pages_show_each_contributor_by_score_with_its_inputs_and_each_contr
 
 
 def test_a_marked_sample_gives_the_share_judged_key_by_half_of_the_scores(tmp_path):
-    from labrador import marks_file
+    from labrador.ops import marks
     path = tmp_path / "sample.csv"
-    path.write_text(marks_file.write([
+    path.write_text(marks.write([
         {"contribution": "1", "score": "0.9", "key": "yes"}, {"contribution": "2", "score": "0.8", "key": "yes"},
         {"contribution": "3", "score": "0.2", "key": "no"}, {"contribution": "4", "score": "0.1", "key": "yes"},
         {"contribution": "5", "score": "0.5", "key": ""}]))
 
-    assert marks_file.numbers(path) == ["4 of 5 rows marked.", "Judged key: 3 of 4.",
+    assert marks.numbers(path) == ["4 of 5 rows marked.", "Judged key: 3 of 4.",
                                         "Upper half of scores: 2 of 2 key. Lower half: 1 of 2 key."]
 
 
@@ -160,7 +160,7 @@ def test_a_company_followed_for_a_case_is_no_contributor(db, dsn):
 
 
 def test_a_run_while_a_day_runs_reads_the_item_times_that_run_wrote_and_writes_none_itself(db, dsn):
-    from labrador import day
+    from labrador.insights import day
     lab, feed = channel(db, "org", "Lab One", "web", "https://lab.example/feed.xml")
     launch = item(db, "https://lab.example/model", title="Model Two", text="We release Model Two.",
                   published=AT - 10 * DAY, channel=feed)
@@ -179,11 +179,11 @@ def test_a_run_while_a_day_runs_reads_the_item_times_that_run_wrote_and_writes_n
 
 
 def test_a_marked_file_is_counted_on_a_machine_with_no_database(tmp_path, monkeypatch, capsys):
-    from labrador import marks_file
+    from labrador.ops import marks
     from labrador.cli import main
     monkeypatch.delenv("DATABASE_URL", raising=False)
     path = tmp_path / "alerts.csv"
-    path.write_text(marks_file.write([{"reading": "1", "useful": "yes"}, {"reading": "2", "useful": "no"}]))
+    path.write_text(marks.write([{"reading": "1", "useful": "yes"}, {"reading": "2", "useful": "no"}]))
 
     assert main(["marked", str(path)]) == 0
     assert "Precision of the alerts: 1 useful of 2 (50%)." in capsys.readouterr().out

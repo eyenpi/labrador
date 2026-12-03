@@ -4,9 +4,9 @@ threads, and each fund's positions in its newest document public by T."""
 import json
 from datetime import timedelta
 
-from labrador import day
-from labrador.settings import Settings
-from labrador.tools import answer
+from labrador.insights import day
+from labrador.core.settings import Settings
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, item, simulation
 
 DAY = timedelta(days=1)
@@ -64,7 +64,7 @@ def test_a_live_run_lists_what_was_first_seen_since_the_last_finished_live_run_a
 
 
 def test_a_long_title_is_cut_at_the_setting_in_the_first_message(db, dsn):
-    from labrador.settings import Settings
+    from labrador.core.settings import Settings
     from tests.made_up_day import HOUR, T, item, sim_run
 
     item(db, "https://lab.example/long", title="Word " * 30, published=T - HOUR)

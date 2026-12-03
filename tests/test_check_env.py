@@ -2,8 +2,8 @@
 
 from datetime import timedelta
 
-from labrador.check import wrong
-from labrador.settings import Settings
+from labrador.ops.check import wrong
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, add_channel, add_web_channel
 
 COMMIT = "3f2c1ab"
@@ -87,7 +87,7 @@ def test_it_is_wrong_when_the_pushed_version_is_set_up_but_no_timer_run_of_it_ha
 
 
 def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_limit(db, dsn):
-    from labrador import filter as labrador_filter
+    from labrador.filter import run as filter_run
     from tests.made_up_jev import Jev
     from tests.test_filter_run import add_item
 
@@ -99,7 +99,7 @@ def test_it_is_wrong_when_an_item_waits_for_the_filter_longer_than_the_late_run_
     # Posts on X are left out of the filter here, as a setting can leave out any connector. The day's run is
     # off, so its late brief is not among the reasons.
     settings = Settings(jev_retry_seconds=0, jev_connectors=["web"], day_run_on=False)
-    labrador_filter.run(dsn, settings, key="k", transport=Jev().transport, clock=Clock())
+    filter_run.run(dsn, settings, key="k", transport=Jev().transport, clock=Clock())
     # Seen after the filter ran, and a post on X.
     add_item(db, web, "fresh", "Fresh", seen=NOON - timedelta(minutes=30))
     add_item(db, x, "x:post:1", "A post", seen=NOON - timedelta(hours=5))

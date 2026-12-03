@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from labrador.register import pause, resume
-from labrador.run import run
-from labrador.settings import Settings
+from labrador.register.edit import pause, resume
+from labrador.fetch.run import run
+from labrador.core.settings import Settings
 from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, UTC, Clock, Net, add_case, add_channel, add_web_channel, count, lab, one, post
 
 
@@ -239,8 +239,8 @@ def test_a_site_seen_for_less_time_than_the_silence_is_not_judged(db, dsn):
 def test_only_sites_are_judged_for_being_quiet(db, dsn, monkeypatch):
     from types import SimpleNamespace
 
-    from labrador.connectors import CONNECTORS
-    from labrador.poll import Found, Result
+    from labrador.fetch.connectors import CONNECTORS
+    from labrador.fetch.poll import Found, Result
 
     # A repository's published time is the day it was made, which says nothing about a gap.
     def old_repositories(poll):

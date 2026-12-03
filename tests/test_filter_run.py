@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import psycopg
 
-from labrador.filter import run
-from labrador.settings import Settings
+from labrador.filter.run import run
+from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, add_channel, count
 from tests.made_up_jev import KEPT, OFF_TOPIC, QUICK, ROUTINE, Jev
 
@@ -194,7 +194,7 @@ def test_the_filter_does_nothing_when_it_is_off(dsn, db):
 
 
 def test_a_second_run_exits_at_once_while_one_holds_the_lock(dsn, db):
-    from labrador.filter import LOCK
+    from labrador.filter.run import LOCK
 
     web = add_channel(db, "web", "https://lab.example/feed.xml", "feed")
     add_item(db, web, "a", "Model Two")

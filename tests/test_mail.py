@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from labrador.cli import main
-from labrador.tools import answer
+from labrador.insights.tools import answer
 from tests.made_up_day import HOUR, T, live_run, sim_run
 from tests.test_readings import LEANING, claim, open_thread, reading, setup
 
@@ -116,7 +116,7 @@ def test_a_run_whose_only_alerts_are_the_ai_teams_is_mailed(db, dsn, capsys, mon
 
 
 def test_on_prod_each_problem_that_opened_since_the_last_email_is_mailed_once(db, dsn, capsys, monkeypatch):
-    from labrador import problems
+    from labrador.core import problems
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/prod.toml")
     since = datetime(2026, 12, 2, 14, 0, tzinfo=timezone.utc)

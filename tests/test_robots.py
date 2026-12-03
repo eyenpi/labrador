@@ -2,7 +2,7 @@
 
 import pytest
 
-from labrador.robots import Rules
+from labrador.fetch.robots import Rules
 
 SITE = "https://lab.example"
 

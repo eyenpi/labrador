@@ -3,8 +3,8 @@ A run that did not finish is run again at the next hour."""
 
 from datetime import datetime, timedelta, timezone
 
-from labrador import day
-from labrador.settings import Settings
+from labrador.insights import day
+from labrador.core.settings import Settings
 
 HOUR = timedelta(hours=1)
 NOON = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
@@ -81,7 +81,7 @@ def test_a_late_brief_opens_one_problem_that_closes_when_the_brief_is_written(db
 
 
 def test_check_fails_while_the_brief_is_late(db, dsn):
-    from labrador.check import wrong
+    from labrador.ops.check import wrong
 
     reasons = wrong(dsn, ON, running="abc1234", expected="abc1234", now=NOON + 2 * HOUR)
 
