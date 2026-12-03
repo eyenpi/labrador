@@ -36,8 +36,10 @@ def ai_alert(db, dsn, run_id):
         thread_id = open_thread(run, ai.AGENT, post, "A grader for agents")
         reading_id = json.loads(answer(run, ai.AGENT, "write_reading", reading(thread_id, post)).text)["reading"]
         written = answer(run, ai.AGENT, "write_brief", {
-            "alerts": [{"reading": reading_id, "line": "Try the grader on last week's readings."}],
-            "moved": [{"thread": thread_id, "line": "A lab published its grader."}], "closed": [],
+            "headline": "A cheaper grader for agents' runs.",
+            "stories": [{"reading": reading_id, "title": "Try the grader on last week's readings.",
+                         "text": "Lab One grades every run of its agents with a second model.", "highlight": True}],
+            "watching": [{"thread": thread_id, "line": "Whether others grade this way."}],
             "instructions": [], "could_not": "Nothing."})
         assert not written.is_error, written.text
     return thread_id, reading_id, post

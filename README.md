@@ -18,7 +18,7 @@ The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`.
 
 ## Step 3: threads and insights
 
-Once a day an agent reads what came in, keeps threads of news about one thing each, and writes readings and a brief for the investment team. The agents run on Anthropic's Managed Agents: a lead, and an analyst the lead hands a thread to. Their prompts and tools are files in `agents/`, synced to Anthropic with `ant apply`, which writes their ids to `claude-lock.json`. `ant apply` also writes an `origin` block with the organization's and workspace's ids. Take it out before committing the lock: those ids name the account, and `ant` finds them from the key. A test fails while the block is there.
+Once a day an agent reads what came in, keeps threads of news about one thing each, and writes readings and the day's report for the investment team. The agents run on Anthropic's Managed Agents: a lead, and an analyst the lead hands a thread to. Their prompts and tools are files in `agents/`, synced to Anthropic with `ant apply`, which writes their ids to `claude-lock.json`. `ant apply` also writes an `origin` block with the organization's and workspace's ids. Take it out before committing the lock: those ids name the account, and `ant` finds them from the key. A test fails while the block is there.
 
 A run has a time T and a scope: live, or one simulation of a past period. Our program answers the agents' tools on our server, and every tool answers as of T. The agent's own SQL runs as the role `labrador_agent`, which can read only the views made for the run. Each fact in a reading has a quote, and code checks that the quote is in a source the run could see at T.
 
@@ -28,7 +28,11 @@ Built so far: the tables, the holdings, the tools, our side of a session, simula
 
 ## The AI team
 
+<<<<<<< HEAD
 The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and brief, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/insights/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
+=======
+The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and report, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/insights/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
+>>>>>>> origin/main
 
 ## Contributors
 
@@ -74,7 +78,7 @@ The program is one command.
 | `labrador contributors --proxy <run> [--until <time>]` | The score's check against a proxy that is not among its inputs: how many other owners we follow named each contribution after the window. It prints Spearman's rank correlation and the share named in the top and the bottom quarter of scores, with their counts |
 | `labrador contributors --sample <run> [--n 20]`, `ai-team --alerts`, `labrador marked <file>` | A sample of a run's contributions, or every AI team alert, as a CSV for a person to mark yes or no, kept outside the repository. `marked` prints the numbers of a marked file |
 | `labrador press --measure <day>` | Reads a day of GDELT's index and counts what the keep rule keeps and why. It stores nothing |
-| `labrador mail --after <run>`, `mail --run <run>` | Prints the email of the newest live run after the run given whose briefs have an alert, of either team, no older than `alert_mail_hours`, or of the run given, of any scope: the run, the subject, then the body |
+| `labrador mail --after <run>`, `mail --run <run>` | Prints the email of the newest live run after the run given whose reports have a highlight, of either team, no older than `alert_mail_hours`, or of the run given, of any scope: the run, the subject, then the body. The body is each highlight with its calls or its to-do, and the link to the day's reports |
 | `labrador mail --problems-after <problem>` | Prints the email of the problems still open whose number is above the one given, when `problem_mail_on`, as on prod: the newest problem's number, the subject, then the body. The server's `labrador-mail` sends both emails to the environment's SNS topic each hour, after the AI team's session, each once |
 | `labrador status` | Prints the version that is running and the open problems |
 | `labrador evaluate` | Prints the numbers of the evaluation for a person to read. It begins with the canonical test of `docs/steps/cases.md`: the events of the cases held, their items' times, the known items found and their dates, each with the misses named, and what fetch can't reach. The canonical test begins with the pairs of a case and a channel that are done, and why each other one is not. Then one block for each case: what we hold of its events, what its window holds, its events held of those on a source we follow, its pairs done, and whether it can run. With `periods` set, a section says how many pairs of a period and an X account are done, what they spent, and why each other one is not. It reads each feed that is on now, and changes nothing in the database |
@@ -83,7 +87,7 @@ The program is one command.
 | `labrador channels` | Lists the channels, each with its number |
 | `labrador paths <channel> <path> ...` | Sets the paths that count for a sitemap channel: a folder such as `/news/`, or the start of a name such as `/claude-*`. Its next poll is a first poll, so the old pages it takes in are marked as found on one |
 | `labrador pause <channel>`, `resume <channel>` | Stops or starts the polling of a channel, by its number. A channel is never deleted, and its items stay |
-| `labrador serve` | Serves the app, behind the password in `STATUS_PASSWORD`: the day's board at `/`, the past days, the simulations, the register, contributors, the marks and the status page at `/status`. Step 3's pages are there too: `/day` lists the day's runs, `/day/<run>` is a day's board, and `/threads/<n>`, `/readings/<n>`, `/items/<n>` and `/sources/<n>` open each thread, reading, item and filing. The same data is JSON under `/api/`, read only |
+| `labrador serve` | Serves the app, behind the password in `STATUS_PASSWORD`: the day's reports at `/`, the past days and the simulations, and for the builders the register, contributors and the status page at `/status`. Step 3's pages are there too: `/day` lists the day's runs, `/day/<run>` is a day's reports, and `/threads/<n>`, `/readings/<n>`, `/items/<n>` and `/sources/<n>` open each thread, reading, item and filing. The same data is JSON under `/api/`, read only |
 | `labrador deletions` | Removes each post deleted on X that we hold, within the day, as X's terms ask. It keeps one `post.delete` subscription of X's Activity API for each X account whose id a poll has found, and keeps X's stream of those events open. Coming back after a gap, it asks X for what came since its last line. After a gap of more than a few minutes, it looks up again every held post it did not watch, paid from X's cap for the day, and removes those X no longer gives. It runs until stopped, and ends at once without `X_BEARER_TOKEN`. It is off unless `x_deletions_on` turns it on, by Ali's call of 3 December 2026: Labrador is not a real product, so X's money goes to the polls |
 | `labrador setting <name>` | Prints one setting of this environment |
 | `labrador check --commit <commit>` | What `./check dev` runs on the server |
@@ -115,9 +119,7 @@ Both teams' alerts, and on prod each problem that opens, are mailed to the addre
 
 ## The app
 
-`/` is the newest live day's board, the page to demo. It leads with what to act on: each alert, for the PMs a company to buy or sell, for the developers something to adopt or try. Then the PMs' buy list and sell list, each company's newest call from the last `board_days` days, surest first, and the developers' list of what to adopt or try. A call is a company the news makes worth more (buy) or less (sell), with how sure and how big; an alert is a call at least `alert_probability` sure, with a big impact, that the market has not priced yet. `/day/<run>` is the board of any day, live or of a simulation, with arrows to the day before and after. `/days` lists the live days with their alerts, and the track record from the marks. `/readings/<n>` and `/ai/readings/<n>` tell one reading as a story: what happened, its calls or what to do, the evidence with its quotes and sources, and what could make it wrong. `/sims` lists the simulations and, on dev, has the form that asks for one: a title, a first day and a last day. `/sim/<simulation>` follows one day by day, with what each team alerted, and has its Stop and Run again buttons. A simulation starts as if the system had gone live on its first day: no open thread, and the first day reads the day before it. The records sit at the foot of every page: `/day` lists every run, `/ai/<run>` is the AI team's brief, `/register` lists the labs and people we follow with their channels, `/orgs/<n>` and `/people/<n>` open one, and `/contributors` lists the newest run's contributors by score with their contributions and inputs.
-
-A reader marks an alert useful, not useful, late or a repeat, on its story. Each mark is a row in `mark`, and the newest mark of an alert counts. `/days` shows the precision of each team's alerts from the marks, with the counts. A mark is a GET form, which CloudFront passes as it is. It carries a token made from the password for that alert, and the server refuses it from another origin. The marks are the only thing the site writes.
+The app has three pages: Today, Past days and Simulations. `/` is the newest live day: the PM report and the dev report side by side. Each team's agent writes its report last in its run, with `write_brief`: a headline, the stories that matter most, at most `report_stories`, each told in plain words on a reading of the run, and the threads to watch. Under each story the page shows its calls (buy or sell, how sure, how big) or its to-do and first step, and its sources, each linked to where it was published. A highlight is a story whose reading is an alert, shown first: for the PMs a call at least `alert_probability` sure with a big impact that the market has not priced yet, for the developers something to adopt or try at least `ai_alert_confidence` sure. A live day with a highlight is emailed: the highlights, and a link to the day's reports at `report_address`. `/day/<run>` is any day, live or of a simulation, with arrows to the day before and after. A brief written before the reports is shown from its readings. `/days` lists the live days, each with both headlines and highlights, and marks the ones emailed. `/sims` lists the simulations and, on dev, has the form that asks for one: a title, a first day and a last day. `/sim/<simulation>` follows one day by day, with both headlines and highlights and the days that would have been emailed, and has its Stop and Run again buttons. A simulation never emails. It starts as if the system had gone live on its first day: no open thread, and the first day reads the day before it. The records are still served for the builders, though no page links to them: `/day` lists every run, `/ai/<run>` is the AI team's brief, `/register`, `/contributors` and `/status`.
 
 The repository holds code only, so it holds no data. The fund gets in through the live link and its password. To run the app on your own machine against your own database:
 
@@ -149,6 +151,7 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | `src/labrador/migrations/` | The tables. A table changes only through a new file here |
 | `src/labrador/core/settings.py` | Every number fetch uses, with its default |
 | `settings/` | One file for each environment, with the settings it changes |
+<<<<<<< HEAD
 | `src/labrador/fetch/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
 | `src/labrador/fetch/run.py` | One run: the lock, which channels are due, the polls, the write |
 | `src/labrador/fetch/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
@@ -173,6 +176,32 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | `src/labrador/web/app.py` | The app's pages and the marks |
 | `src/labrador/ops/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
 | `src/labrador/insights/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
+=======
+| `src/labrador/fetch/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
+| `src/labrador/fetch/run.py` | One run: the lock, which channels are due, the polls, the write |
+| `src/labrador/fetch/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
+| `src/labrador/fetch/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
+| `src/labrador/fetch/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
+| `src/labrador/fetch/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
+| `src/labrador/fetch/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
+| `src/labrador/fetch/connectors/x.py` | X: an account's original posts since the last one held. It stores only the posts, and nothing else about the account. It needs `X_BEARER_TOKEN`. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
+| `src/labrador/fetch/article.py` | Reading an article page, and the tries when one can't be read |
+| `src/labrador/filter/` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
+| `src/labrador/filter/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
+| `src/labrador/filter/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
+| `src/labrador/filter/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
+| `src/labrador/filter/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
+| `src/labrador/filter/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
+| `src/labrador/insights/day.py` | Step 3's run: its time and scope, the first message, the session at Anthropic, and simulations |
+| `src/labrador/insights/views.py` | What a run sees: each item's time, the run's views, and the agent's read-only SQL |
+| `src/labrador/insights/tools.py` | The tools the agents call, and the check of each quote |
+| `src/labrador/insights/ai.py`, `src/labrador/insights/platform.md` | The AI team's run, and the platform it writes for |
+| `src/labrador/insights/contributors.py`, `src/labrador/insights/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
+| `src/labrador/fetch/press.py`, `src/labrador/fetch/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
+| `src/labrador/web/app.py` | The records' pages: the register, contributors and the AI team's brief |
+| `src/labrador/ops/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
+| `src/labrador/insights/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
+>>>>>>> origin/main
 | `agents/`, `environments/` | The agents' prompts and tools, and the container of their sessions, synced with `ant apply` |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |

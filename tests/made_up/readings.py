@@ -79,8 +79,10 @@ def day_with_an_alert(db, dsn):
             companies=[LEANING, reading(0, 0)["companies"][1]]))
         reading_id = json.loads(written.text)["reading"]
         brief = answer(run, "lead", "write_brief", {
-            "alerts": [{"reading": reading_id, "line": "Data Store Inc loses its chief executive to a lab."}],
-            "moved": [{"thread": thread_id, "line": "A lab hires a listed company's chief executive."}],
-            "closed": [], "instructions": [], "could_not": "Nothing."})
+            "headline": "A lab hires a listed company's chief executive.",
+            "stories": [{"reading": reading_id, "title": "Data Store Inc loses its chief executive to a lab.",
+                         "text": "A lab hired Data Store's chief executive.", "highlight": True}],
+            "watching": [{"thread": thread_id, "line": "A lab hires a listed company's chief executive."}],
+            "instructions": [], "could_not": "Nothing."})
         assert not brief.is_error, brief.text
     return run.id, thread_id, reading_id, post, filing

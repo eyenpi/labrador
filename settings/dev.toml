@@ -25,6 +25,9 @@ x_periods_budget_usd = 20
 # Simulations asked from the page run here, by the worker labrador-simulations, as Ali asked on 2 December 2026.
 simulations_from_page = true
 
+# The email of a day's highlights links to the day's reports on dev's app.
+report_address = "https://d1mzdtgfv6bmlv.cloudfront.net"
+
 # Ali, 3 December 2026: dev is the only environment, so it alerts as prod did. Each problem that
 # opens is mailed to the alerts topic once, as the day's alerts are.
 problem_mail_on = true

@@ -133,8 +133,8 @@ def client(script, **kw):
 AGENTS = {"lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2},
           "environment": "env_made_up"}
 AI_AGENTS = {"ai": {"id": "agent_ai", "version": 1}, "environment": "env_made_up"}
-# A brief with nothing in it.
-BRIEF = {"alerts": [], "moved": [], "closed": [], "instructions": [], "could_not": "Nothing."}
+# A report with nothing in it.
+BRIEF = {"headline": "A quiet day.", "stories": [], "watching": [], "instructions": [], "could_not": "Nothing."}
 
 
 class NoWait(Clock):

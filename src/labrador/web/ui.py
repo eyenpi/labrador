@@ -79,26 +79,31 @@ font-weight:700;letter-spacing:.04em;color:#fff;background:var(--muted)}
 .tag.none{background:var(--line);color:var(--muted)}
 .ticker{font-weight:700;margin-left:4px}.name{color:var(--muted)}
 .held{font-size:12px;color:var(--alert);white-space:nowrap}
-table.calls td{vertical-align:middle}table.calls .why{display:block;font-size:13px;color:var(--muted);margin-top:2px}
-table.calls a.why:hover{color:var(--accent)}td.when{white-space:nowrap}
-table.calls .why.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.num{text-align:right;white-space:nowrap;font-weight:600}.num small{display:block;font-weight:400;color:var(--muted)}
-.act{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:16px 0 8px}
-.act>h2{margin:0 0 12px}
-.act .card.alert .who{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .dayhead{display:flex;align-items:center;gap:12px}.dayhead a{font-size:22px;padding:0 6px;color:var(--muted)}
-.lead{font-size:17px;margin:4px 0 10px}
-footer{max-width:1240px;margin:0 auto;padding:0 20px 40px;font-size:13px;color:var(--muted)}
-footer a{color:var(--muted);margin-right:12px}
-@media (max-width:600px){main{padding:16px 16px 48px}.top .in{padding:10px 16px;gap:10px}footer{padding:0 16px 32px}
-th,td{padding:8px 7px}td.when{display:none}.act{padding:14px}table{display:block;overflow-x:auto}
-table.calls{display:table}}
+.reports{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+@media (max-width:880px){.reports{grid-template-columns:1fr}}
+.report>h2{margin:6px 0 4px;padding-bottom:8px;border-bottom:3px solid var(--inv)}
+.report.dev>h2{border-color:var(--ai)}
+.report .headline{font-size:20px;font-weight:650;line-height:1.35;margin:12px 0 16px}
+.story{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 14px}
+.story h3{font-size:17px;color:var(--ink);text-transform:none;letter-spacing:0;margin:2px 0 6px}
+.story p{margin:6px 0}
+.story.highlight{border-left:5px solid var(--alert);background:var(--alert-bg)}
+.story .flag{font-size:12px;font-weight:700;color:var(--alert);text-transform:uppercase;letter-spacing:.08em;margin:0}
+.story ul{list-style:none;padding:0;margin:8px 0 0}.story ul.calls li{padding:3px 0}
+.story ul.sources{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:13px}
+.story ul.sources li{padding:2px 0}
+.story .step{font-size:14px}
+.ticker{font-weight:700;margin-left:4px}.name{color:var(--muted)}
+.held{font-size:12px;color:var(--alert);white-space:nowrap}
+.report h4{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:20px 0 6px}
+ul.watching{margin:0;padding-left:18px}ul.watching li{padding:3px 0}
+.hl{color:var(--alert);font-weight:600;font-size:14px}td.mail{text-align:center;font-size:18px}
+@media (max-width:600px){main{padding:16px 16px 48px}.top .in{padding:10px 16px;gap:10px}
+th,td{padding:8px 7px}table{display:block;overflow-x:auto}.story{padding:12px 14px}}
 """
 
 NAV = [("/", "Today"), ("/days", "Past days"), ("/sims", "Simulations")]
-# The system's records, for its builders: at the foot of every page.
-RECORDS = [("/day", "All runs"), ("/cases", "Cases"), ("/register", "Register"), ("/contributors", "Contributors"),
-           ("/status", "Status")]
 # How much of a company's value the news bears on, as a reader says it.
 IMPACT = {"small": "small", "some": "medium", "large": "big"}
 TAGS = {"up": ("BUY", "buy"), "down": ("SELL", "sell"), "adopt": ("ADOPT", "adopt"), "try": ("TRY", "try"),
@@ -131,8 +136,7 @@ def page(title: str, body: list[str], *, active: str | None = None, refresh: int
         f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"{meta}<title>{escape(title)} · Labrador</title><style>{STYLE}</style></head><body>",
         f'<header class="top"><div class="in"><a class="brand" href="/">Labrador</a><nav>{nav}</nav></div></header>',
-        "<main>", *([f"<h1>{escape(title)}</h1>"] if heading else []), *body, "</main>",
-        "<footer>Records: " + " ".join(a(href, text) for href, text in RECORDS) + "</footer></body></html>"])
+        "<main>", *([f"<h1>{escape(title)}</h1>"] if heading else []), *body, "</main></body></html>"])
 
 
 def day_name(on) -> str:

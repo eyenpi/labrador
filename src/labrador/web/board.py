@@ -1,20 +1,22 @@
-"""The day's board, the page to demo: what to act on today, what to buy and what to sell, and what the developers
-should adopt or try. A day is one run of the day, live or of a simulation. Its lists hold each company's newest
-call, and each thread's newest to-do, from the days of the setting up to that run, in the run's own scope.
-The past days list each live day with its alerts."""
+"""A day's two reports, the page to read: the PM report, then the dev report. Each team's agent writes its report
+last in its run: a headline, its stories in order, each told for its reader on a reading of the run, and the threads
+to watch. The highlights come first. A PM's story shows its calls, a developer's its to-do and first step, and each
+its sources, linked to where they were published. A day is one run of the day, live or of a simulation.
 
-from datetime import timedelta
+The past days list each live day with both headlines and highlights. A live day with a highlight was mailed."""
+
 from html import escape
+from urllib.parse import urlsplit
 
 from labrador.core import db
-from labrador.web import app
-from labrador.web.ui import IMPACT, a, day_name, page, pct, plural, short_day, tag
+from labrador.web.ui import IMPACT, a, day_name, page, pct, short_day, tag
 
-# Biggest impact first, among calls as sure.
+TEAMS = {"pm": ("brief", "reading"), "dev": ("ai_brief", "ai_reading")}
+TEAM_NAMES = {"pm": "For PMs", "dev": "For devs"}
+# How a source is named after who published it, by the connector that brought it.
+KINDS = {"x": "on X", "openalex": "paper", "github": "on GitHub", "huggingface": "on Hugging Face"}
+# Among calls as sure, the biggest first.
 SIZE_ORDER = {"large": 0, "some": 1, "small": 2}
-# A company's call: a lean up or down with its probability. Older readings may say unclear, and are no call.
-IS_CALL = "c->>'direction' IN ('up', 'down') AND c ? 'probability'"
-TEAMS = ("investment", "ai")
 
 
 # The data.
@@ -25,196 +27,181 @@ def newest_live(dsn) -> int | None:
     return found and found["id"]
 
 
-def newest_calls(rows: list[dict]) -> dict:
-    """Each company's newest call, from rows newest first: the buys and the sells, surest first."""
-    seen, calls = set(), []
-    for row in rows:
-        company = row["company"]
-        key = (company.get("ticker") or company["name"]).strip().upper()
-        if key not in seen:
-            seen.add(key)
-            calls.append(company | {"reading": row["reading"], "at": row["at"]})
-    order = lambda c: (-float(c["probability"]), SIZE_ORDER.get(c.get("size"), 3), c["name"])  # noqa: E731
-    return {way: sorted((c for c in calls if c["direction"] == side), key=order)
-            for way, side in (("buy", "up"), ("sell", "down"))}
+def calls(companies) -> list[dict]:
+    """The companies a reading makes a call on, up or down with how sure: the surest and biggest first."""
+    called = [c for c in companies or [] if c.get("direction") in ("up", "down") and c.get("probability") is not None]
+    return sorted(called, key=lambda c: (-float(c["probability"]), SIZE_ORDER.get(c.get("size"), 3), c["name"]))
 
 
-def newest_tries(rows: list[dict]) -> list[dict]:
-    """Each thread's newest to-do, from rows newest first, when it is still to adopt or try: alerts first."""
-    seen, tries = set(), []
-    for row in rows:
-        if row["thread"] not in seen:
-            seen.add(row["thread"])
-            if row["what_to_do"] in ("adopt", "try"):
-                tries.append(row)
-    return sorted(tries, key=lambda t: (not t["alert"], t["what_to_do"] != "adopt", -float(t["confidence"])))
+def _sources(conn, claims) -> list[dict]:
+    """Where a reading's facts were published, each once, oldest first: what it is, who published it, when, and where."""
+    items = sorted({c["source"]["item"] for c in claims or [] if "item" in (c.get("source") or {})})
+    filings = sorted({c["source"]["source"] for c in claims or [] if "source" in (c.get("source") or {})})
+    found = conn.execute(
+        "SELECT i.address, left(coalesce(nullif(i.title, ''), i.text), 120) AS what,"
+        " coalesce(t.at, i.published_at, i.first_seen_at) AS at, w.who, w.connector"
+        " FROM item i LEFT JOIN item_time t ON t.item_id = i.id"
+        " LEFT JOIN LATERAL (SELECT coalesce(o.name, p.name) AS who, c.connector FROM sighting s"
+        "  JOIN channel c ON c.id = s.channel_id LEFT JOIN org o ON o.id = c.org_id LEFT JOIN person p ON p.id = c.person_id"
+        "  WHERE s.item_id = i.id ORDER BY s.seen_at LIMIT 1) w ON true WHERE i.id = ANY(%s)", (items,)).fetchall()
+    found += conn.execute(
+        "SELECT address, title AS what, public_at AS at, 'SEC filing' AS who, 'sec' AS connector FROM source"
+        " WHERE id = ANY(%s)", (filings,)).fetchall()
+    return sorted(found, key=lambda s: s["at"])
 
 
-def data(dsn, run_id: int, settings) -> dict | None:
+def _titles(conn, run_id: int, threads) -> dict:
+    """Each thread's title as of the run."""
+    return {r["thread_id"]: r["title"] for r in conn.execute(
+        "SELECT DISTINCT ON (thread_id) thread_id, title FROM thread_state WHERE thread_id = ANY(%s) AND run_id <= %s"
+        " ORDER BY thread_id, run_id DESC, id DESC", (sorted(threads), run_id))}
+
+
+def report(conn, run_id: int, team: str) -> dict | None:
+    """A team's report of a run, each story with its reading and its sources, the highlights first. A brief from
+    before the reports is told from its readings: its alerts are the highlights, each reading a story."""
+    briefs, readings = TEAMS[team]
+    brief = conn.execute(f"SELECT headline, stories, watching, alerts FROM {briefs} WHERE run_id = %s", (run_id,)).fetchone()
+    if brief is None:
+        return None
+    rows = {r["id"]: r for r in conn.execute(f"SELECT * FROM {readings} WHERE run_id = %s", (run_id,))}
+    stories = brief["stories"]
+    if stories is None:
+        highlighted = {e["reading"]: e["line"] for e in brief["alerts"] or []}
+        titles = _titles(conn, run_id, {r["thread_id"] for r in rows.values()})
+        ordered = sorted(rows.values(), key=lambda r: (-float(r["confidence"] or 0), r["id"]))
+        stories = [{"reading": r["id"], "title": highlighted.get(r["id"]) or titles.get(r["thread_id"]) or "A thread",
+                    "text": r["what_changed"], "highlight": r["id"] in highlighted} for r in ordered]
+    stories = [s for s in stories if s["highlight"]] + [s for s in stories if not s["highlight"]]
+    told = [s | {"r": rows[s["reading"]], "sources": _sources(conn, rows[s["reading"]]["claims"])}
+            for s in stories if s["reading"] in rows]
+    watching = brief["watching"] or []
+    titles = _titles(conn, run_id, {w["thread"] for w in watching})
+    return {"headline": brief["headline"], "stories": told,
+            "watching": [w | {"title": titles.get(w["thread"])} for w in watching]}
+
+
+def data(dsn, run_id: int) -> dict | None:
     with db.connect(dsn) as conn:
         run = conn.execute(
-            "SELECT r.id AS run, r.at, r.status, r.simulation_id AS simulation, b.alerts, x.alerts AS ai_alerts,"
+            "SELECT r.id AS run, r.at, r.status, r.simulation_id AS simulation,"
             " (SELECT status FROM ai_session WHERE run_id = r.id ORDER BY id DESC LIMIT 1) AS ai_status"
-            " FROM day_run r LEFT JOIN brief b ON b.run_id = r.id LEFT JOIN ai_brief x ON x.run_id = r.id"
-            " WHERE r.id = %s", (run_id,)).fetchone()
+            " FROM day_run r WHERE r.id = %s", (run_id,)).fetchone()
         if run is None:
             return None
         scope, at = run["simulation"], run["at"]
-        window = (scope, at, at - timedelta(days=settings.board_days))
-        calls = conn.execute(
-            "SELECT x.id AS reading, r.at, c AS company FROM reading x JOIN day_run r ON r.id = x.run_id"
-            f" CROSS JOIN LATERAL jsonb_array_elements(x.companies) c WHERE {IS_CALL}"
-            " AND r.simulation_id IS NOT DISTINCT FROM %s AND r.at <= %s AND r.at > %s"
-            " ORDER BY r.at DESC, (c->>'probability')::numeric DESC, x.id", window).fetchall()
-        tries = conn.execute(
-            "SELECT x.id AS reading, r.at, x.thread_id AS thread, x.what_it_is, x.what_to_do, x.first_step,"
-            " x.confidence, x.alert FROM ai_reading x JOIN day_run r ON r.id = x.run_id"
-            " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at <= %s AND r.at > %s"
-            " ORDER BY r.at DESC, x.id", window).fetchall()
         before, after = (conn.execute(
             f"SELECT id FROM day_run WHERE simulation_id IS NOT DISTINCT FROM %s AND at {way} %s"
             f" ORDER BY at {order} LIMIT 1", (scope, at)).fetchone() for way, order in (("<", "DESC"), (">", "ASC")))
         simulation = conn.execute("SELECT id, title FROM simulation WHERE id = %s", (scope,)).fetchone() if scope else None
-        alerts = {"investment": app._alerts(conn, "investment", run_id, run["alerts"] or []),
-                  "ai": app._alerts(conn, "ai", run_id, run["ai_alerts"] or [])}
-    return {"run": run, "alerts": alerts, "calls": newest_calls(calls), "tries": newest_tries(tries),
-            "before": before and before["id"], "after": after and after["id"], "simulation": simulation,
-            "days": settings.board_days, "bar": settings.alert_probability}
+        reports = {team: report(conn, run_id, team) for team in TEAMS}
+    return {"run": run, "reports": reports, "before": before and before["id"], "after": after and after["id"],
+            "simulation": simulation}
 
 
-def days(dsn) -> dict:
-    """Each live day, newest first, with both teams' alerts and how many calls and to-dos it made."""
+# What the past days and a simulation's days show of each day.
+SUMMARY = ("b.headline, coalesce(b.alerts, '[]') AS alerts, x.headline AS ai_headline,"
+           " coalesce(x.alerts, '[]') AS ai_alerts")
+
+
+def days(dsn) -> list[dict]:
+    """Each live day, newest first, with both teams' headlines and highlights."""
     with db.connect(dsn) as conn:
-        rows = conn.execute(
-            "SELECT r.id AS run, r.at, r.status, b.alerts, x.alerts AS ai_alerts,"
-            f" (SELECT count(*) FROM reading y CROSS JOIN LATERAL jsonb_array_elements(y.companies) c"
-            f"  WHERE y.run_id = r.id AND {IS_CALL}) AS calls,"
-            " (SELECT count(*) FROM ai_reading y WHERE y.run_id = r.id AND y.what_to_do IN ('adopt', 'try')) AS tries"
-            " FROM day_run r LEFT JOIN brief b ON b.run_id = r.id LEFT JOIN ai_brief x ON x.run_id = r.id"
-            " WHERE r.simulation_id IS NULL ORDER BY r.at DESC").fetchall()
-        for r in rows:
-            r["alerts"] = app._alerts(conn, "investment", r["run"], r["alerts"] or [])
-            r["ai_alerts"] = app._alerts(conn, "ai", r["run"], r["ai_alerts"] or [])
-        precision = {reader: app.precision(conn, reader) for reader in TEAMS}
-    return {"days": rows, "precision": precision}
+        return conn.execute(
+            f"SELECT r.id AS run, r.at, r.status, {SUMMARY} FROM day_run r LEFT JOIN brief b ON b.run_id = r.id"
+            " LEFT JOIN ai_brief x ON x.run_id = r.id WHERE r.simulation_id IS NULL ORDER BY r.at DESC").fetchall()
 
 
 # The parts of a page.
 
-def strong(alert: dict, bar: float) -> list[dict]:
-    """The companies an alert is about: those whose call meets the bar, or every call when none does."""
-    called = [c for c in alert["companies"] if c.get("direction") in ("up", "down") and "probability" in c]
-    return [c for c in called if float(c["probability"]) >= bar and c.get("size") == "large"] or called
+def _host(address: str) -> str:
+    return urlsplit(address).hostname or address
 
 
-def company(c: dict) -> str:
-    """A company as a call names it: the call, the ticker and the name, and whether the fund holds it."""
+def _source(s: dict) -> str:
+    who = " ".join(w for w in (s["who"] or _host(s["address"]), KINDS.get(s["connector"], "")) if w)
+    what = " ".join((s["what"] or "").split()) or who
+    link = (f'<a href="{escape(s["address"])}">{escape(what)}</a>' if s["address"].startswith(("https://", "http://"))
+            else escape(what))
+    when = f", {escape(short_day(s['at']))}" if s["at"] else ""
+    return f'<li>{link} <span class="muted">· {escape(who)}{when}</span></li>'
+
+
+def _call(c: dict) -> str:
     held = ' <span class="held">★ held by the fund</span>' if c.get("holding") else ""
-    return (f'{tag(c.get("direction") if "probability" in c else "")} <b class="ticker">{escape(c.get("ticker") or "")}</b>'
-            f' <span class="name">{escape(c["name"])}</span>{held}')
+    impact = IMPACT.get(c.get("size"), c.get("size") or "")
+    return (f'<li>{tag(c["direction"])} <b class="ticker">{escape(c.get("ticker") or "")}</b>'
+            f' <span class="name">{escape(c["name"])}</span>{held}'
+            f' <span class="muted">· {pct(c["probability"])} sure, {escape(impact)} impact</span></li>')
 
 
-def call_row(c: dict, href: str | None = None) -> str:
-    """One company's call as a table row. On the board its line leads to its story."""
-    line = escape(c.get("what_changes") or "")
-    why = f'<a class="why clamp" href="{escape(href)}">{line}</a>' if href else f'<span class="why">{line}</span>'
-    if "probability" in c and c.get("direction") in ("up", "down"):
-        sure = f'<td class="num">{pct(c["probability"])}<small>sure</small></td>'
-        size = f'<td class="num">{escape(IMPACT.get(c.get("size"), c.get("size") or ""))}<small>impact</small></td>'
+def _story(team: str, s: dict) -> str:
+    r = s["r"]
+    if team == "pm":
+        called = calls(r["companies"])
+        doing = f'<ul class="calls">{"".join(_call(c) for c in called)}</ul>' if called else ""
     else:
-        sure, size = '<td class="num" colspan="2"><small>No clear call</small></td>', ""
-    when = f'<td class="small muted when">{escape(short_day(c["at"]))}</td>' if "at" in c else ""
-    return f'<tr class="call"><td>{company(c)}{why}</td>{sure}{size}{when}</tr>'
+        doing = (f'<p class="todo">{tag(r["what_to_do"])} <span class="muted">{pct(r["confidence"])} sure</span></p>'
+                 f'<p class="step">First step: {escape(r["first_step"])}</p>' if r["what_to_do"] in ("adopt", "try")
+                 else f'<p class="todo">{tag(r["what_to_do"])}</p>')
+    sources = f'<ul class="sources">{"".join(_source(x) for x in s["sources"])}</ul>' if s["sources"] else ""
+    flag = '<p class="flag">Highlight</p>' if s["highlight"] else ""
+    return (f'<section class="story{" highlight" if s["highlight"] else ""}">{flag}<h3>{escape(s["title"])}</h3>'
+            f'<p>{escape(s["text"])}</p>{doing}{sources}</section>')
 
 
-def _calls(which: str, calls: list[dict]) -> str:
-    rows = "".join(call_row(c, f"/readings/{c['reading']}") for c in calls)
-    empty = f'<p class="empty">No {which} call.</p>'
-    return f'<section class="calls {which}">' + (f'<table class="calls">{rows}</table>' if calls else empty) + "</section>"
-
-
-def _try_row(t: dict) -> str:
-    return (f'<tr class="call"><td>{tag(t["what_to_do"])} <a href="/ai/readings/{t["reading"]}"><b>{escape(t["what_it_is"])}</b></a>'
-            f'<span class="why clamp">First step: {escape(t["first_step"])}</span></td>'
-            f'<td class="num">{pct(t["confidence"])}<small>sure</small></td>'
-            f'<td class="small muted when">{escape(short_day(t["at"]))}</td></tr>')
-
-
-def _alert_card(reader: str, alert: dict, bar: float) -> str:
-    if reader == "investment":
-        what = "".join(f'<div>{company(c)} · {pct(c["probability"])} sure · {escape(IMPACT.get(c.get("size"), ""))} impact</div>'
-                       for c in strong(alert, bar))
-        href, who, step = f"/readings/{alert['reading']}", "For PMs", ""
+def _report(team: str, rep: dict | None, status: str | None) -> str:
+    if rep is None:
+        said = ("No report yet. The run is running." if status in (None, "running")
+                else f"No report for this day. The run ended: {status}.")
+        body = f'<p class="empty">{escape(said)}</p>'
     else:
-        what = f'<div>{tag(alert["what_to_do"])} <b>{escape(alert["what_it_is"])}</b> · {pct(alert["confidence"])} sure</div>'
-        href, who = f"/ai/readings/{alert['reading']}", "For devs"
-        step = f'<p class="small">First step: {escape(alert["first_step"])}</p>'
-    return (f'<div class="card alert"><div class="who">{who}</div>{what}<div class="head">{escape(alert["line"])}</div>'
-            f'{step}<a href="{escape(href)}">Why →</a></div>')
+        headline = f'<p class="headline">{escape(rep["headline"])}</p>' if rep["headline"] else ""
+        stories = "".join(_story(team, s) for s in rep["stories"]) or '<p class="empty">Nothing to tell this day.</p>'
+        watching = ('<h4>Watching</h4><ul class="watching">' + "".join(
+            f'<li>{f"<b>{escape(w["title"])}</b>: " if w["title"] else ""}{escape(w["line"])}</li>' for w in rep["watching"])
+            + "</ul>") if rep["watching"] else ""
+        body = headline + stories + watching
+    return f'<article class="report {team}"><h2>{TEAM_NAMES[team]}</h2>{body}</article>'
 
 
-def _act_now(d: dict) -> str:
-    run, alerts = d["run"], d["alerts"]
-    body = ['<section class="act"><h2>Act now</h2>']
-    body += [_alert_card(reader, x, d["bar"]) for reader in TEAMS for x in alerts[reader]]
-    if run["alerts"] is None:
-        body.append(f'<p class="empty">No brief yet. The day\'s run is {escape(run["status"])}.</p>')
-    elif run["ai_alerts"] is None:
-        said = f"is {run['ai_status']}" if run["ai_status"] else "has not happened yet"
-        body.append(f'<p class="empty">The developers\' run {escape(said)}.</p>')
-    if not alerts["investment"] and not alerts["ai"] and run["alerts"] is not None:
-        body.append('<p class="empty">No alert. Nothing to act on this day.</p>')
-    body.append(f'<p class="small muted">An alert is a call at least {pct(d["bar"])} sure, with a big impact, that the'
-                " market has not priced yet; or for the developers, something worth adopting or trying now.</p></section>")
-    return "".join(body)
-
-
-def board_page(d: dict) -> str:
-    run, simulation = d["run"], d["simulation"]
-    arrows = [a(f"/day/{d['before']}", "‹") if d["before"] else "", f"<h1>{escape(day_name(run['at']))}</h1>",
-              a(f"/day/{d['after']}", "›") if d["after"] else ""]
-    body = []
-    if simulation:
-        body.append(f'<div class="crumbs">{a("/sims", "Simulations")} › '
-                    f'{a(f"/sim/{simulation['id']}", simulation["title"] or f"Simulation {simulation['id']}")}'
-                    " · as the system would have seen it that day</div>")
-    window = f"Each company's newest call from the last {d['days']} days."
-    body += [f'<div class="dayhead">{"".join(arrows)}</div>',
-             f'<p class="sub">The run of {run["at"]:%H:%M} UTC</p>', _act_now(d), '<div class="grid2">',
-             f'<section class="team inv"><h2>For PMs: Buy and sell</h2><p class="small muted">{window}</p>',
-             "<h3>Buy</h3>", _calls("buy", d["calls"]["buy"]), "<h3>Sell</h3>", _calls("sell", d["calls"]["sell"]),
-             "</section>",
-             f'<section class="team ai"><h2>For devs: Adopt and try</h2><p class="small muted">From the last {d["days"]} days.</p>',
-             f'<table class="calls">{"".join(_try_row(t) for t in d["tries"])}</table>' if d["tries"]
-             else '<p class="empty">Nothing to adopt or try.</p>', "</section></div>"]
-    return page(day_name(run["at"]), body, active="/sims" if simulation else "/", heading=False)
+def day_page(d: dict) -> str:
+    run, sim = d["run"], d["simulation"]
+    crumbs = (f'<div class="crumbs">{a("/sims", "Simulations")} · {a(f"/sim/{sim["id"]}", sim["title"] or f"Simulation {sim["id"]}")}'
+              "</div>") if sim else ""
+    before = a(f"/day/{d['before']}", "←") if d["before"] else ""
+    after = a(f"/day/{d['after']}", "→") if d["after"] else ""
+    head = f'<div class="dayhead">{before}<h1>{escape(day_name(run["at"]))}</h1>{after}</div>'
+    # The dev run follows the PM run, and never starts when that one did not finish.
+    dev_status = run["ai_status"] or ("running" if run["status"] in ("running", "finished") else run["status"])
+    reports = ('<div class="reports">' + _report("pm", d["reports"]["pm"], run["status"])
+               + _report("dev", d["reports"]["dev"], dev_status) + "</div>")
+    return page(day_name(run["at"]), [crumbs, head, reports], active="/sims" if sim else "/", heading=False)
 
 
 def empty_page() -> str:
-    return page("Today", ['<p class="empty">No live day yet. The day\'s run writes its first brief at its hour.</p>',
-                          f'<p>{a("/sims", "Run a simulation of past days →")}</p>'], active="/")
+    return page("Today", ['<p class="empty">No live day yet. The day\'s reports are written at 13:00 UTC.</p>',
+                          f"<p>{a('/sims', 'See the simulations of past days →')}</p>"], active="/")
 
 
-def _alert_chips(alerts: list[dict], reader: str, bar: float) -> str:
-    if reader == "investment":
-        return "".join(f'<div>{company(c)}</div>' for x in alerts for c in strong(x, bar))
-    return "".join(f'<div>{tag(x["what_to_do"])} {escape(x["what_it_is"])}</div>' for x in alerts)
+def _summary(headline, highlights) -> str:
+    lines = [f'<div class="hl">Highlight: {escape(h["line"])}</div>' for h in highlights]
+    return (f"<div>{escape(headline)}</div>" if headline else "") + "".join(lines) or '<span class="muted">No report</span>'
 
 
-def days_page(d: dict, bar: float) -> str:
-    record = " · ".join(f"{who}: {escape(app._precision_line(d['precision'][reader]))}"
-                        for reader, who in (("investment", "PMs"), ("ai", "Devs")))
-    body = [f'<p class="sub">Your marks on the alerts so far. {record}</p>']
-    if not d["days"]:
-        body.append('<p class="empty">No live day yet.</p>')
-    else:
-        body.append("<table><tr><th>Day</th><th>For PMs</th><th>For devs</th></tr>")
-        for r in d["days"]:
-            pms = _alert_chips(r["alerts"], "investment", bar) or '<span class="muted">No alert</span>'
-            devs = _alert_chips(r["ai_alerts"], "ai", bar) or '<span class="muted">No alert</span>'
-            calls = plural(r["calls"], "call")
-            body.append(f"<tr><td>{a(f'/day/{r['run']}', short_day(r['at']))}</td>"
-                        f'<td>{pms}<div class="small muted">{calls}</div></td>'
-                        f'<td>{devs}<div class="small muted">{r["tries"]} to adopt or try</div></td></tr>')
-        body.append("</table>")
+def day_cells(r: dict, live: bool = True) -> str:
+    """A day's two reports in a line each, and whether its highlights were mailed, or would be on a live day."""
+    said = "Its highlights were emailed" if live else "A live day like it emails its highlights"
+    mailed = f'<span title="{said}">✉</span>' if r["alerts"] or r["ai_alerts"] else ""
+    return (f"<td>{_summary(r['headline'], r['alerts'])}</td><td>{_summary(r['ai_headline'], r['ai_alerts'])}</td>"
+            f'<td class="mail">{mailed}</td>')
+
+
+def days_page(rows: list[dict]) -> str:
+    if not rows:
+        return page("Past days", ['<p class="empty">No live day yet.</p>'], active="/days")
+    body = ["<table><tr><th>Day</th><th>For PMs</th><th>For devs</th><th>Email</th></tr>"]
+    for r in rows:
+        body.append(f"<tr><td>{a(f'/day/{r['run']}', short_day(r['at']))}</td>{day_cells(r)}</tr>")
+    body.append("</table>")
     return page("Past days", body, active="/days")

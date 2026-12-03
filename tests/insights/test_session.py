@@ -121,7 +121,7 @@ def test_past_the_cap_on_calls_only_the_brief_is_answered(db, dsn):
 
     assert made_up.beta.sessions.results() == [("sevt_call1", False), ("sevt_call2", True), ("sevt_call3", False)]
     told = [e for e in made_up.beta.sessions.sent if e.get("custom_tool_use_id") == "sevt_call2"][0]
-    assert "write the brief" in told["content"][0]["text"]
+    assert "write the report" in told["content"][0]["text"]
 
 
 def test_a_second_run_of_the_same_time_in_the_same_scope_is_refused(db, dsn):

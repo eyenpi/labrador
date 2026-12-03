@@ -1,9 +1,9 @@
 """The server of the status page and the app, behind a password.
 
-It answers the reader's pages (/, /day/<run>, /days, /readings/<n>), the simulations (/sims, /sim/<n>), the
-records (/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and /sources) and
-the same data under /api/ as JSON, with one method, and only to a request that carries the password. The only
-writes are a reader's mark and a simulation asked for, each from a form of the site's own.
+It answers the reports of the days (/, /day/<run>, /days), the simulations (/sims, /sim/<n>), the records
+(/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and /sources) and the
+same data under /api/ as JSON, with one method, and only to a request that carries the password. The only
+write is a simulation asked for, from a form of the site's own.
 """
 
 import base64
@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador.web import app, board, cases, insights, simulations, story
+from labrador.web import app, board, cases, insights, simulations
 from labrador.web.status import status_page
 
 HTML = "text/html; charset=utf-8"
@@ -38,10 +38,6 @@ def _after_form(status: int, said: str, done: str, kind: str = TEXT) -> Answer:
 
 def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers) -> Answer | None:
     """The answer to a request for path that carries the password, or None when nothing is there."""
-    if path.startswith("/marks?"):
-        # A reader's mark on an alert, from the alert's own form.
-        status, said = app.mark(dsn, password, path.partition("?")[2].encode()[: settings.mark_body_bytes], headers)
-        return _after_form(status, said, "Marked.")
     if path.startswith("/sims/new?"):
         # A simulation asked from the form. The worker runs it; the page only stores it.
         status, said = simulations.start(dsn, settings, password, path.partition("?")[2][:2000], headers, now())
@@ -52,17 +48,14 @@ def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers
     if path == "/sims":
         return _html(simulations.listing_page(simulations.listing(dsn), password, settings))
     if (one := re.fullmatch(r"/sim/(\d{1,9})", path)) and (found := simulations.one(dsn, int(one[1]))):
-        return _html(simulations.one_page(found, password, settings.alert_probability))
+        return _html(simulations.one_page(found, password))
     if path == "/":
         newest = board.newest_live(dsn)
-        return _html(board.board_page(board.data(dsn, newest, settings)) if newest else board.empty_page())
-    if (shown := re.fullmatch(r"/day/(\d{1,9})", path)) and (found := board.data(dsn, int(shown[1]), settings)):
-        return _html(board.board_page(found))
+        return _html(board.day_page(board.data(dsn, newest)) if newest else board.empty_page())
+    if (shown := re.fullmatch(r"/day/(\d{1,9})", path)) and (found := board.data(dsn, int(shown[1]))):
+        return _html(board.day_page(found))
     if path == "/days":
-        return _html(board.days_page(board.days(dsn), settings.alert_probability))
-    if (shown := re.fullmatch(r"/(ai/)?readings/(\d{1,9})", path)) and (
-            found := (story.ai if shown[1] else story.investment)(dsn, int(shown[2]), password)):
-        return _html(found)
+        return _html(board.days_page(board.days(dsn)))
     if path == "/status":
         return _html(status_page(dsn, settings, commit, now()))
     if found := app.answer(dsn, path, password):

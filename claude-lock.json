@@ -12,10 +12,10 @@
     "./agents/lead.md": {
       "kind": "agent",
       "id": "agent_01RTKYiMTQsMg2BepsKqEmJi",
-      "version": "4",
-      "hash": "e264ef389bec52445d1922f62842ddc9",
-      "remote_hash": "ad9fca9216cf7a6d3cb5d6c15b371f4e",
-      "stamp": "4"
+      "version": "5",
+      "hash": "92bc73d2f936b4367ee7a66e1012b6c3",
+      "remote_hash": "46e8ba9c9048b455eae102ca2ff37a4a",
+      "stamp": "5"
     },
     "./environments/run.yaml": {
       "kind": "environment",

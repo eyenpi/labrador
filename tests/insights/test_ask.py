@@ -45,7 +45,7 @@ def test_a_reading_asked_of_a_past_run_has_its_quotes_checked_and_is_never_writt
 
 @pytest.mark.parametrize("tool, given", [
     ("thread", {"action": "open", "title": "A hire", "summary": "s", "items": [{"item": 0, "why": "w"}], "reason": "r"}),
-    ("write_brief", {"alerts": [], "moved": [], "closed": [], "instructions": [], "could_not": "Nothing."}),
+    ("write_brief", {"headline": "A quiet day.", "stories": [], "watching": [], "instructions": [], "could_not": "Nothing."}),
 ])
 def test_a_past_run_refuses_the_tools_that_only_write(db, dsn, tool, given):
     post = item(db, "https://lab.example/post", published=T - HOUR)

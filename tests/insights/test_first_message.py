@@ -92,7 +92,7 @@ def test_what_the_run_before_could_not_do_is_in_the_next_days_first_message(db, 
     scope = simulation(dsn)
     for at, could_not in ((T - 2 * DAY, "Nothing."), (T - DAY, "Thread 82 got no reading: the run's calls ran out.")):
         with sim_run(dsn, at=at, simulation_id=scope) as before:
-            answer(before, "lead", "write_brief", {"alerts": [], "moved": [], "closed": [], "instructions": [],
+            answer(before, "lead", "write_brief", {"headline": "A quiet day.", "stories": [], "watching": [], "instructions": [],
                                                    "could_not": could_not})
     with sim_run(dsn, at=T, simulation_id=scope) as run:
         message = day.first_message(run)

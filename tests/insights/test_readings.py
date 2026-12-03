@@ -1,4 +1,4 @@
-"""A thread's reading, and the day's brief. Every fact in a reading has a quote that code finds in a
+"""A thread's reading, and the day's report. Every fact in a reading has a quote that code finds in a
 source the run could see, and code, not the agent, says which companies are holdings."""
 
 import json
@@ -159,25 +159,3 @@ def test_a_thread_has_one_reading_a_run(db, dsn):
     assert again.is_error and "already" in again.text
 
 
-def test_the_brief_is_written_once_by_the_lead_and_names_this_runs_readings(db, dsn):
-    post = setup(db)
-    with sim_run(dsn) as run:
-        thread_id = open_thread(run, post)
-        written = json.loads(answer(run, "lead", "write_reading", reading(
-            thread_id, post, claim({"item": post}, "who joins us from Data Store Inc"))).text)
-        brief = {
-            "alerts": [{"reading": written["reading"], "line": "Data Store Inc lost its chief executive."}],
-            "moved": [{"thread": thread_id, "line": "A hire."}], "closed": [],
-            "instructions": [], "could_not": "Nothing.",
-        }
-        by_analyst = answer(run, "analyst", "write_brief", brief)
-        wrong = answer(run, "lead", "write_brief", brief | {"alerts": [{"reading": 999, "line": "x"}]})
-        first = answer(run, "lead", "write_brief", brief)
-        second = answer(run, "lead", "write_brief", brief)
-
-    assert by_analyst.is_error and wrong.is_error and "reading 999" in wrong.text
-    assert not first.is_error, first.text
-    assert second.is_error and "already" in second.text
-    stored = db.execute("SELECT alerts, could_not FROM brief").fetchall()
-    assert [(r["alerts"], r["could_not"]) for r in stored] == [
-        ([{"reading": written["reading"], "line": "Data Store Inc lost its chief executive."}], "Nothing.")]

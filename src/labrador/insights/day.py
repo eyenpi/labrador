@@ -209,8 +209,8 @@ def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings,
 
 
 # What the program says to the lead, besides the first message.
-REMINDER = "The run is not finished: write the day's brief with write_brief, with what you have."
-AT_CAP = ("This run has used its {cap} tool calls. Stop here: write the brief now with write_brief, with what you"
+REMINDER = "The run is not finished: write the day's report with write_brief, with what you have."
+AT_CAP = ("This run has used its {cap} tool calls. Stop here: write the report now with write_brief, with what you"
           " have, and say in it what you could not do.")
 # Errors of the connection to the session. The stream is opened again and the history read.
 DROPS = (anthropic.APIConnectionError, anthropic.APITimeoutError, anthropic.InternalServerError)
