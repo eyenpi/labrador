@@ -6,12 +6,21 @@ people and organisations it names, in lower case. An article is kept when it nam
 company a case names. A company we follow or a holding of the fund is named beside those, and keeps no article alone.
 An article is about them, never by them."""
 
+import collections
 import csv
 import html
 import io
+import random
 import re
+import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
+
+import psycopg
+from psycopg.rows import tuple_row
+
+from labrador.core.clock import Clock
+from labrador.fetch.http import Fetcher
 
 INDEX = "https://data.gdeltproject.org/gdeltv2/{:%Y%m%d%H%M%S}.gkg.csv.zip"
 # Words that a company's name carries in one place and not in another, such as Inc and Class A.
@@ -66,7 +75,6 @@ def watchlist_of(names: list[tuple[str, str]]) -> dict[str, tuple[str, str]]:
 def watchlist(conn) -> dict[str, tuple[str, str]]:
     """From the register, the holdings and the cases: labs and evaluators, people, companies we follow, the fund's
     holdings, and each company a case must or must not name, the words before its first comma."""
-    from psycopg.rows import tuple_row
     rows_of = conn.cursor(row_factory=tuple_row).execute
     names = [("lab" if r[1] != "company" else "company", r[0])
              for r in rows_of("SELECT name, kind FROM org WHERE kind <> 'press'")]
@@ -101,9 +109,6 @@ def kept(row: dict, watch: dict[str, tuple[str, str]]) -> list[tuple[str, str]]:
 def measure(day: date, read, watch: dict[str, tuple[str, str]], sample: int = 20) -> dict:
     """Read a day of the index and count what the keep rule keeps and why. read(address) gives a file's bytes. It
     stores nothing. Returns the counts, the time and bytes it took, and a sample of kept rows."""
-    import collections
-    import random
-    import time
     started = time.monotonic()
     counts = {"files": 0, "failed": [], "bytes": 0, "rows": 0, "kept": 0}
     reasons, names, outlets, kept_rows = collections.Counter(), collections.Counter(), collections.Counter(), []
@@ -133,3 +138,13 @@ def measure(day: date, read, watch: dict[str, tuple[str, str]], sample: int = 20
                "sample": random.Random(day.toordinal()).sample(kept_rows, min(sample, len(kept_rows)))}
     counts["seconds"] = round(time.monotonic() - started, 1)
     return counts
+
+
+def measure_index(dsn: str, settings, day: date) -> dict:
+    """measure for a day of the index as GDELT serves it, under the request rules, with the watchlist we hold now."""
+    fetcher = Fetcher(settings, Clock())
+    with psycopg.connect(dsn) as conn:
+        watch = watchlist(conn)
+    found = measure(day, lambda address: fetcher.get(address, hosts={"data.gdeltproject.org"}, zipped=True).body, watch)
+    found["watchlist"] = len(watch)
+    return found

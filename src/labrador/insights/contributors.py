@@ -215,6 +215,23 @@ def run(dsn: str, at: datetime, settings: Settings, batches, *, model: str | Non
     return run_id
 
 
+def summary(dsn: str, run_id: int) -> str:
+    """A run in one line: its owners and contributions, the contributions refused for their quotes, and its cost."""
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT cost, refused, (SELECT count(*) FROM contribution WHERE run_id = r.id) AS contributions,"
+            " (SELECT count(*) FROM contributor WHERE run_id = r.id) AS owners FROM contributor_run r WHERE id = %s",
+            (run_id,)).fetchone()
+    return (f"run {run_id}: {row['owners']} owners, {row['contributions']} contributions,"
+            f" {row['refused']} refused for their quotes, ${row['cost']}")
+
+
+def window_end(dsn: str, run_id: int) -> datetime:
+    """When a run's window ends."""
+    with psycopg.connect(dsn) as conn:
+        return conn.execute("SELECT at FROM contributor_run WHERE id = %s", (run_id,)).fetchone()[0]
+
+
 def proxy(dsn: str, run_id: int, until: datetime) -> list[dict]:
     """The check that is not among the score's inputs: for each contribution, how many other owners we follow named
     it in an item dated after the run's window and up to until. A name matches as a phrase, ignoring case."""
