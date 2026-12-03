@@ -7,12 +7,11 @@ import json
 
 import pytest
 
-from labrador.insights import day
 from labrador.core.settings import Settings
+from labrador.insights import day
 from tests.made_up.day import HOUR, T, item, sim_run
-from tests.made_up.session import call, client, idle
 from tests.made_up.readings import LEANING, claim, open_thread, reading, setup
-from tests.made_up.session import AGENTS, NoWait
+from tests.made_up.session import AGENTS, NoWait, call, client, idle
 def stored(db):
     return db.execute("SELECT (SELECT count(*) FROM agent_call) AS calls, (SELECT count(*) FROM reading) AS readings,"
                       " (SELECT count(*) FROM thread_state) AS states").fetchone()

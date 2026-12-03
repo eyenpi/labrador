@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
+from labrador.core.keys import web_key
 from labrador.fetch.article import Listed
 from labrador.fetch.http import Page
-from labrador.core.keys import web_key
 from labrador.fetch.poll import NothingFound, Poll
 
 

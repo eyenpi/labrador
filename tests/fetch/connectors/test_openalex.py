@@ -4,8 +4,8 @@ from datetime import datetime
 
 import httpx
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
 from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_channel, count, keys, one, polls
 
 LAB = "I4200000001"

@@ -9,8 +9,8 @@ not read.
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-from labrador.fetch.article import Listed
 from labrador.core.keys import web_key
+from labrador.fetch.article import Listed
 from labrador.fetch.poll import NothingFound, Poll
 
 

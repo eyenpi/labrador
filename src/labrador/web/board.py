@@ -6,8 +6,8 @@ The past days list each live day with its alerts."""
 from datetime import timedelta
 from html import escape
 
-from labrador.web import app
 from labrador.core import db
+from labrador.web import app
 from labrador.web.ui import IMPACT, a, day_name, page, pct, plural, short_day, tag
 
 # Biggest impact first, among calls as sure.

@@ -7,21 +7,19 @@ import json
 import math
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
-
-from concurrent.futures import ThreadPoolExecutor
-
 from typesafe_sdk import Noul, NoulCriteria
 
 from labrador.filter import jev
-from labrador.insights import views
 from labrador.filter.decide import seen_by_jev
 from labrador.filter.questions import Questions
+from labrador.insights import views
 from labrador.insights.sec import NEW_YORK, Sec, SecFailed, document_text, filing_at
 
 

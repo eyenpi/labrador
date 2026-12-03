@@ -5,9 +5,9 @@ alert's story carries the form that marks it."""
 import re
 from html import escape
 
+from labrador.core import db
 from labrador.web import app
 from labrador.web.board import call_row
-from labrador.core import db
 from labrador.web.insights import reading as investment_reading
 from labrador.web.ui import a, day_name, page, pct, tag
 

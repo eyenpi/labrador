@@ -9,18 +9,18 @@ import json
 import random
 from collections import defaultdict
 from dataclasses import asdict
-from statistics import NormalDist
 from decimal import Decimal
 from pathlib import Path
+from statistics import NormalDist
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from labrador.filter.decide import PRERELEASE, Decision, Versions, connector_of, decide, repeat_of, seen_by_jev
-from labrador.filter.run import carried
 from labrador.core.keys import forms, item_key
+from labrador.filter.decide import PRERELEASE, Decision, Versions, connector_of, decide, repeat_of, seen_by_jev
 from labrador.filter.questions import NAMES, load
+from labrador.filter.run import carried
 
 PROMPT = Path(__file__).with_name("labeller.md")
 # The version of the labeller's instructions, kept in each label. A test ties it to the file's text.

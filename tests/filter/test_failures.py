@@ -6,8 +6,8 @@ import httpx2
 
 from labrador.core.settings import Settings
 from tests.made_up import NOON, Clock, add_channel, count
-from tests.made_up.jev import KEPT, Jev, busy, down, good, refused, slow, too_long
 from tests.made_up.filter import add_item, go, results
+from tests.made_up.jev import KEPT, Jev, busy, down, good, refused, slow, too_long
 QUICK = Settings(jev_retry_seconds=0)
 
 

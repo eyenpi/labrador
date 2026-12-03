@@ -13,9 +13,9 @@ from datetime import date, datetime, timedelta
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador.insights import ai, day
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
+from labrador.insights import ai, day
 
 logger = logging.getLogger(__name__)
 

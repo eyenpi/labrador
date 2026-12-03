@@ -9,8 +9,8 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 
-from labrador.insights import simulations
 from labrador.core.settings import Settings
+from labrador.insights import simulations
 from labrador.web.server import make_server
 from tests.made_up.session import AGENTS, AI_AGENTS, NoWait
 from tests.made_up.simulations import NOW, ON, days_of

@@ -4,11 +4,10 @@ A day that fails is removed with what it wrote, and the simulation goes on from 
 from datetime import date, timedelta
 from decimal import Decimal
 
-from labrador.insights import day
 from labrador.core.settings import Settings
+from labrador.insights import day
 from tests.made_up.day import HOUR, T, item
-from tests.made_up.session import call, client, idle
-from tests.made_up.session import AGENTS, BRIEF, NoWait
+from tests.made_up.session import AGENTS, BRIEF, NoWait, call, client, idle
 def opens(n, post):
     return call(n, "thread", {"action": "open", "title": "A launch", "summary": "s",
                               "items": [{"item": post, "why": "w"}], "reason": "r"})

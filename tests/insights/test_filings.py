@@ -4,8 +4,8 @@ read on 1 and 2 December 2026: the full-text search's JSON, a filing's SGML head
 
 import json
 
-from labrador.insights.sec import Sec
 from labrador.core.settings import Settings
+from labrador.insights.sec import Sec
 from labrador.insights.tools import answer
 from tests.made_up import Clock, Net
 from tests.made_up.day import HOUR, T, item, sim_run

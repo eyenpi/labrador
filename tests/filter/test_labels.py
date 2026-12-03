@@ -6,13 +6,13 @@ from datetime import timedelta
 from anthropic.types.messages import MessageBatchIndividualResponse
 from psycopg.types.json import Jsonb
 
-from labrador.filter import labels
-from labrador.filter.run import run
-from labrador.filter.questions import NAMES
 from labrador.core.settings import Settings
+from labrador.filter import labels
+from labrador.filter.questions import NAMES
+from labrador.filter.run import run
 from tests.made_up import NOON, Clock, add_case, add_channel, count
-from tests.made_up.jev import KEPT, OFF_TOPIC, ROUTINE, Jev
 from tests.made_up.filter import add_item
+from tests.made_up.jev import KEPT, OFF_TOPIC, ROUTINE, Jev
 QUICK = Settings(jev_retry_seconds=0)
 
 

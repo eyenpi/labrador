@@ -3,8 +3,8 @@ A run that did not finish is run again at the next hour."""
 
 from datetime import datetime, timedelta, timezone
 
-from labrador.insights import day
 from labrador.core.settings import Settings
+from labrador.insights import day
 
 HOUR = timedelta(hours=1)
 NOON = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)

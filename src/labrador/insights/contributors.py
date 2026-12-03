@@ -18,9 +18,9 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador.insights import day, views
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
+from labrador.insights import day, views
 from labrador.insights.tools import uniform
 
 PROMPT = Path(__file__).with_name("contributors.md")

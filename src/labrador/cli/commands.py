@@ -14,14 +14,12 @@ import anthropic
 
 from labrador.core import db, settings
 from labrador.core.clock import Clock
-from labrador.fetch import deletions, evaluate, press
-from labrador.fetch import run as fetch_run
-from labrador.filter import labels
-from labrador.filter import run as filter_run
+from labrador.core.text import plain
+from labrador.fetch import deletions, evaluate, press, run as fetch_run
+from labrador.filter import labels, run as filter_run
 from labrador.insights import ai, contributors, day, simulations
 from labrador.ops import mail, marks
 from labrador.ops.check import wrong
-from labrador.core.text import plain
 from labrador.ops.status import report
 from labrador.ops.timer import calendar
 from labrador.register import edit as register

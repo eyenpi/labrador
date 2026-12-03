@@ -7,8 +7,8 @@ from itertools import count as numbers
 
 import pytest
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
 from tests.made_up import NOON, UTC, Clock, Net, add_channel, count, one, polls
 
 API = "https://api.github.com"

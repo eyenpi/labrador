@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from labrador.insights import day
 from labrador.cli import main
 from labrador.core.settings import Settings
+from labrador.insights import day
 from tests.made_up.day import HOUR, T, item, rows, sim_run
 from tests.made_up.readings import claim, open_thread, reading, setup
 ITEMS = {"sql": "SELECT id FROM item ORDER BY id"}

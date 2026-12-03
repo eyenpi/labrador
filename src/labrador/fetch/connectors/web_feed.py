@@ -7,8 +7,8 @@ from urllib.parse import urljoin
 
 import feedparser
 
-from labrador.fetch.article import Listed, as_written, stated
 from labrador.core.keys import web_key
+from labrador.fetch.article import Listed, as_written, stated
 from labrador.fetch.poll import NothingFound, Poll
 
 

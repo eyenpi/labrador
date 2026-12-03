@@ -3,8 +3,8 @@ from decimal import Decimal
 
 import psycopg
 
-from labrador.filter.run import run
 from labrador.core.settings import Settings
+from labrador.filter.run import run
 from tests.made_up import NOON, Clock, add_channel, count
 from tests.made_up.filter import add_item, add_post, go, results
 from tests.made_up.jev import KEPT, OFF_TOPIC, QUICK, ROUTINE, Jev

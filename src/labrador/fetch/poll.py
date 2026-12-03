@@ -6,8 +6,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Callable
 
-from labrador.fetch.http import Page
 from labrador.core.settings import Settings
+from labrador.fetch.http import Page
 
 
 @dataclass

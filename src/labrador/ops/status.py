@@ -6,12 +6,12 @@ The status command prints it as text, and web/status.py shows the same list as a
 from dataclasses import dataclass
 from datetime import timedelta
 
+from labrador.core import db
+from labrador.core.problems import PLACES
+from labrador.core.text import plain, plural, when
 from labrador.filter import run as filter_run
 from labrador.filter.decide import connector_of
 from labrador.filter.questions import load
-from labrador.core.problems import PLACES
-from labrador.core import db
-from labrador.core.text import plain, plural, when
 
 
 @dataclass

@@ -12,11 +12,10 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import parse_qs
 
-from labrador.web.ui import from_this_site
-from labrador.web.insights import TITLE, as_json, thread as investment_thread, thread_page
 from labrador.core import db
 from labrador.core.text import when
-from labrador.web.ui import a, page, signed, source_link, spent
+from labrador.web.insights import TITLE, as_json, thread as investment_thread, thread_page
+from labrador.web.ui import a, from_this_site, page, signed, source_link, spent
 
 MARKS = ("useful", "not useful", "late", "repeat")
 READERS = {"investment": ("the investment team", "reading", "/readings/"), "ai": ("the AI team", "ai_reading", "/ai/readings/")}

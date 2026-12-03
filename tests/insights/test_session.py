@@ -5,11 +5,10 @@ from decimal import Decimal
 
 import pytest
 
-from labrador.insights import day
 from labrador.core.settings import Settings
-from tests.made_up.session import AGENTS, BRIEF, NoWait
+from labrador.insights import day
 from tests.made_up.day import HOUR, T, item, simulation
-from tests.made_up.session import Dropped, call, client, idle, thread_created
+from tests.made_up.session import AGENTS, BRIEF, Dropped, NoWait, call, client, idle, thread_created
 
 
 

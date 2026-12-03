@@ -13,13 +13,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from labrador.core import problems
-from labrador.fetch.cases import TIMED, WAITING, Window, not_stored_yet, pairs, period_pairs, why_not_read, window_of
 from labrador.core.clock import Clock, utc_day, waited
+from labrador.fetch.cases import TIMED, WAITING, Window, not_stored_yet, pairs, period_pairs, why_not_read, window_of
 from labrador.fetch.connectors import CONNECTORS
 from labrador.fetch.connectors.x import handle_and_id, id_time
 from labrador.fetch.http import FetchError, Fetcher, HostLeft, KeyRefused, Skipped, public
-from labrador.fetch.press import watchlist as press_names
 from labrador.fetch.poll import NothingFound, OutOfMoney, Poll, Purse, Result, usd
+from labrador.fetch.press import watchlist as press_names
 
 
 log = logging.getLogger("labrador")

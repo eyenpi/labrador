@@ -9,8 +9,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from labrador.core.settings import Settings
-from labrador.ops.status import OPEN_PROBLEMS, problem_lines
 from labrador.core.text import when
+from labrador.ops.status import OPEN_PROBLEMS, problem_lines
 
 # A run with an alert in either team's brief, with both briefs' alerts.
 BRIEF = ("SELECT r.id, r.at, r.simulation_id, coalesce(b.alerts, '[]') AS alerts, coalesce(a.alerts, '[]') AS ai_alerts"

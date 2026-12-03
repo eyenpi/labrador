@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from labrador.register.edit import pause, resume
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
+from labrador.register.edit import pause, resume
 from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, UTC, Clock, Net, add_case, add_channel, add_web_channel, count, lab, one, post
 
 

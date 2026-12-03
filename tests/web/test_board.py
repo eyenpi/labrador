@@ -6,10 +6,9 @@ import json
 import re
 
 from labrador.insights.tools import answer
-from tests.made_up.day import HOUR, T, item, live_run, sim_run
 from tests.made_up.ai_readings import ai_alert, simulation_of
-from tests.made_up.readings import day_with_an_alert
-from tests.made_up.readings import LEANING, POST, claim, reading
+from tests.made_up.day import HOUR, T, item, live_run, sim_run
+from tests.made_up.readings import LEANING, POST, claim, day_with_an_alert, reading
 DAY = 24 * HOUR
 QUOTE = "who joins us from Data Store Inc"
 

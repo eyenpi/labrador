@@ -8,12 +8,11 @@ from datetime import date, timedelta
 from html import escape
 from urllib.parse import parse_qs
 
-from labrador.web import app
-from labrador.insights import simulations
-from labrador.web.board import IS_CALL, _alert_chips
 from labrador.core import db
-from labrador.web.ui import a, badge, day_name, from_this_site, page, plural, short_day
-from labrador.web.ui import signed
+from labrador.insights import simulations
+from labrador.web import app
+from labrador.web.board import IS_CALL, _alert_chips
+from labrador.web.ui import a, badge, day_name, from_this_site, page, plural, short_day, signed
 
 # How often a simulation's page looks again by itself while its days run, in seconds.
 REFRESH = 20

@@ -3,8 +3,8 @@ threads, and each fund's positions in its newest document public by T."""
 
 from datetime import timedelta
 
-from labrador.insights import day
 from labrador.core.settings import Settings
+from labrador.insights import day
 from labrador.insights.tools import answer
 from tests.made_up.day import HOUR, T, item, simulation
 

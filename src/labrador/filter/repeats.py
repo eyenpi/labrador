@@ -21,8 +21,8 @@ import bisect
 import re
 from datetime import timedelta
 
-from labrador.fetch.connectors.x import POST_KEY, handle_and_id
 from labrador.core.keys import forms, item_key
+from labrador.fetch.connectors.x import POST_KEY, handle_and_id
 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 

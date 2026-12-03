@@ -2,11 +2,10 @@
 
 from datetime import timedelta
 
-
-from labrador.insights import day
+from labrador.core import db
 from labrador.filter import run as filter_run
 from labrador.filter.questions import load
-from labrador.core import db
+from labrador.insights import day
 
 
 def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:

@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from labrador.filter.decide import decide, seen_by_jev
 from labrador.core.settings import Settings
+from labrador.filter.decide import decide, seen_by_jev
 
 # Every answer low: on topic is the one sign that must be high for anything to get past rule 1.
 QUIET = {

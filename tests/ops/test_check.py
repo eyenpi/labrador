@@ -2,8 +2,8 @@
 
 from datetime import timedelta
 
-from labrador.ops.check import wrong
 from labrador.core.settings import Settings
+from labrador.ops.check import wrong
 from tests.made_up import NOON, Clock, add_channel, add_web_channel
 
 COMMIT = "3f2c1ab"

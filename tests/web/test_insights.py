@@ -4,8 +4,8 @@ claim quotes, behind the same password. The same data is JSON under /api/."""
 from datetime import timedelta
 
 from labrador.insights.tools import answer
-from tests.made_up.readings import QUOTE, day_with_an_alert
 from tests.made_up.day import HOUR, T, item, sim_run
+from tests.made_up.readings import QUOTE, day_with_an_alert
 def test_the_runs_link_to_their_briefs_and_a_brief_links_its_alert_to_its_reading(db, dsn, page):
     run_id, thread_id, reading_id, _, _ = day_with_an_alert(db, dsn)
 

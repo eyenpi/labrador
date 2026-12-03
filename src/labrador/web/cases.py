@@ -9,9 +9,9 @@ from html import escape
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador.core.text import plain, plural, when
 from labrador.fetch.cases import DONE
 from labrador.fetch.evaluate import case_views
-from labrador.core.text import plain, plural, when
 from labrador.web.ui import page
 
 # How much of a text the page shows: of an event's item, and of every other item in the window.

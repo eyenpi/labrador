@@ -3,15 +3,15 @@
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
+from zoneinfo import ZoneInfo
 
 import trafilatura
 
 from labrador.core.clock import waited
+from labrador.core.settings import Settings
 from labrador.fetch.http import Failed, HostLeft, Skipped
 from labrador.fetch.poll import Found, Poll, Result
-from labrador.core.settings import Settings
 
 # The zones of the setting day_zones, by default, for a reader that is given no settings.
 DAY_ZONES = tuple(Settings.model_fields["day_zones"].default)

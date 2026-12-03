@@ -6,11 +6,9 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from labrador.insights import day, simulations
 from labrador.core.settings import Settings
-from tests.made_up.session import client, idle
-from tests.made_up.session import AI_AGENTS, NoWait
-from tests.made_up.session import AGENTS
+from labrador.insights import day, simulations
+from tests.made_up.session import AGENTS, AI_AGENTS, NoWait, client, idle
 from tests.made_up.simulations import NOW, ON, days_of
 def test_a_simulation_asked_from_the_page_is_stored_with_its_title_and_period_and_waits_for_the_worker(db, dsn):
     asked = simulations.ask(dsn, "Case 2: MongoDB's CEO", date(2026, 9, 27), date(2026, 9, 29), NOW, ON)

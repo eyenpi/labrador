@@ -12,9 +12,9 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from labrador.insights import day, views
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
+from labrador.insights import day, views
 
 # The agent's name, as its file gives it. The tools know the AI team's agent by it.
 AGENT = "ai-team"

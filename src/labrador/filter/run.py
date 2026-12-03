@@ -15,7 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from labrador.core import problems
+from labrador.core import db, problems
 from labrador.core.clock import Clock, utc_day
 from labrador.core.keys import forms, item_key
 from labrador.fetch.cases import TIMED, item_time, window_of
@@ -25,7 +25,6 @@ from labrador.filter.decide import (
 from labrador.filter.jev import Busy, Down, Failed, Jev, KeyRefused
 from labrador.filter.questions import load
 from labrador.filter.repeats import first_items
-from labrador.core import db
 
 log = logging.getLogger(__name__)
 

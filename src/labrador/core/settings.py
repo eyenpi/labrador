@@ -8,7 +8,6 @@ import tomllib
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
-
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator

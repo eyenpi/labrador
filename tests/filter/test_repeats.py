@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
-from labrador.filter.repeats import first_items
 from labrador.core.settings import Settings
+from labrador.filter.repeats import first_items
 
 DAY0 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
 WORDS = [f"w{n}" for n in range(40)]

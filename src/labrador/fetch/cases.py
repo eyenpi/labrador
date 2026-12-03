@@ -8,9 +8,9 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import takewhile
 
-from labrador.fetch.article import DAY_ZONES, as_read, as_written, stated
 from labrador.core.clock import waited
 from labrador.core.keys import forms, item_key
+from labrador.fetch.article import DAY_ZONES, as_read, as_written, stated
 
 # What item_time reads of a stored item, for one item or for many.
 TIMED = (

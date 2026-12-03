@@ -4,8 +4,8 @@ opened without a session."""
 import json
 from datetime import date, datetime, timedelta, timezone
 
-from labrador.insights import day
 from labrador.core.settings import Settings
+from labrador.insights import day
 
 UTC = timezone.utc
 # A simulated day's time: 28 September 2026 at the run's hour.

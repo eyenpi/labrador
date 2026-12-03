@@ -8,16 +8,15 @@ from urllib.parse import urlsplit
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador.core.clock import Clock
+from labrador.core.keys import forms, item_key
+from labrador.core.text import plain, plural, when
 from labrador.fetch.article import as_read
 from labrador.fetch.cases import DONE, TIMED, Pair, Window, given_by, item_time, pairs, period_pairs, window_of
-from labrador.core.clock import Clock
 from labrador.fetch.connectors import web, web_feed
 from labrador.fetch.connectors.x import POST_KEY
 from labrador.fetch.http import FetchError, Fetcher
-from labrador.core.keys import forms, item_key
 from labrador.fetch.poll import NothingFound, Poll
-from labrador.core.text import plain
-from labrador.core.text import plural, when
 
 # The hosts of the addresses that a connector's items have. A channel of these connectors
 # is a name at its source, and not an address.

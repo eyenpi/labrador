@@ -18,10 +18,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from labrador.core import problems
-from labrador.insights import tools, views
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
 from labrador.core.text import when
+from labrador.insights import tools, views
 
 LOCK = 3_060_611
 # The ids ant apply gave the agents and the environment, committed with the code.

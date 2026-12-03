@@ -4,8 +4,8 @@ from datetime import datetime
 
 import pytest
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
 from tests.made_up import NOON, ONE_TRY, UTC, Clock, Net, add_web_channel, article, keys, one, polls
 
 # A page's own published date, as a page states it.

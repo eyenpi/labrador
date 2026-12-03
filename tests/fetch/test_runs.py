@@ -4,8 +4,8 @@ import threading
 from datetime import timedelta
 
 from labrador.cli import main
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
 from tests.made_up import FEED, NOON, Clock, Net, add_web_channel, count, lab, one, post
 
 

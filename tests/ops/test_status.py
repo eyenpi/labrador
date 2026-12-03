@@ -2,8 +2,8 @@
 
 from datetime import datetime, timedelta
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
+from labrador.fetch.run import run
 from labrador.ops.status import report
 from tests.made_up import FEED, NOON, UTC, Clock, Net, add_case, add_channel, add_web_channel, lab, post
 

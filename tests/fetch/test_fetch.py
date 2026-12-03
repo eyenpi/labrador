@@ -1,26 +1,10 @@
 from datetime import datetime
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings, load
-from tests.made_up import ROOT
+from labrador.fetch.run import run
 from tests.made_up import (
-    FEED,
-    NOON,
-    PARAGRAPHS,
-    POST,
-    UTC,
-    Clock,
-    Net,
-    add_web_channel,
-    article,
-    atom,
-    atom_entry,
-    count,
-    entry,
-    lab,
-    one,
-    post,
-    rss,
+    FEED, NOON, PARAGRAPHS, POST, ROOT, UTC, Clock, Net, add_web_channel, article, atom, atom_entry, count, entry, lab,
+    one, post, rss,
 )
 
 def test_a_feed_and_its_article_become_one_item(db, dsn):

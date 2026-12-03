@@ -4,8 +4,8 @@ from datetime import datetime, timedelta
 
 from labrador.filter.run import on_case, run
 from tests.made_up import UTC, Clock, add_case, add_channel, count
-from tests.made_up.jev import KEPT, OFF_TOPIC, QUICK, Jev
 from tests.made_up.filter import add_item, results
+from tests.made_up.jev import KEPT, OFF_TOPIC, QUICK, Jev
 START, END = datetime(2026, 11, 9, tzinfo=UTC), datetime(2026, 11, 16, 14, 30, tzinfo=UTC)
 WORDS = " ".join(f"word{n}" for n in range(40))
 

@@ -4,10 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
+from labrador.core.settings import ReadEvery, Settings
 from labrador.fetch.evaluate import report
 from labrador.fetch.run import run
 from labrador.register.seed import cases, known, seed
-from labrador.core.settings import ReadEvery, Settings
 from tests.made_up import FEED, HOURLY, NOON, ONE_TRY, Clock, Net, add_channel, add_web_channel, count, entry, lab, post, rss
 
 

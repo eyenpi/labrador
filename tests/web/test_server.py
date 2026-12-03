@@ -7,11 +7,10 @@ from datetime import datetime
 
 import pytest
 
-from labrador.fetch.run import run
 from labrador.core.settings import Settings
-from tests.made_up import PASSWORD
+from labrador.fetch.run import run
 from labrador.web.server import make_server
-from tests.made_up import FEED, NOON, POST, UTC, Clock, Net, add_case, add_web_channel, lab, post
+from tests.made_up import FEED, NOON, PASSWORD, POST, UTC, Clock, Net, add_case, add_web_channel, lab, post
 
 
 

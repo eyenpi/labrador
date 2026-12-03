@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 from anthropic.types.messages import MessageBatchIndividualResponse
 
-from labrador.insights import contributors
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
+from labrador.insights import contributors
 from tests.made_up.day import item
 
 UTC = timezone.utc

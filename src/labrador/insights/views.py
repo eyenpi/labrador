@@ -17,8 +17,8 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
-from labrador.fetch.cases import TIMED, given_by, item_time
 from labrador.core.keys import forms, item_key
+from labrador.fetch.cases import TIMED, given_by, item_time
 
 ROLE = "labrador_agent"
 PREFIX = "run_"

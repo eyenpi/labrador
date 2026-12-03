@@ -9,11 +9,11 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from labrador.core.settings import Settings
 from labrador.fetch.cases import pairs, period_pairs
 from labrador.fetch.connectors import x
 from labrador.fetch.evaluate import report
 from labrador.fetch.run import CantPoll, run, x_money
-from labrador.core.settings import Settings
 from tests.made_up import NOON, UTC, Clock, Net, add_case, add_channel, count, keys, one, polls
 
 API = "https://api.x.com/2"

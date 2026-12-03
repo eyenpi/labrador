@@ -9,10 +9,10 @@ item's record keeps as the date its listing gave."""
 import dataclasses
 from datetime import datetime, timedelta, timezone
 
+from labrador.core.keys import web_key
 from labrador.fetch import press
 from labrador.fetch.article import Listed, read_articles
 from labrador.fetch.http import Failed, HostLeft, Skipped
-from labrador.core.keys import web_key
 from labrador.fetch.poll import Poll, Result
 
 HOSTS = ("data.gdeltproject.org",)
