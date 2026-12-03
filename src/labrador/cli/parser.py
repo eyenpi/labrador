@@ -123,6 +123,12 @@ def _insights(commands):
     teaming.add_argument("--simulation", type=int, help="each finished day of this simulation, in order, not done yet")
     teaming.add_argument("--timer", action="store_true", help="started by the timer: after today's live run, when due")
     teaming.add_argument("--alerts", action="store_true", help="print every AI team alert as a CSV for a person to judge")
+    watching = commands.add_parser(
+        "register-agent", help="the register agent's session on a finished run of the day, or on each finished day of"
+                               " a simulation: it proposes changes to the register, which a person accepts or refuses")
+    watching.add_argument("run", nargs="?", type=int, help="the run's number")
+    watching.add_argument("--simulation", type=int, help="each finished day of this simulation, in order, not done yet")
+    watching.add_argument("--timer", action="store_true", help="started by the timer: after today's live run, when due")
     scoring = commands.add_parser(
         "contributors", help="each lab's and person's key contributions of a window, with a score for each")
     scoring.add_argument("--at", type=datetime.fromisoformat, help="the end of the window, in UTC")

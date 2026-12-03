@@ -22,7 +22,7 @@ from labrador.ops import mail, marks
 from labrador.ops.check import wrong
 from labrador.ops.status import report
 from labrador.ops.timer import calendar
-from labrador.register import edit as register
+from labrador.register import agent as register_agent, edit as register
 from labrador.register.seed import SeedError, cases, holdings, known, seed
 from labrador.web.server import make_server
 
@@ -286,6 +286,29 @@ def _ai_team(args):
         return _refused("ai-team", refused)
 
 
+def _register_agent(args):
+    dsn = _dsn()
+    loaded = _settings()
+    run_id = register_agent.due(dsn, _now(), loaded) if args.timer else args.run
+    if args.timer and run_id is None:
+        print("The register agent's session is not due.")
+        return 0
+    client = _anthropic("register-agent")
+    if client is None:
+        return 1
+    try:
+        if args.simulation is not None:
+            finished = register_agent.simulate(dsn, args.simulation, loaded, client, register_agent.agents_now())
+            print("finished" if finished else "stopped")
+        elif run_id is not None:
+            print(register_agent.run_register(dsn, run_id, loaded, client, register_agent.agents_now()))
+        else:
+            print("register-agent: give a run, --simulation or --timer", file=sys.stderr)
+            return 2
+    except (day.Busy, ValueError) as refused:
+        return _refused("register-agent", refused)
+
+
 def _contributors(args):
     dsn = _dsn()
     if args.sample is not None:
@@ -412,6 +435,7 @@ COMMANDS = {
     "reread": _reread,
     "ask": _ask,
     "ai-team": _ai_team,
+    "register-agent": _register_agent,
     "contributors": _contributors,
     "status": _status,
     "check": _check,

@@ -53,7 +53,13 @@ def test_the_ai_teams_prompt_and_platform_name_nothing_its_cases_must_name():
         assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], path.name
 
 
-@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json", "ai-team-lock.json"])
+def test_the_register_agent_reads_and_proposes_with_tools_the_program_answers_for_it():
+    from labrador.insights.tools import REGISTER_READS, REGISTER_TOOLS
+    assert tools_of("register") == {"query", "read_item", "screen", "propose_change", "write_brief"}
+    assert tools_of("register") == set(REGISTER_READS) | set(REGISTER_TOOLS)
+
+
+@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json", "ai-team-lock.json", "register-lock.json"])
 def test_the_committed_lock_names_no_organization_or_workspace(path):
     # ant apply writes them in an "origin" block. They name Ali's account, and the repository can be made
     # public, so the block is taken out before the lock is committed. ant finds them from the key instead.

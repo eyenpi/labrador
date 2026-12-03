@@ -28,11 +28,11 @@ Built so far: the tables, the holdings, the tools, our side of a session, simula
 
 ## The AI team
 
-<<<<<<< HEAD
-The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and brief, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/insights/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
-=======
 The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and report, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/insights/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
->>>>>>> origin/main
+
+## The register agent
+
+The register changes from the news. After the AI team's session of the day's live run, the register agent, `agents/register.md`, has a session on the same T. It searches the items for people who joined, left or founded an org, people and orgs to follow, and their channels, and proposes each change with `propose_change`. Code checks each quote against its item and refuses a change that could not apply to the register at T, saying why. Nothing changes the register until a person accepts the change on `/register`, which lists the changes that wait, each with its quotes and its Accept and Refuse buttons. Accepting a move ends the open tie and starts the new one, with the change and its item as the source. A tie, and its end, is known from the run that proposed it, so a simulated day sees the register as it stood at its T. An X channel starts paused, like every X channel. It has a lock of its own, `register-lock.json`, applied with `ant apply --lock-file register-lock.json agents/register.md`. `register_run_on` and `register_budget_usd` are its settings.
 
 ## Contributors
 
@@ -74,6 +74,7 @@ The program is one command.
 | `labrador ask <run> <tool> <input>` | Answers one tool call as a past run would have, at its T and in its scope, with the input as JSON. It writes only a filing it reads, which it stores as a run would: a reading is checked and not stored, and `thread` and `write_brief` are refused. It waits for no run, and is refused while one is going. The checks before any number use it on dev |
 | `labrador fetch --channel <channel> ... --between <start> <end>` | Reads the channels over a past window by hand, as a poll for a case reads one, with no case |
 | `labrador ai-team <run>`, `ai-team --simulation <simulation>`, `ai-team --timer` | The AI team's session on a run whose investment session finished, or on each finished day of a simulation in order. A session that does not finish is recorded, and what it wrote is removed, so it can run again. The hourly service runs `ai-team --timer` after `day --timer` |
+| `labrador register-agent <run>`, `register-agent --simulation <simulation>`, `register-agent --timer` | The register agent's session on a run whose investment session finished, or on each finished day of a simulation in order. A session that does not finish is recorded, and what it wrote is removed. A simulation's proposals are never offered for accepting. The hourly service runs `register-agent --timer` after `ai-team --timer` |
 | `labrador contributors --at <time> [--model <model>] [--only org-<id> person-<id> ...]`, `contributors --timer` | One run of contributors, over the window that ends at the time. `--timer` runs all owners, ending now, when `contributors_every_days` have passed since the last run |
 | `labrador contributors --proxy <run> [--until <time>]` | The score's check against a proxy that is not among its inputs: how many other owners we follow named each contribution after the window. It prints Spearman's rank correlation and the share named in the top and the bottom quarter of scores, with their counts |
 | `labrador contributors --sample <run> [--n 20]`, `ai-team --alerts`, `labrador marked <file>` | A sample of a run's contributions, or every AI team alert, as a CSV for a person to mark yes or no, kept outside the repository. `marked` prints the numbers of a marked file |
@@ -151,32 +152,6 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | `src/labrador/migrations/` | The tables. A table changes only through a new file here |
 | `src/labrador/core/settings.py` | Every number fetch uses, with its default |
 | `settings/` | One file for each environment, with the settings it changes |
-<<<<<<< HEAD
-| `src/labrador/fetch/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
-| `src/labrador/fetch/run.py` | One run: the lock, which channels are due, the polls, the write |
-| `src/labrador/fetch/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
-| `src/labrador/fetch/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
-| `src/labrador/fetch/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
-| `src/labrador/fetch/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
-| `src/labrador/fetch/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
-| `src/labrador/fetch/connectors/x.py` | X: an account's original posts since the last one held. It stores only the posts, and nothing else about the account. It needs `X_BEARER_TOKEN`. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
-| `src/labrador/fetch/article.py` | Reading an article page, and the tries when one can't be read |
-| `src/labrador/filter/` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
-| `src/labrador/filter/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
-| `src/labrador/filter/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
-| `src/labrador/filter/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
-| `src/labrador/filter/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
-| `src/labrador/filter/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
-| `src/labrador/insights/day.py` | Step 3's run: its time and scope, the first message, the session at Anthropic, and simulations |
-| `src/labrador/insights/views.py` | What a run sees: each item's time, the run's views, and the agent's read-only SQL |
-| `src/labrador/insights/tools.py` | The tools the agents call, and the check of each quote |
-| `src/labrador/insights/ai.py`, `src/labrador/insights/platform.md` | The AI team's run, and the platform it writes for |
-| `src/labrador/insights/contributors.py`, `src/labrador/insights/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
-| `src/labrador/fetch/press.py`, `src/labrador/fetch/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
-| `src/labrador/web/app.py` | The app's pages and the marks |
-| `src/labrador/ops/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
-| `src/labrador/insights/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
-=======
 | `src/labrador/fetch/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
 | `src/labrador/fetch/run.py` | One run: the lock, which channels are due, the polls, the write |
 | `src/labrador/fetch/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
@@ -199,9 +174,9 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | `src/labrador/insights/contributors.py`, `src/labrador/insights/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
 | `src/labrador/fetch/press.py`, `src/labrador/fetch/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
 | `src/labrador/web/app.py` | The records' pages: the register, contributors and the AI team's brief |
+| `src/labrador/register/agent.py`, `src/labrador/register/edit.py` | The register agent's run, and accepting or refusing what it proposed |
 | `src/labrador/ops/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
 | `src/labrador/insights/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
->>>>>>> origin/main
 | `agents/`, `environments/` | The agents' prompts and tools, and the container of their sessions, synced with `ant apply` |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |

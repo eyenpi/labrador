@@ -348,6 +348,12 @@ class Settings(_Strict):
     # An AI team alert needs "adopt" or "try", and a confidence of at least this.
     ai_alert_confidence: float = Field(0.7, ge=0, le=1)
 
+    # The register agent, which proposes changes to the register from the day's news. Whether the timer runs its
+    # session after the day's live run, and the most one session may spend, in dollars. Anthropic stops the session
+    # there.
+    register_run_on: bool = True
+    register_budget_usd: float = Field(2, gt=0)
+
     # Simulations asked from the page. Dev runs them; the page offers its form only where this is on.
     simulations_from_page: bool = False
     # The longest period the page asks for, in days, against a slip of the year.

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "resources": {
+    "./agents/register.md": {
+      "kind": "agent",
+      "id": "agent_01Uuo6QMnm3aepH8tXUeCwsE",
+      "version": "1",
+      "hash": "a61293bf12085e90a990fcb39ef8aa62",
+      "remote_hash": "b9ac1c91d1313c48c44bce0e55df3d92",
+      "stamp": "1"
+    }
+  }
+}

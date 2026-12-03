@@ -1,9 +1,10 @@
-"""The app: the reader's front page, the AI team's brief and readings, the register, and the marks on alerts.
+"""The app: the reader's front page, the AI team's brief and readings, the register with the changes proposed to it,
+and the marks on alerts.
 
 The front page leads with each team's alerts, then its brief, then its open threads, for live or for one
-simulation. A reader marks an alert useful, not useful, late or a repeat. Each mark is a row, and the marks are
-the only thing the site writes: a GET form behind the password, with a token made from the password for that alert,
-refused from any other origin. Text from a source is always escaped, and only an http or https address becomes a
+simulation. A reader marks an alert useful, not useful, late or a repeat. Each mark is a row. A mark, and a decision
+on a proposed change to the register, is a GET form behind the password, with a token made from the password for
+that alert or change, refused from any other origin. Text from a source is always escaped, and only an http or https address becomes a
 link. The same data is JSON under /api/."""
 
 import hmac
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs
 from labrador.core import db
 from labrador.core.text import when
 from labrador.fetch.evaluate import case_views
+from labrador.register import edit as register_edit
 from labrador.web.insights import TITLE, answer as investment_page, as_json, thread as investment_thread, thread_page
 from labrador.web.ui import a, from_this_site, page, signed, source_link, spent
 
@@ -147,7 +149,7 @@ def register(dsn) -> dict:
             " (SELECT string_agg(o.name, ', ' ORDER BY o.name) FROM affiliation a JOIN org o ON o.id = a.org_id"
             "  WHERE a.person_id = p.id AND a.until_date IS NULL) AS now_at"
             " FROM person p ORDER BY p.name").fetchall()
-    return {"orgs": orgs, "people": people}
+    return {"changes": register_edit.waiting(dsn), "orgs": orgs, "people": people}
 
 
 def _owner(conn, column: str, owner_id: int, recent: int) -> dict:
@@ -213,6 +215,28 @@ def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
     back = fields.get("back", "/")
     # Only a path of this site, so the form can't send a reader elsewhere.
     return 303, back if re.fullmatch(r"/(?!/)[A-Za-z0-9/_-]*", back) else "/"
+
+
+# Accepting or refusing a change the register agent proposed: a GET form like a mark's, with a token made from the
+# password for that change and that decision.
+
+DECISIONS = ("accept", "refuse")
+
+
+def change_token(password: str, what: str, change_id: int) -> str:
+    return signed(password, f"register {what} {change_id}")
+
+
+def decide(dsn, password: str, change_id: int, what: str, query: str, headers, now) -> tuple[int, str]:
+    """Accept or refuse one change from its button. Returns 303 and the register page, or why it was refused."""
+    given = {name: values[0] for name, values in parse_qs(query).items()}
+    if not from_this_site(headers) or not hmac.compare_digest(given.get("token", ""), change_token(password, what, change_id)):
+        return 403, "The button's token does not match, or it came from another site."
+    try:
+        register_edit.decide(dsn, change_id, what == "accept", now)
+    except register_edit.RegisterError as refused:
+        return 409, str(refused)
+    return 303, "/register"
 
 
 # The pages.
@@ -322,8 +346,24 @@ def ai_brief_page(data, password: str) -> str:
     return page(f"The AI team's brief, run {data['run']}, T {when(data['at'])}", body)
 
 
-def register_page(data) -> str:
-    body = ["<h2>Labs and organisations</h2><table><tr><th>Name</th><th>Kind</th><th>Channels</th><th>People</th></tr>"]
+def _change_html(c, password: str) -> str:
+    claims = "".join(f"<li>{escape(claim['sentence'])} &ldquo;{escape(claim['quote'])}&rdquo;, "
+                     f"{a(f'/items/{claim['source']['item']}', f'item {claim['source']['item']}')}</li>"
+                     for claim in c["claims"])
+    buttons = "".join(
+        f'<form method="get" action="/register/changes/{c["change"]}/{what}">'
+        f'<input type="hidden" name="token" value="{change_token(password, what, c["change"])}">'
+        f'<button>{what.capitalize()}</button></form>' for what in DECISIONS)
+    return (f"<div><p><b>{escape(c['line'])}</b>. {escape(c['why'])} Proposed {when(c['proposed_at'])},"
+            f" {a(f'/day/{c['run']}', f'run {c['run']}')}.</p><ul>{claims}</ul>{buttons}</div>")
+
+
+def register_page(data, password: str) -> str:
+    # A GET form, which CloudFront passes as it is. The token and the check of the origin guard it as they would a POST.
+    body = [f"<h2>Changes proposed, {len(data['changes'])}</h2>"]
+    body += [_change_html(c, password) for c in data["changes"]] or [
+        "<p>None waits. The register agent proposes changes from each day's news.</p>"]
+    body.append("<h2>Labs and organisations</h2><table><tr><th>Name</th><th>Kind</th><th>Channels</th><th>People</th></tr>")
     body += [f"<tr><td>{a(f'/orgs/{o['org']}', o['name'])}</td><td>{escape(o['kind'])}</td><td>{o['channels']}</td>"
              f"<td>{o['people']}</td></tr>" for o in data["orgs"]]
     body.append("</table><h2>People</h2><table><tr><th>Name</th><th>Now at</th><th>Channels</th></tr>")
@@ -379,7 +419,7 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
         return ("application/json", as_json(data)) if api else (html, contributors_page(data))
     if named == "register":
         data = register(dsn)
-        return ("application/json", as_json(data)) if api else (html, register_page(data))
+        return ("application/json", as_json(data)) if api else (html, register_page(data, password))
     number = int(number)
     if kind == "sim":
         data = front(dsn, number)

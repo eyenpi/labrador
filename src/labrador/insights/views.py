@@ -76,7 +76,11 @@ VIEWS = {
     "channel": "SELECT id, connector, address, via, org_id, person_id, paused FROM public.channel",
     "org": "SELECT id, name, kind FROM public.org",
     "person": "SELECT id, name FROM public.person",
-    "affiliation": "SELECT person_id, org_id, from_date, until_date FROM public.affiliation",
+    # The register as it stood at T: a tie learnt after T is not there, and an end learnt after T is not either.
+    "affiliation": """
+        SELECT person_id, org_id, from_date,
+               CASE WHEN ended_public_at IS NULL OR ended_public_at <= {t} THEN until_date END AS until_date
+        FROM public.affiliation WHERE public_at IS NULL OR public_at <= {t}""",
     # The newest result of the filter for each item. A result is the item's, decided once, so a
     # simulated day sees it whatever day it was decided.
     "filter_result": """
@@ -134,6 +138,27 @@ AI_VIEWS = {
 }
 
 
+# The register agent's run sees the items and the register, and the changes proposed in its scope up to T, each as
+# it stood at T: a change decided after T was still waiting then. It keeps no threads and reads no holdings.
+REGISTER_VIEWS = {
+    "register_change": """
+        SELECT rc.id, r.at AS proposed_at, rc.kind, rc.person, rc.org, rc.org_kind, rc.left_org, rc.joined_org,
+               rc.on_date, rc.connector, rc.address, rc.via, rc.why, rc.claims,
+               CASE WHEN rc.decided_at <= {t} THEN rc.status ELSE 'proposed' END AS status
+        FROM public.register_change rc JOIN public.day_run r ON r.id = rc.run_id
+        WHERE r.simulation_id IS NOT DISTINCT FROM {scope} AND r.at <= {t}""",
+}
+NOT_FOR_THE_REGISTER = ("thread", "thread_item", "reading", "holding", "source")
+
+
+def _views_of(reader: str) -> dict:
+    if reader == "investment":
+        return VIEWS
+    if reader == "register":
+        return {name: body for name, body in VIEWS.items() if name not in NOT_FOR_THE_REGISTER} | REGISTER_VIEWS
+    return {name: body for name, body in (VIEWS | AI_VIEWS).items() if name != "reading"}
+
+
 def schema_of(run_id: int) -> str:
     return f"{PREFIX}{run_id}"
 
@@ -150,13 +175,12 @@ def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, h
     """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to.
 
     A thread read again as a past run had it hides the readings that run wrote, as they were not there yet. The
-    reader is whose threads the run keeps: the investment team's, or the AI team's."""
+    reader is whose run it is: the investment team's, the AI team's, or the register agent's."""
     schema = schema_of(run_id)
     seen = "t.at <= {t}" if simulation_id is not None else "i.first_seen_at <= {t}"
     values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of),
               "reader": sql.Literal(reader)}
-    views = VIEWS if reader == "investment" else {
-        name: body for name, body in (VIEWS | AI_VIEWS).items() if name != "reading"}
+    views = _views_of(reader)
     password = secrets.token_urlsafe(32)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         drop_all(conn)

@@ -48,54 +48,68 @@ def _since(conn, run) -> datetime:
     return found or run.at - timedelta(days=1)
 
 
+def day_items(conn, run) -> list[str]:
+    """The day's items as a first message lists them, from the scope's run before to T, with the filter's result as
+    a hint."""
+    view = lambda name: sql.Identifier(views.schema_of(run.id), name)  # noqa: E731
+    since = _since(conn, run)
+    if run.simulation_id is not None:
+        # A simulated day takes what was published since the day before, as if it had been seen then.
+        new = sql.SQL("v.time > %(since)s")
+    else:
+        # A live run takes what was first seen since, except what a channel's first poll found: that is
+        # old news we only just read. It can still be searched.
+        new = sql.SQL("i.first_seen_at > %(since)s AND EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id"
+                      " AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
+    items = conn.execute(sql.SQL(
+        "SELECT v.id, v.time, v.owner, v.connector, coalesce(v.title, left(v.text, %(chars)s)) AS title, f.result,"
+        " f.reason FROM {item} v"
+        " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
+    ).format(item=view("item"), filter=view("filter_result"), new=new),
+        {"since": since, "chars": run.settings.first_message_title_chars * 2}).fetchall()
+    lines = [f"The day's items, {len(items)}, from {when(since)} to T. The filter's result is a hint only:"]
+    for i in items:
+        hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
+        title = " ".join((i["title"] or "(no title)").split())[: run.settings.first_message_title_chars]
+        lines.append(f"[{i['id']}] {when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
+    return lines
+
+
+def could_not_before(conn, run, briefs: str) -> list[str]:
+    """What the scope's run before this one said in its brief it could not do, so this run can take it up."""
+    before = conn.execute(sql.SQL(
+        "SELECT r.at, b.could_not FROM day_run r JOIN {} b ON b.run_id = r.id"
+        " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at < %s ORDER BY r.at DESC LIMIT 1").format(
+        sql.Identifier(briefs)), (run.simulation_id, run.at)).fetchone()
+    if before and before["could_not"].strip() != "Nothing.":
+        return ["", f"What the run of {when(before['at'])} could not do: {before['could_not']}"]
+    return []
+
+
 def first_message(run, briefs: str = "brief") -> str:
     """The first message of the session, written from the database as of the run's time. The briefs are the
     table whose run before says what it could not do: the AI team's session reads its own, ai_brief."""
     view = lambda name: sql.Identifier(views.schema_of(run.id), name)  # noqa: E731
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        since = _since(conn, run)
-        if run.simulation_id is not None:
-            # A simulated day takes what was published since the day before, as if it had been seen then.
-            new = sql.SQL("v.time > %(since)s")
-        else:
-            # A live run takes what was first seen since, except what a channel's first poll found: that is
-            # old news we only just read. It can still be searched.
-            new = sql.SQL("i.first_seen_at > %(since)s AND EXISTS (SELECT 1 FROM sighting s WHERE s.item_id = i.id"
-                          " AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
-        items = conn.execute(sql.SQL(
-            "SELECT v.id, v.time, v.owner, v.connector, coalesce(v.title, left(v.text, %(chars)s)) AS title, f.result,"
-            " f.reason FROM {item} v"
-            " JOIN item i ON i.id = v.id LEFT JOIN {filter} f ON f.item_id = v.id WHERE {new} ORDER BY v.time, v.id"
-        ).format(item=view("item"), filter=view("filter_result"), new=new),
-            {"since": since, "chars": run.settings.first_message_title_chars * 2}).fetchall()
+        items = day_items(conn, run)
         threads = conn.execute(sql.SQL(
             "SELECT t.id, t.title, t.summary, t.opened_at, t.last_news,"
             " (SELECT count(*) FROM {members} m WHERE m.thread_id = t.id) AS items"
             " FROM {thread} t WHERE t.state = 'open' ORDER BY t.last_news DESC NULLS LAST, t.id"
         ).format(members=view("thread_item"), thread=view("thread"))).fetchall()
-        # What the scope's run before this one said it could not do, so this run can take it up.
-        before = conn.execute(sql.SQL(
-            "SELECT r.at, b.could_not FROM day_run r JOIN {} b ON b.run_id = r.id"
-            " WHERE r.simulation_id IS NOT DISTINCT FROM %s AND r.at < %s ORDER BY r.at DESC LIMIT 1").format(
-            sql.Identifier(briefs)), (run.simulation_id, run.at)).fetchone()
+        before = could_not_before(conn, run, briefs)
         held = conn.execute(sql.SQL(
             "SELECT fund, document, data_as_of, public_at, name, ticker, exchange, weight_pct FROM {h}"
             " WHERE (fund, public_at) IN (SELECT fund, max(public_at) FROM {h} GROUP BY fund)"
             " ORDER BY fund, document, weight_pct DESC, name"
         ).format(h=view("holding"))).fetchall()
-    lines = [f"The run's time T is {when(run.at)}. Every tool answers as of T.", "",
-             f"The day's items, {len(items)}, from {when(since)} to T. The filter's result is a hint only:"]
-    for i in items:
-        hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
-        title = " ".join((i["title"] or "(no title)").split())[: run.settings.first_message_title_chars]
-        lines.append(f"[{i['id']}] {when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
+    lines = [f"The run's time T is {when(run.at)}. Every tool answers as of T.", "", *items]
     lines += ["", f"Open threads, {len(threads)}:"]
     for t in threads:
         last = f"{t['last_news']:%Y-%m-%d}" if t["last_news"] else "none"
         lines.append(f"[{t['id']}] {t['title']} | {t['summary']} | opened {t['opened_at']:%Y-%m-%d},"
                      f" last news {last}, {t['items']} item{'s' if t['items'] != 1 else ''}")
-    if before and before["could_not"].strip() != "Nothing.":
-        lines += ["", f"What the run of {when(before['at'])} could not do: {before['could_not']}"]
+    lines += before
     lines += ["", "The holdings: each fund's positions in its newest document public by T."]
     documents: dict[tuple, list[str]] = {}
     for h in held:
@@ -206,6 +220,23 @@ def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings,
         lock.close()
         raise
     return Run(run_id, at, simulation_id, settings, dsn, agents, agent_dsn, lock)
+
+
+def reopen(dsn: str, run_id: int, settings: Settings, reader: str) -> Run:
+    """A run of the day opened again for another reader: the lock, each item's time, and that reader's views, at
+    the run's T and in its scope."""
+    lock = _lock(dsn)
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            found = conn.execute("SELECT at, simulation_id, agents FROM day_run WHERE id = %s", (run_id,)).fetchone()
+            if not found:
+                raise ValueError(f"There is no run {run_id}.")
+            views.write_item_times(conn, settings.day_zones)
+        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], reader=reader)
+    except BaseException:
+        lock.close()
+        raise
+    return Run(run_id, found["at"], found["simulation_id"], settings, dsn, found["agents"], agent_dsn, lock)
 
 
 # What the program says to the lead, besides the first message.

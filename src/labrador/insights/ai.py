@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
-from labrador.insights import day, views
+from labrador.insights import day
 
 # The agent's name, as its file gives it. The tools know the AI team's agent by it.
 AGENT = "ai-team"
@@ -44,18 +44,7 @@ def agents_now(lock_file: Path = LOCK_FILE) -> dict:
 def ai_views(dsn: str, run_id: int, settings: Settings = Settings()) -> day.Run:
     """A run of the day opened again for the AI team: the lock, each item's time, and the views of the AI team's
     reader, at the run's T and in its scope."""
-    lock = day._lock(dsn)
-    try:
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
-            found = conn.execute("SELECT at, simulation_id, agents FROM day_run WHERE id = %s", (run_id,)).fetchone()
-            if not found:
-                raise ValueError(f"There is no run {run_id}.")
-            views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], reader="ai")
-    except BaseException:
-        lock.close()
-        raise
-    return day.Run(run_id, found["at"], found["simulation_id"], settings, dsn, found["agents"], agent_dsn, lock)
+    return day.reopen(dsn, run_id, settings, reader="ai")
 
 
 class Driver(day.Driver):

@@ -679,6 +679,185 @@ def _write_ai_brief(run, agent, given) -> Answer:
 AI_TOOLS = {"write_reading": _write_ai_reading, "write_brief": _write_ai_brief}
 
 
+# The register agent's proposals and brief. A proposal changes nothing in the register: a person accepts or refuses
+# it on the register page.
+REGISTER_FIELDS = ("person", "org", "org_kind", "left_org", "joined_org", "on_date", "connector", "address", "via")
+# The fields each kind of change has. Any other field given is dropped.
+REGISTER_KINDS = {
+    "move": ("person", "left_org", "joined_org", "on_date"),
+    "person": ("person", "joined_org", "on_date"),
+    "org": ("org", "org_kind"),
+    "channel": ("person", "org", "connector", "address", "via"),
+}
+ORG_KINDS = ("lab", "evaluator", "company")
+# The connectors a channel may have. The press has one channel, which the program makes.
+CONNECTORS = ("web", "page", "openalex", "github", "huggingface", "x")
+VIAS = ("feed", "sitemap", "listing")
+ON_DATE = re.compile(r"\d{4}-\d{2}(-\d{2})?")
+
+
+def _named(conn, run, table: str, name: str | None) -> str | None:
+    """The register's own spelling of a name, as of T, or None when it has none."""
+    if not name:
+        return None
+    found = conn.execute(sql.SQL("SELECT name FROM {} WHERE lower(name) = lower(%s)").format(_view(run, table)),
+                         (name,)).fetchone()
+    return found["name"] if found else None
+
+
+def _waiting(conn, run, kind: str, column: str, value: str) -> dict | None:
+    """A change of the kind that still waits for a person, as of T, whose column holds the value."""
+    return conn.execute(sql.SQL("SELECT id, {c} AS name FROM {v} WHERE status = 'proposed' AND kind = %s"
+                                " AND lower({c}) = lower(%s) ORDER BY id LIMIT 1").format(
+        c=sql.Identifier(column), v=_view(run, "register_change")), (kind, value)).fetchone()
+
+
+def _known(conn, run, kind: str, name: str | None) -> str:
+    """A person or an org that is in the register, or proposed and still waiting, in its spelling there."""
+    found = _named(conn, run, kind, name) or (_waiting(conn, run, kind, kind, name) or {}).get("name")
+    if not found:
+        raise Refused(f"No {kind} named {name} is in the register or proposed. Propose the {kind} first.")
+    return found
+
+
+def _new(conn, run, kind: str, name: str | None) -> str:
+    """The name of a person or an org to add: not in the register, and not proposed already."""
+    if not name:
+        raise Refused(f"{kind} is missing: the name of the {kind} to follow.")
+    if _named(conn, run, kind, name):
+        raise Refused(f"{_named(conn, run, kind, name)} is already in the register.")
+    if waiting := _waiting(conn, run, kind, kind, name):
+        raise Refused(f"Change {waiting['id']} already proposes {waiting['name']}.")
+    return name
+
+
+def _ties_open(conn, run, person: str) -> set[str]:
+    return {r["name"] for r in conn.execute(sql.SQL(
+        "SELECT o.name FROM {a} a JOIN {p} p ON p.id = a.person_id JOIN {o} o ON o.id = a.org_id"
+        " WHERE p.name = %s AND a.until_date IS NULL").format(
+        a=_view(run, "affiliation"), p=_view(run, "person"), o=_view(run, "org")), (person,))}
+
+
+def _on_date(value: str | None, needed: bool) -> None:
+    if (value or needed) and not ON_DATE.fullmatch(value or ""):
+        raise Refused("on_date is YYYY-MM-DD or YYYY-MM: the day it happened, or its month when the source gives no"
+                      " day.")
+
+
+def _move(conn, run, fields: dict) -> None:
+    person = _named(conn, run, "person", fields["person"])
+    if not person:
+        raise Refused(f"No person named {fields['person']} is in the register. To follow someone new, propose the"
+                      " kind person.")
+    if not fields["left_org"] and not fields["joined_org"]:
+        raise Refused("A move names left_org, joined_org or both.")
+    _on_date(fields["on_date"], needed=True)
+    ties = _ties_open(conn, run, person)
+    fields["person"] = person
+    if fields["left_org"]:
+        fields["left_org"] = _named(conn, run, "org", fields["left_org"]) or fields["left_org"]
+        if fields["left_org"] not in ties:
+            raise Refused(f"{person} has no open tie with {fields['left_org']} in the register. Its open ties: "
+                          f"{', '.join(sorted(ties)) or 'none'}.")
+    if fields["joined_org"]:
+        fields["joined_org"] = _known(conn, run, "org", fields["joined_org"])
+        if fields["joined_org"] in ties:
+            raise Refused(f"{person} is already at {fields['joined_org']} in the register.")
+    same = conn.execute(sql.SQL(
+        "SELECT id FROM {} WHERE status = 'proposed' AND kind = 'move' AND person = %s"
+        " AND left_org IS NOT DISTINCT FROM %s AND joined_org IS NOT DISTINCT FROM %s").format(
+        _view(run, "register_change")), (person, fields["left_org"], fields["joined_org"])).fetchone()
+    if same:
+        raise Refused(f"Change {same['id']} already proposes this move.")
+
+
+def _channel(conn, run, fields: dict) -> None:
+    if bool(fields["person"]) == bool(fields["org"]):
+        raise Refused("A channel belongs to a person or an org, not both: give person or org.")
+    owner = "person" if fields["person"] else "org"
+    fields[owner] = _known(conn, run, owner, fields[owner])
+    if fields["connector"] not in CONNECTORS:
+        raise Refused(f"connector is one of {', '.join(CONNECTORS)}.")
+    if not fields["address"]:
+        raise Refused("address is missing: the channel's address, as add-channel takes it.")
+    if (fields["connector"] == "web") != bool(fields["via"]) or fields["via"] not in (None, *VIAS):
+        raise Refused("A web channel says how it is read: via is feed, sitemap or listing. No other channel has via.")
+    there = conn.execute(sql.SQL("SELECT id FROM {} WHERE connector = %s AND address = %s").format(
+        _view(run, "channel")), (fields["connector"], fields["address"])).fetchone()
+    if there:
+        raise Refused(f"The {fields['connector']} channel {fields['address']} is already in the register, as channel"
+                      f" {there['id']}.")
+    same = conn.execute(sql.SQL("SELECT id FROM {} WHERE status = 'proposed' AND kind = 'channel' AND connector = %s"
+                                " AND address = %s").format(_view(run, "register_change")),
+                        (fields["connector"], fields["address"])).fetchone()
+    if same:
+        raise Refused(f"Change {same['id']} already proposes this channel.")
+
+
+def _checked(conn, run, kind: str, fields: dict) -> None:
+    """Refuse a change that could not apply to the register as it stands at T, with the proposals that wait. Names
+    are put in the register's own spelling."""
+    if kind == "move":
+        _move(conn, run, fields)
+    elif kind == "person":
+        fields["person"] = _new(conn, run, "person", fields["person"])
+        if fields["joined_org"]:
+            fields["joined_org"] = _known(conn, run, "org", fields["joined_org"])
+        _on_date(fields["on_date"], needed=False)
+    elif kind == "org":
+        fields["org"] = _new(conn, run, "org", fields["org"])
+        if fields["org_kind"] not in ORG_KINDS:
+            raise Refused(f"org_kind is one of {', '.join(ORG_KINDS)}. A new lab or startup is a lab.")
+    else:
+        _channel(conn, run, fields)
+
+
+def _propose_change(run, agent, given) -> Answer:
+    kind = given.get("kind")
+    if kind not in REGISTER_KINDS:
+        raise Refused(f"kind is one of {', '.join(REGISTER_KINDS)}.")
+    why, claims = _text(given, "why"), _claims(given)
+    if not all(isinstance(c["source"], dict) and set(c["source"]) == {"item"} for c in claims):
+        raise Refused("A claim's source is {item: number}: one of our items.")
+    fields = {name: given[name].strip() if name in REGISTER_KINDS[kind] and isinstance(given.get(name), str)
+              and given[name].strip() else None for name in REGISTER_FIELDS}
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        _checked(conn, run, kind, fields)
+        _check_quotes(conn, run, "register", claims)
+        if not run.writes:
+            return Answer(_json({"change": None}))
+        change_id = conn.execute(
+            "INSERT INTO register_change (run_id, kind, person, org, org_kind, left_org, joined_org, on_date, connector,"
+            " address, via, why, claims, written_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " RETURNING id",
+            (run.id, given["kind"], *(fields[name] for name in REGISTER_FIELDS), why, _json(claims),
+             datetime.now(timezone.utc)),
+        ).fetchone()["id"]
+    return Answer(_json({"change": change_id}))
+
+
+def _write_register_brief(run, agent, given) -> Answer:
+    summary, could_not = _text(given, "summary"), _text(given, "could_not")
+    listed = given.get("instructions")
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        raise Refused("instructions is missing. It is a list of {item, what}, empty when no item carried any.")
+    instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
+    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
+        for entry in instructions:
+            _seen_item(conn, run, entry["item"])
+        try:
+            conn.execute("INSERT INTO register_brief (run_id, summary, instructions, could_not, written_at)"
+                         " VALUES (%s, %s, %s, %s, %s)",
+                         (run.id, summary, _json(instructions), could_not, datetime.now(timezone.utc)))
+        except psycopg.errors.UniqueViolation:
+            raise Refused("This run has its brief already.") from None
+        proposed = conn.execute("SELECT count(*) AS n FROM register_change WHERE run_id = %s", (run.id,)).fetchone()
+    return Answer(_json({"brief": run.id, "proposed": proposed["n"]}))
+
+
+REGISTER_TOOLS = {"propose_change": _propose_change, "write_brief": _write_register_brief}
+
+
 TOOLS = {
     "screen": _screen,
     "search_filings": _search_filings,
@@ -691,8 +870,15 @@ TOOLS = {
 }
 
 
+# The team tools the register agent may call besides its own: it reads, and writes nothing a team keeps.
+REGISTER_READS = ("query", "read_item", "screen")
+
+
 def answer(run, agent: str, tool: str, given: dict) -> Answer:
-    handler = (AI_TOOLS.get(tool) if agent == "ai-team" else None) or TOOLS.get(tool)
+    if agent == "register":
+        handler = REGISTER_TOOLS.get(tool) or (TOOLS[tool] if tool in REGISTER_READS else None)
+    else:
+        handler = (AI_TOOLS.get(tool) if agent == "ai-team" else None) or TOOLS.get(tool)
     if handler is None:
         return Answer(f"There is no tool named {tool}.", True)
     try:

@@ -3,7 +3,8 @@
 It answers the reports of the days (/, /day/<run>, /days), the simulations (/sims, /sim/<n>), the records
 (/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and /sources) and the
 same data under /api/ as JSON, with one method, and only to a request that carries the password. The only
-write is a simulation asked for, from a form of the site's own.
+writes are a simulation asked for and a decision on a change proposed to the register, each from a form of the
+site's own.
 """
 
 import base64
@@ -38,6 +39,10 @@ def _after_form(status: int, said: str, done: str, kind: str = TEXT) -> Answer:
 
 def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers) -> Answer | None:
     """The answer to a request for path that carries the password, or None when nothing is there."""
+    if decided := re.fullmatch(r"/register/changes/(\d{1,9})/(accept|refuse)\?(.{0,500})", path):
+        # A change the register agent proposed, accepted or refused from its button.
+        status, said = app.decide(dsn, password, int(decided[1]), decided[2], decided[3], headers, now())
+        return _after_form(status, said, "Done.")
     if path.startswith("/sims/new?"):
         # A simulation asked from the form. The worker runs it; the page only stores it.
         status, said = simulations.start(dsn, settings, password, path.partition("?")[2][:2000], headers, now())
