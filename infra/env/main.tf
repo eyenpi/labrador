@@ -441,9 +441,8 @@ resource "aws_sns_topic_subscription" "alerts" {
   endpoint  = var.alert_email
 }
 
-# A dead server or timer writes no line. Each hourly fetch on prod logs a line for each channel it polls, so
-# quiet_hours without one mail the same topic, and its end mails it again. Dev polls for the cases only, and is
-# quiet on most hours, so it has no such alarm.
+# A dead server or timer writes no line. Each hourly fetch logs a line for each channel it polls, and web
+# channels are read every hour, so quiet_hours without one mail the same topic, and its end mails it again.
 resource "aws_cloudwatch_log_metric_filter" "polls" {
   count          = var.quiet_hours > 0 ? 1 : 0
   name           = "${local.name}-polls"

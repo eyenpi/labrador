@@ -5,10 +5,13 @@ rest the body."""
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from labrador.cli import main
 from labrador.insights.tools import answer
 from tests.made_up.day import HOUR, T, live_run, sim_run
 from tests.made_up.readings import LEANING, claim, open_thread, reading, setup
+
 LINE = "Data Store Inc loses its chief executive to a lab."
 # A live run sees what fetch had seen by its time, and the made-up items were seen on 1 December.
 LIVE = datetime(2026, 12, 2, 13, 0, tzinfo=timezone.utc)
@@ -114,10 +117,11 @@ def test_a_run_whose_only_alerts_are_the_ai_teams_is_mailed(db, dsn, capsys, mon
                        "The day's run of 2026-12-02 13:00 UTC raised 1 alert for the AI team."]
 
 
-def test_on_prod_each_problem_that_opened_since_the_last_email_is_mailed_once(db, dsn, capsys, monkeypatch):
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_each_problem_that_opened_since_the_last_email_is_mailed_once(db, dsn, capsys, monkeypatch, tmp_path, env):
     from labrador.core import problems
     monkeypatch.setenv("DATABASE_URL", dsn)
-    monkeypatch.setenv("LABRADOR_SETTINGS", "settings/prod.toml")
+    monkeypatch.setenv("LABRADOR_SETTINGS", f"settings/{env}.toml")
     since = datetime(2026, 12, 2, 14, 0, tzinfo=timezone.utc)
     # One that opened and closed between two emails is not sent.
     problems.opened(db, problems.X_STREAM_AWAY, what="The stream is away.", since=since, to_try="Wait.")
@@ -134,6 +138,7 @@ def test_on_prod_each_problem_that_opened_since_the_last_email_is_mailed_once(db
     ]
     # The server keeps the newest problem it sent.
     assert mail(capsys, "--problems-after", str(late)) == ""
-    # Dev may be broken, and mails none.
-    monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
+    # Settings that do not turn the problems' email on mail none.
+    (tmp_path / "off.toml").write_text("")
+    monkeypatch.setenv("LABRADOR_SETTINGS", str(tmp_path / "off.toml"))
     assert mail(capsys, "--problems-after", "0") == ""
