@@ -3,7 +3,7 @@ name: register
 description: >-
   Reads the day's news about the frontier AI labs for changes to the register: people who joined, left or founded
   an org, people and orgs to follow, and their channels. It proposes each change, and a person accepts or refuses it.
-model: {id: claude-opus-5-5, effort: medium}
+model: {id: claude-sonnet-5-5, effort: medium}
 tools:
   - type: custom
     name: query

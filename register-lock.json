@@ -4,10 +4,10 @@
     "./agents/register.md": {
       "kind": "agent",
       "id": "agent_01Uuo6QMnm3aepH8tXUeCwsE",
-      "version": "2",
-      "hash": "6a641ba901411eaf7764db97a06e54ba",
-      "remote_hash": "0f6e60d99a56b5a2277969180d3d5e96",
-      "stamp": "2"
+      "version": "3",
+      "hash": "4acd777b210a40a7cc03df17aabb5de8",
+      "remote_hash": "a3bd13d8573910f61705ce608e463239",
+      "stamp": "3"
     }
   }
 }

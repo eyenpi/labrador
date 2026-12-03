@@ -3,7 +3,7 @@ name: ai-team
 description: >-
   Reads the day's news about the frontier AI labs for the fund's AI team, keeps its own threads, and writes
   the team's report: what to adopt, try or watch for the fund's own AI platform.
-model: {id: claude-opus-5-5, effort: high}
+model: {id: claude-sonnet-5-5, effort: high}
 tools:
   - type: custom
     name: query

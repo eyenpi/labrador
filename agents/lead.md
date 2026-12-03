@@ -3,7 +3,7 @@ name: lead
 description: >-
   Reads the day's news about the frontier AI labs, keeps threads of news, and writes the day's report for
   an investment team.
-model: {id: claude-opus-5-5, effort: high}
+model: {id: claude-sonnet-5-5, effort: high}
 tools:
   - type: custom
     name: query
