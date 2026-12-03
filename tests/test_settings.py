@@ -183,6 +183,11 @@ def test_dev_goes_live_every_day_and_reads_x_within_the_budgets_ali_gave():
         "x_periods_budget_usd": 20,
         # Ali, 2 December 2026: simulations are started from the page on dev, by its worker.
         "simulations_from_page": True,
+        # Ali, 3 December 2026: dev is the only environment, so it mails its problems, and reads web articles
+        # and watched pages every hour, as prod did, so that the quiet alarm hears a poll each hour.
+        "problem_mail_on": True,
+        "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1,
+                            "press": 1 / 24},
     }
 
 

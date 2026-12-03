@@ -24,3 +24,13 @@ x_periods_budget_usd = 20
 
 # Simulations asked from the page run here, by the worker labrador-simulations, as Ali asked on 2 December 2026.
 simulations_from_page = true
+
+# Ali, 3 December 2026: dev is the only environment, so it alerts as prod did. Each problem that
+# opens is mailed to the alerts topic once, as the day's alerts are.
+problem_mail_on = true
+
+[read_every_days]
+# Every hour, as on prod: reading them costs nothing, and each hour then logs a poll, so an hour
+# without one means the server or its timer is down (quiet_hours in infra/dev.tfvars).
+web = 0.041666666666666664
+page = 0.041666666666666664

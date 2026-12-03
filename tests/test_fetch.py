@@ -1,6 +1,8 @@
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from labrador.run import run
 from labrador.settings import Settings, load
 from tests.made_up import (
@@ -74,17 +76,18 @@ def test_a_run_right_after_a_run_polls_nothing(db, dsn):
     assert count(db, "fetch") == 1
 
 
-def test_on_prod_a_web_channel_is_read_again_at_the_next_run_of_the_timer(db, dsn):
-    # Prod reads web articles every hour, and the timer starts a run every hour. Since 1 December 2026
-    # prod gathers for the cases only; this is how it reads once it polls the regular way again.
-    prod = load(Path(__file__).parent.parent / "settings/prod.toml").model_copy(update={"run_polls": "regular"})
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_a_web_channel_is_read_again_at_the_next_run_of_the_timer(db, dsn, env):
+    # Web articles are read every hour, and the timer starts a run every hour. So each hour logs a poll,
+    # and an hour with none is the server or its timer down: the quiet alarm in infra/env/main.tf.
+    settings = load(Path(__file__).parent.parent / f"settings/{env}.toml")
     add_web_channel(db, FEED)
     net, clock = Net(), Clock(NOON)
     lab(net, post(net, "/news/new-model"))
-    run(dsn, prod, transport=net.transport, clock=clock)
+    run(dsn, settings, transport=net.transport, clock=clock)
 
     clock.forward(hours=1)
-    run(dsn, prod, transport=net.transport, clock=clock)
+    run(dsn, settings, transport=net.transport, clock=clock)
 
     assert net.asked(FEED) == 2
 
