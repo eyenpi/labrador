@@ -3,7 +3,6 @@ each with what both teams alerted on it. A simulation is run by the worker, neve
 stores what a reader asked for. The form and the buttons are GET forms, which CloudFront passes as it is, guarded
 by a token made from the password and by the browser's word that they came from this site."""
 
-import hashlib
 import hmac
 from datetime import date, timedelta
 from html import escape
@@ -12,22 +11,23 @@ from urllib.parse import parse_qs
 from labrador.web import app
 from labrador.insights import simulations
 from labrador.web.board import IS_CALL, _alert_chips
-from labrador.web.insights import _connect
+from labrador.core import db
 from labrador.web.ui import a, badge, day_name, from_this_site, page, plural, short_day
+from labrador.web.ui import signed
 
 # How often a simulation's page looks again by itself while its days run, in seconds.
 REFRESH = 20
 
 
 def token(password: str, what: str) -> str:
-    """The token a simulation's form or button carries: only a page served behind the password can know it."""
-    return hmac.new(password.encode(), f"simulation {what}".encode(), hashlib.sha256).hexdigest()[:32]
+    """The token a simulation's form or button carries."""
+    return signed(password, f"simulation {what}")
 
 
 # The data.
 
 def listing(dsn) -> list[dict]:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             "SELECT s.id, s.title, s.starts_on, s.ends_on, s.asked_at, s.stop_asked_at, s.stopped_why, s.ended_at,"
             " s.created_at, s.ends_on - s.starts_on + 1 AS days,"
@@ -44,7 +44,7 @@ def one(dsn, simulation_id: int) -> dict | None:
     found = next((s for s in listing(dsn) if s["id"] == simulation_id), None)
     if found is None:
         return None
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         runs = {r["at"].date(): r for r in conn.execute(
             "SELECT r.id AS run, r.at, r.status, coalesce(b.alerts, '[]') AS alerts,"
             " coalesce(x.alerts, '[]') AS ai_alerts, a.status AS ai_status,"

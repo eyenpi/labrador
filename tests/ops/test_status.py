@@ -118,7 +118,7 @@ def test_status_marks_it_when_no_run_has_ever_finished(db, dsn):
 
 
 def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(db, dsn):
-    from labrador.ops.status import page
+    from labrador.web.status import status_page
 
     channel = add_web_channel(db, FEED)
     db.execute(
@@ -126,7 +126,7 @@ def test_control_characters_from_a_source_do_not_reach_the_terminal_or_the_page(
         (channel, "404 from https://lab.example/\x1b[2J\x1b[31mcleared\x07 your screen", NOON),
     )
 
-    for shown in (report(dsn, Settings(), commit="3f2c1ab", now=NOON), page(dsn, Settings(), "3f2c1ab", NOON)):
+    for shown in (report(dsn, Settings(), commit="3f2c1ab", now=NOON), status_page(dsn, Settings(), "3f2c1ab", NOON)):
         assert "\x1b" not in shown and "\x07" not in shown
         assert "cleared" in shown and "your screen" in shown
 

@@ -2,12 +2,11 @@
 
 from datetime import timedelta
 
-import psycopg
-from psycopg.rows import dict_row
 
 from labrador.insights import day
 from labrador.filter import run as filter_run
 from labrador.filter.questions import load
+from labrador.core import db
 
 
 def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
@@ -15,8 +14,7 @@ def wrong(dsn, settings, *, running: str, expected: str, now) -> list[str]:
     reasons = []
     if running != expected:
         reasons.append(f"The program runs {running}, and the commit that was pushed or shipped is {expected}.")
-    with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        conn.execute("SET TIME ZONE 'UTC'")
+    with db.connect(dsn) as conn:
         # Only a run of the commit that was pushed or shipped shows that this commit runs.
         last = conn.execute(
             "SELECT max(ended_at) AS at FROM run WHERE started_by = 'timer' AND commit = %s", (expected,)

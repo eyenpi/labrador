@@ -10,7 +10,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from labrador.web import app, board, cases, insights, simulations, story
-from labrador.ops.status import page
+from labrador.web.status import status_page
 
 
 def make_server(dsn, settings, *, commit: str, password: str, port: int, now) -> ThreadingHTTPServer:
@@ -66,7 +66,7 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                     found := (story.ai if shown[1] else story.investment)(dsn, int(shown[2]), password)):
                 self._answer(200, found, kind="text/html; charset=utf-8")
             elif self.path == "/status":
-                self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
+                self._answer(200, status_page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
             elif found := app.answer(dsn, self.path, password):
                 kind, body = found
                 self._answer(200, body, kind=kind)

@@ -16,7 +16,8 @@ from labrador.fetch.connectors.x import POST_KEY
 from labrador.fetch.http import FetchError, Fetcher
 from labrador.core.keys import forms, item_key
 from labrador.fetch.poll import NothingFound, Poll
-from labrador.ops.status import numbered, plain
+from labrador.core.text import plain
+from labrador.core.text import plural, when
 
 # The hosts of the addresses that a connector's items have. A channel of these connectors
 # is a name at its source, and not an address.
@@ -60,10 +61,6 @@ def report(dsn: str, settings, *, clock=None, transport=None) -> str:
             *case_blocks,
         ]
     return "\n\n".join("\n".join(plain(line) for line in lines) for lines in sections)
-
-
-def _when(time) -> str:
-    return f"{time:%Y-%m-%d %H:%M} UTC"
 
 
 def _hours(time: timedelta) -> str:
@@ -171,7 +168,7 @@ def _known(conn, settings, now) -> tuple[list[str], dict]:
             elif _on(published, date_only, day):
                 right += 1
             else:
-                stated = published.date() if date_only else _when(published)
+                stated = published.date() if date_only else when(published)
                 other_date.append(f"{name} Stored as published {stated}.")
                 facts["why_not"].append(f"{name} Stored as published {stated}, {_stated_by(conn, item, date_only)}.")
             continue
@@ -321,7 +318,7 @@ def _wrong_time(conn, event, held, by_hand, settings) -> str | None:
         right = abs(published - event["public_at"]) <= timedelta(minutes=1)
     if right:
         return None
-    stated = published.date() if date_only else _when(published)
+    stated = published.date() if date_only else when(published)
     return f"Its item's time is {stated}, {_stated_by(conn, held, date_only)}."
 
 
@@ -398,7 +395,7 @@ def _feeds(conn, settings, now, fetcher) -> list[str]:
                 since += 1
                 continue
             waits = ". It waits for another try" if key in waiting else ""
-            missing.append(f"    Missing {one.address}, published {_when(one.published)}{waits}")
+            missing.append(f"    Missing {one.address}, published {when(one.published)}{waits}")
         published = len(dated) - since
         total_published += published
         total_stored += len(stored)
@@ -478,9 +475,9 @@ def _second_polls(conn, settings) -> list[str]:
 
     def line(row) -> str:
         return (
-            f"    {row['connector']} {row['channel']}: {row['address']}, published {_when(row['published_at'])},"
-            f" first seen {_when(row['first_seen_at'])}."
-            f" The last poll before it that worked started {_when(row['started_at'])}."
+            f"    {row['connector']} {row['channel']}: {row['address']}, published {when(row['published_at'])},"
+            f" first seen {when(row['first_seen_at'])}."
+            f" The last poll before it that worked started {when(row['started_at'])}."
             + (f" Its note: {row['note']}" if row["note"] else "")
         )
 
@@ -499,14 +496,14 @@ def _second_polls(conn, settings) -> list[str]:
         ]
         if waited:
             lines += [
-                f"  Not counted, {numbered(len(waited), 'item')} added after a poll that left things failing"
+                f"  Not counted, {plural(len(waited), 'item')} added after a poll that left things failing"
                 " or waiting. That poll's note says how many:",
                 *map(line, waited),
             ]
         if late:
             one = len(late) == 1
             lines += [
-                f"  Not counted, {numbered(len(late), 'item')} {'its' if one else 'their'} feed listed only after"
+                f"  Not counted, {plural(len(late), 'item')} {'its' if one else 'their'} feed listed only after"
                 f" the date {'it carries' if one else 'they carry'}:",
                 *map(line, late),
             ]
@@ -562,7 +559,7 @@ def _gaps(conn, settings) -> list[str]:
         interval = timedelta(days=getattr(settings.read_every_days, connector))
         over = f", which is over the read interval of {_hours(interval)}" if row["median"] > interval else ""
         return (
-            f"{numbered(row['n'], 'item')}{words} median {_hours(row['median'])}{over},"
+            f"{plural(row['n'], 'item')}{words} median {_hours(row['median'])}{over},"
             f" largest {_hours(row['largest'])}"
         )
 
@@ -572,9 +569,9 @@ def _gaps(conn, settings) -> list[str]:
             gap(connector, "timed", ","),
             gap(connector, "dated", " with a date and no time, from the start of that day"),
             made
-            and f"{numbered(made['n'], 'item')} dated by when {'it was' if made['n'] == 1 else 'they were'} made,"
+            and f"{plural(made['n'], 'item')} dated by when {'it was' if made['n'] == 1 else 'they were'} made,"
             " not published",
-            undated and f"{numbered(undated['n'], 'item')} with no published time",
+            undated and f"{plural(undated['n'], 'item')} with no published time",
         ]
         return ". ".join(part for part in parts if part) or "no live items"
 
@@ -617,7 +614,7 @@ def _parsed(conn, settings) -> list[str]:
             " FROM item i JOIN sighting s ON s.item_id = i.id JOIN channel c ON c.id = s.channel_id"
             " GROUP BY c.connector",
             "no items",
-            lambda row: f"{numbered(row['items'], 'item')}, {row['no_text']} with no text,"
+            lambda row: f"{plural(row['items'], 'item')}, {row['no_text']} with no text,"
             f" {row['summary']} with only its listing's summary, {row['no_time']} with no published time",
         ),
     ]
@@ -646,7 +643,7 @@ def _runs(conn, settings, now) -> list[str]:
     else:
         between = "The timer has started no run in that time."
     unfinished = runs["unfinished"]
-    not_done = f" {numbered(unfinished, 'run')} {'has' if unfinished == 1 else 'have'} not finished." if unfinished else ""
+    not_done = f" {plural(unfinished, 'run')} {'has' if unfinished == 1 else 'have'} not finished." if unfinished else ""
     return [
         f"Runs over the last {hours:g} hours: {runs['timer']} started by the timer, {runs['person']} by a person",
         f"  Whether the timer runs with no help. {between}{not_done}",
@@ -705,9 +702,9 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
         start, inside = window.start, window.holds
         lines, ours, ready, given, seen = [], 0, 0, {}, []
         for event in events:
-            when = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else _when(event["public_at"])
-            lines.append(f"    {when}. {event['what']}")
-            named = f'Case {case["id"]}, {when}, "{event["what"]}".'
+            dated = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else when(event["public_at"])
+            lines.append(f"    {dated}. {event['what']}")
+            named = f'Case {case["id"]}, {dated}, "{event["what"]}".'
             was_ready = ready
             held = _stored(conn, [item_key(event["address"])]) if event["address"] else None
             # The line that will say what we hold of it, and its held item.
@@ -748,7 +745,7 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
             timed = item_time(held, by_hand, settings.day_zones)
             if timed:
                 where = "Inside the window." if inside(timed[0]) else "Outside the window."
-                time = f"Its time is {_when(timed[0])}, {timed[1]}. {where}"
+                time = f"Its time is {when(timed[0])}, {timed[1]}. {where}"
             else:
                 time = "It has no time."
             lines.append(f"      Held, {text}. {time}" + (f" {off}" if off else ""))
@@ -780,7 +777,7 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
         else:
             missing = ours - ready
             can_run = (
-                f"no. {missing} of its {numbered(ours, 'event')} on channels that are on"
+                f"no. {missing} of its {plural(ours, 'event')} on channels that are on"
                 f" {'is' if missing == 1 else 'are'} not ready."
             )
         mine = by_case.get(case["id"], [])
@@ -791,8 +788,8 @@ def case_views(conn, settings) -> tuple[list[CaseView], dict]:
         ]
         facts["pairs"] += len(mine)
         facts["pairs_not"] += [f"Case {case['id']}, {said}" for pair, said in zip(mine, states) if pair.state != DONE]
-        opens = "from the oldest item we hold" if start is None else _when(start)
-        closes = _when(window.end) + ("" if case["ends_at"] else ", the time of the fact")
+        opens = "from the oldest item we hold" if start is None else when(start)
+        closes = when(window.end) + ("" if case["ends_at"] else ", the time of the fact")
         must = f"It must name: {' | '.join(case['must_name'])}." if case["must_name"] else "What it must name is left to a person."
         on_source = ready + len(facts["not"]) - not_before
         block = [
@@ -842,7 +839,7 @@ def _x_spend(conn) -> list[str]:
     looked = conn.execute("SELECT coalesce(sum(cost), 0) AS usd, count(*) AS n FROM x_lookup").fetchone()
     return [
         f"X spend, by our own count: ${spent['usd'] + looked['usd']:.2f}:"
-        f" ${spent['usd']:.2f} over {numbered(spent['polls'], 'poll')}"
-        f" and ${looked['usd']:.2f} over {numbered(looked['n'], 'look-up')} of held posts",
+        f" ${spent['usd']:.2f} over {plural(spent['polls'], 'poll')}"
+        f" and ${looked['usd']:.2f} over {plural(looked['n'], 'look-up')} of held posts",
         "  What X cost. X's own count is in its console, and at /2/usage/credits.",
     ]

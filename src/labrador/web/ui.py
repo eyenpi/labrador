@@ -1,6 +1,8 @@
 """The look of every page: one stylesheet, the top bar, and the small parts pages share. Text from a source is
 always escaped here too, and only an http or https address becomes a link."""
 
+import hashlib
+import hmac
 import re
 from datetime import datetime
 from html import escape
@@ -107,6 +109,18 @@ def a(href: str, text) -> str:
     return f'<a href="{escape(href)}">{escape(str(text))}</a>'
 
 
+def source_link(address) -> str:
+    """A stored address as a link when it is a web address, else as text."""
+    if address and re.match(r"https?://", address):
+        return a(address, address)
+    return escape(address or "")
+
+
+def signed(password: str, message: str) -> str:
+    """The token a form or a button carries for message: only a page served behind the password can make it."""
+    return hmac.new(password.encode(), message.encode(), hashlib.sha256).hexdigest()[:32]
+
+
 def page(title: str, body: list[str], *, active: str | None = None, refresh: int | None = None,
          heading: bool = True) -> str:
     """A whole page: the top bar, the title and the body. A page that refreshes itself names the seconds."""
@@ -134,6 +148,11 @@ def short_day(on) -> str:
 
 def money(cost) -> str:
     return f"${cost:.2f}" if cost is not None else "—"
+
+
+def spent(cost) -> str:
+    """What a run or a session has cost so far."""
+    return f"${cost:.2f}" if cost is not None else "no cost yet"
 
 
 def lean(c: dict) -> str:

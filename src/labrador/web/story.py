@@ -7,7 +7,8 @@ from html import escape
 
 from labrador.web import app
 from labrador.web.board import call_row
-from labrador.web.insights import _connect, reading as investment_reading
+from labrador.core import db
+from labrador.web.insights import reading as investment_reading
 from labrador.web.ui import a, day_name, page, pct, tag
 
 
@@ -15,7 +16,7 @@ def _context(dsn, data: dict) -> dict:
     """The day the reading was written, its simulation, the sources its claims quote, and its marks."""
     items = [c["source"]["item"] for c in data["claims"] if "item" in c["source"]] + [data["shown_by"]]
     sources = [c["source"]["source"] for c in data["claims"] if "source" in c["source"]]
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         scope = conn.execute("SELECT s.id, s.title FROM day_run r JOIN simulation s ON s.id = r.simulation_id"
                              " WHERE r.id = %s", (data["run"],)).fetchone()
         found = {("item", r["id"]): r for r in conn.execute("SELECT id, address, title FROM item WHERE id = ANY(%s)", (items,))}
@@ -54,7 +55,7 @@ def _evidence(claims: list[dict], sources: dict) -> list[str]:
 def _alert(dsn, data: dict, reader: str, password: str, back: str) -> list[str]:
     if not data["alert"]:
         return []
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         marks = app._marks_of(conn, reader, data["reading"])
     return [f'<div class="card alert"><b>Alert.</b> {escape(data["alert_why"])}'
             + app._form(password, reader, data["reading"], back, marks) + "</div>"]

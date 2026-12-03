@@ -11,15 +11,12 @@ from psycopg.rows import dict_row
 
 from labrador.fetch.cases import DONE
 from labrador.fetch.evaluate import case_views
-from labrador.ops.status import STYLE, numbered, plain
+from labrador.core.text import plain, plural, when
+from labrador.web.ui import page
 
 # How much of a text the page shows: of an event's item, and of every other item in the window.
 EVENT_CHARS = 500
 ITEM_CHARS = 300
-
-
-def _when(time) -> str:
-    return time.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _text(value) -> str:
@@ -28,7 +25,6 @@ def _text(value) -> str:
 
 
 def _page(title: str, body: list[str]) -> str:
-    from labrador.web.ui import page
     return page(title, body, active="/cases", heading=False)
 
 
@@ -114,9 +110,9 @@ def one(dsn, settings, number: int) -> str | None:
         body.append(f"<p>It must not name: {_text(' | '.join(case['must_not_name']))}.</p>")
     body.append(f"<h2>Its events: {view.held} of {view.on_source} on a source we follow held</h2>")
     for event, said, held in view.events:
-        when = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else _when(event["public_at"])
+        dated = f"{event['public_at']:%Y-%m-%d}" if event["date_only"] else when(event["public_at"])
         body.append(f"<article><h3>{_text(event['what'])}</h3>")
-        body.append(f"<p>{_text(when)}, from {_text(event['time_from'])}. {_text(said)}</p>")
+        body.append(f"<p>{_text(dated)}, from {_text(event['time_from'])}. {_text(said)}</p>")
         if event["address"]:
             body.append(f"<p>{_text(event['address'])}</p>")
         # An item the deletion service removed between the two reads has no text to show.
@@ -135,7 +131,7 @@ def one(dsn, settings, number: int) -> str | None:
         )
         + "</ul>"
     )
-    body.append(f"<h2>Items in its window: {numbered(len(view.items), 'item')}, newest first</h2>")
+    body.append(f"<h2>Items in its window: {plural(len(view.items), 'item')}, newest first</h2>")
     for item_id, time, where in view.items:
         item = items.get(item_id)
         if item is None:
@@ -143,7 +139,7 @@ def one(dsn, settings, number: int) -> str | None:
         filtered = results.get(item_id) or "No result from the filter yet."
         body += [
             f"<article><h3>{_text(item['title'] or item['key'])}</h3>",
-            f"<p>{_when(time)}, {_text(where)}. {_text(', '.join(seen.get(item_id, [])))}. {_text(filtered)}</p>",
+            f"<p>{when(time)}, {_text(where)}. {_text(', '.join(seen.get(item_id, [])))}. {_text(filtered)}</p>",
             f"<p>{_text(item['address'])}</p>",
             *([f"<blockquote>{_text(item['text'][:ITEM_CHARS])}</blockquote>"] if item["text"] else []),
             "</article>",

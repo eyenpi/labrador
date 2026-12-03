@@ -3,6 +3,14 @@
 from importlib import resources
 
 import psycopg
+from psycopg.rows import dict_row
+
+
+def connect(dsn: str, **options) -> psycopg.Connection:
+    """A connection whose rows are dicts and whose times are in UTC, as the reports and pages read them."""
+    conn = psycopg.connect(dsn, row_factory=dict_row, **options)
+    conn.execute("SET TIME ZONE 'UTC'")
+    return conn
 
 
 def migrate(dsn: str) -> list[str]:

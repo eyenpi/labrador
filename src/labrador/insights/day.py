@@ -21,6 +21,7 @@ from labrador.core import problems
 from labrador.insights import tools, views
 from labrador.core.clock import Clock
 from labrador.core.settings import Settings
+from labrador.core.text import when
 
 LOCK = 3_060_611
 # The ids ant apply gave the agents and the environment, committed with the code.
@@ -33,10 +34,6 @@ RUN_SETTINGS = (
     "page_chars", "screen_items", "quote_refusals", "alert_probability", "sec_per_second", "sec_retry_seconds", "sec_hits",
     "find_passages", "find_chars", "day_zones",
 )
-
-
-def _when(time: datetime) -> str:
-    return f"{time:%Y-%m-%d %H:%M} UTC"
 
 
 def _since(conn, run) -> datetime:
@@ -86,19 +83,19 @@ def first_message(run, briefs: str = "brief") -> str:
             " WHERE (fund, public_at) IN (SELECT fund, max(public_at) FROM {h} GROUP BY fund)"
             " ORDER BY fund, document, weight_pct DESC, name"
         ).format(h=view("holding"))).fetchall()
-    lines = [f"The run's time T is {_when(run.at)}. Every tool answers as of T.", "",
-             f"The day's items, {len(items)}, from {_when(since)} to T. The filter's result is a hint only:"]
+    lines = [f"The run's time T is {when(run.at)}. Every tool answers as of T.", "",
+             f"The day's items, {len(items)}, from {when(since)} to T. The filter's result is a hint only:"]
     for i in items:
         hint = f"filter: {i['result']} ({i['reason']})" if i["result"] else "filter: none"
         title = " ".join((i["title"] or "(no title)").split())[: run.settings.first_message_title_chars]
-        lines.append(f"[{i['id']}] {_when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
+        lines.append(f"[{i['id']}] {when(i['time'])} | {i['owner']}, {i['connector']} | {title} | {hint}")
     lines += ["", f"Open threads, {len(threads)}:"]
     for t in threads:
         last = f"{t['last_news']:%Y-%m-%d}" if t["last_news"] else "none"
         lines.append(f"[{t['id']}] {t['title']} | {t['summary']} | opened {t['opened_at']:%Y-%m-%d},"
                      f" last news {last}, {t['items']} item{'s' if t['items'] != 1 else ''}")
     if before and before["could_not"].strip() != "Nothing.":
-        lines += ["", f"What the run of {_when(before['at'])} could not do: {before['could_not']}"]
+        lines += ["", f"What the run of {when(before['at'])} could not do: {before['could_not']}"]
     lines += ["", "The holdings: each fund's positions in its newest document public by T."]
     documents: dict[tuple, list[str]] = {}
     for h in held:
@@ -582,7 +579,7 @@ def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, ag
         )
         logger.info("Reread of thread %s as run %s: session %s", thread_id, run_id, session.id)
         driver = Driver(client, run, session.id, clock, probe=True)
-        status, note = driver.go(f"The run's time T is {_when(run.at)}. Thread {thread_id}, \"{thread['title']}\". Its items: "
+        status, note = driver.go(f"The run's time T is {when(run.at)}. Thread {thread_id}, \"{thread['title']}\". Its items: "
                                  f"{', '.join(str(m) for m in members)}. The question: {question}")
         usage = client.beta.sessions.retrieve(session_id=session.id).usage
     cost = float(Decimal(usage.list_cost.amount) / 100) if usage.list_cost else None

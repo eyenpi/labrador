@@ -6,7 +6,6 @@ the only thing the site writes: a GET form behind the password, with a token mad
 refused from any other origin. Text from a source is always escaped, and only an http or https address becomes a
 link. The same data is JSON under /api/."""
 
-import hashlib
 import hmac
 import re
 from datetime import datetime, timezone
@@ -14,9 +13,10 @@ from html import escape
 from urllib.parse import parse_qs
 
 from labrador.web.ui import from_this_site
-from labrador.web.insights import (
-    STYLE, TITLE, _a, _connect, _cost, _out, _when, as_json,
-    thread as investment_thread, thread_page)
+from labrador.web.insights import TITLE, as_json, thread as investment_thread, thread_page
+from labrador.core import db
+from labrador.core.text import when
+from labrador.web.ui import a, page, signed, source_link, spent
 
 MARKS = ("useful", "not useful", "late", "repeat")
 READERS = {"investment": ("the investment team", "reading", "/readings/"), "ai": ("the AI team", "ai_reading", "/ai/readings/")}
@@ -84,13 +84,13 @@ def precision(conn, reader: str) -> dict:
 
 
 def front(dsn, scope: int | None) -> dict:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return {"simulation": scope, "simulations": simulations(conn),
                 "investment": _team(conn, "investment", scope), "ai": _team(conn, "ai", scope)}
 
 
 def ai_brief(dsn, run_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute("SELECT id AS run, simulation_id AS simulation, at FROM day_run WHERE id = %s",
                              (run_id,)).fetchone()
         if not found:
@@ -112,7 +112,7 @@ def ai_brief(dsn, run_id: int) -> dict | None:
 
 
 def ai_reading(dsn, reading_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute(
             f"SELECT x.id AS reading, x.run_id AS run, r.at, x.thread_id AS thread, {TITLE.format('x.thread_id', 'r.at')}"
             " AS title, x.agent, x.kind, x.what_it_is, x.made_by, x.what_changed, x.shown_by, x.evidence,"
@@ -129,7 +129,7 @@ def ai_thread(dsn, thread_id: int) -> dict | None:
     data = investment_thread(dsn, thread_id)
     if data is None:
         return None
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         data["readings"] = conn.execute(
             "SELECT x.id AS reading, x.run_id AS run, r.at, x.agent, x.alert, x.confidence FROM ai_reading x"
             " JOIN day_run r ON r.id = x.run_id WHERE x.thread_id = %s ORDER BY x.id", (thread_id,)).fetchall()
@@ -137,7 +137,7 @@ def ai_thread(dsn, thread_id: int) -> dict | None:
 
 
 def register(dsn) -> dict:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         orgs = conn.execute(
             "SELECT o.id AS org, o.name, o.kind, (SELECT count(*) FROM channel c WHERE c.org_id = o.id) AS channels,"
             " (SELECT count(DISTINCT a.person_id) FROM affiliation a WHERE a.org_id = o.id) AS people"
@@ -165,7 +165,7 @@ def _owner(conn, column: str, owner_id: int, recent: int) -> dict:
 
 
 def org(dsn, org_id: int, recent: int = 20) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute("SELECT id AS org, name, kind FROM org WHERE id = %s", (org_id,)).fetchone()
         if not found:
             return None
@@ -176,7 +176,7 @@ def org(dsn, org_id: int, recent: int = 20) -> dict | None:
 
 
 def person(dsn, person_id: int, recent: int = 20) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute("SELECT id AS person, name FROM person WHERE id = %s", (person_id,)).fetchone()
         if not found:
             return None
@@ -189,8 +189,8 @@ def person(dsn, person_id: int, recent: int = 20) -> dict | None:
 # The marks.
 
 def token(password: str, reader: str, reading_id: int) -> str:
-    """The token a mark's form carries: only a page served behind the password can know it."""
-    return hmac.new(password.encode(), f"mark {reader} {reading_id}".encode(), hashlib.sha256).hexdigest()[:32]
+    """The token a mark's form carries."""
+    return signed(password, f"mark {reader} {reading_id}")
 
 
 def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
@@ -205,7 +205,7 @@ def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
     if not hmac.compare_digest(fields.get("token", ""), token(password, reader, reading_id)):
         return 403, "The mark's token does not match."
     table, column = READERS[reader][1], "reading_id" if reader == "investment" else "ai_reading_id"
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         if not conn.execute(f"SELECT 1 FROM {table} WHERE id = %s AND alert", (reading_id,)).fetchone():
             return 404, "There is no such alert."
         conn.execute(f"INSERT INTO mark ({column}, mark, marked_at) VALUES (%s, %s, %s)",
@@ -219,11 +219,6 @@ def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
 
 NAV = [("/", "Front page"), ("/register", "Register"), ("/day", "The days"), ("/cases", "Cases"),
        ("/contributors", "Contributors"), ("/status", "Status")]
-
-
-def _page(title: str, body: list[str], active: str | None = None) -> str:
-    from labrador.web.ui import page
-    return page(title, body, active=active)
 
 
 def _form(password: str, reader: str, reading_id: int, back: str, marks: list[str]) -> str:
@@ -251,7 +246,7 @@ def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
         body.append("<p>No brief yet in this scope.</p>")
     else:
         brief_link = f"/day/{newest['run']}" if reader == "investment" else f"/ai/{newest['run']}"
-        body.append(f"<p>The newest brief: {_a(brief_link, f'run {newest['run']}, T {_when(newest['at'])}')}.</p>")
+        body.append(f"<p>The newest brief: {a(brief_link, f'run {newest['run']}, T {when(newest['at'])}')}.</p>")
         body.append("<h3>Alerts</h3>")
         if not newest["alerts"]:
             body.append("<p>No alert. A day with no alert is a normal day.</p>")
@@ -259,25 +254,25 @@ def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
             what = (alert.get("what_it_is") and f"{alert['what_it_is']}: {alert['what_to_do']}. {alert['first_step']}") or ""
             body.append(
                 f'<div class="alert"><p><strong>{escape(alert["line"])}</strong></p>'
-                f"<p>{_a(readings + str(alert['reading']), alert['title'] or f'Reading {alert['reading']}')}"
+                f"<p>{a(readings + str(alert['reading']), alert['title'] or f'Reading {alert['reading']}')}"
                 f", confidence {alert['confidence']:g}. {escape(what)}</p>"
                 f"<p>Why it was flagged: {escape(alert['alert_why'])}</p>"
                 + _form(password, reader, alert["reading"], back, alert["marks"]) + "</div>")
         def lines(heading, entries):
             body.append(f"<h3>{heading}</h3>")
             body.append("<ul>" + "".join(
-                f"<li>{_a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}</li>"
+                f"<li>{a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}</li>"
                 for e in entries) + "</ul>" if entries else "<p>None.</p>")
         lines("Threads that moved", newest["moved"])
         lines("Threads closed", newest["closed"])
     body.append("<h3>Open threads</h3>")
     body.append("<ul>" + "".join(
-        f"<li>{_a(f'/threads/{t['thread']}', t['title'] or f'Thread {t['thread']}')}: {escape(t['summary'] or '')}</li>"
+        f"<li>{a(f'/threads/{t['thread']}', t['title'] or f'Thread {t['thread']}')}: {escape(t['summary'] or '')}</li>"
         for t in team["open"]) + "</ul>" if team["open"] else "<p>None.</p>")
     body.append("<h3>Past briefs</h3>")
     link = (lambda r: f"/day/{r}") if reader == "investment" else (lambda r: f"/ai/{r}")
     body.append("<ul>" + "".join(
-        f"<li>{_a(link(r['run']), _when(r['at']))}: {r['alerts']} alert{'s' if r['alerts'] != 1 else ''}</li>"
+        f"<li>{a(link(r['run']), when(r['at']))}: {r['alerts']} alert{'s' if r['alerts'] != 1 else ''}</li>"
         for r in team["briefs"]) + "</ul>" if team["briefs"] else "<p>None.</p>")
     return body
 
@@ -285,21 +280,21 @@ def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
 def front_page(data, password: str) -> str:
     scope = data["simulation"]
     back = f"/sim/{scope}" if scope else "/"
-    choose = [_a("/", "live")] + [_a(f"/sim/{s['simulation']}", f"simulation {s['simulation']}, {s['starts_on']} to {s['ends_on']}")
+    choose = [a("/", "live")] + [a(f"/sim/{s['simulation']}", f"simulation {s['simulation']}, {s['starts_on']} to {s['ends_on']}")
                                   for s in data["simulations"]]
     body = [f"<p>Showing {'simulation ' + str(scope) if scope else 'live'}. Choose: {' · '.join(choose)}.</p>"]
     if not scope and not data["investment"]["briefs"] and not data["ai"]["briefs"]:
         body.append("<p>No live run yet.</p>")
     body += _team_html("investment", data["investment"], password, back)
     body += _team_html("ai", data["ai"], password, back)
-    return _page("Labrador: what the labs did, and what it means", body)
+    return page("Labrador: what the labs did, and what it means", body)
 
 
 def ai_brief_page(data, password: str) -> str:
     session = data["session"]
-    state = f"{session['status']}, {_cost(session['cost'])}" if session else "no AI session"
+    state = f"{session['status']}, {spent(session['cost'])}" if session else "no AI session"
     body = [f"<p>{'simulation ' + str(data['simulation']) if data['simulation'] else 'live'}, {escape(state)}."
-            f" The investment team's brief of the same run: {_a(f'/day/{data['run']}', f'run {data['run']}')}.</p>"]
+            f" The investment team's brief of the same run: {a(f'/day/{data['run']}', f'run {data['run']}')}.</p>"]
     brief = data["brief"]
     if not brief:
         body.append("<p>No brief yet.</p>")
@@ -309,45 +304,45 @@ def ai_brief_page(data, password: str) -> str:
             body.append("<p>None.</p>")
         for alert in brief["alerts"]:
             body.append(f'<div class="alert"><p><strong>{escape(alert["line"])}</strong></p>'
-                        f"<p>{_a(f'/ai/readings/{alert['reading']}', alert['title'] or f'Reading {alert['reading']}')}."
+                        f"<p>{a(f'/ai/readings/{alert['reading']}', alert['title'] or f'Reading {alert['reading']}')}."
                         f" Why it was flagged: {escape(alert['alert_why'])}</p>"
                         + _form(password, "ai", alert["reading"], f"/ai/{data['run']}", alert["marks"]) + "</div>")
         for heading, key in (("Threads that moved", "moved"), ("Threads closed", "closed")):
             body.append(f"<h2>{heading}</h2>")
             body.append("<ul>" + "".join(
-                f"<li>{_a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}</li>"
+                f"<li>{a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}</li>"
                 for e in brief[key]) + "</ul>" if brief[key] else "<p>None.</p>")
         body.append("<h2>Items that carried instructions for an AI agent</h2>")
-        body.append("<ul>" + "".join(f"<li>{_a(f'/items/{e['item']}', f'Item {e['item']}')}: {escape(e['what'])}</li>"
+        body.append("<ul>" + "".join(f"<li>{a(f'/items/{e['item']}', f'Item {e['item']}')}: {escape(e['what'])}</li>"
                                      for e in brief["instructions"]) + "</ul>" if brief["instructions"] else "<p>None.</p>")
         body += ["<h2>What it could not do</h2>", f"<p>{escape(brief['could_not'])}</p>"]
     body.append("<h2>Readings</h2>")
     body.append("<ul>" + "".join(
-        f"<li>{_a(f'/ai/readings/{r['reading']}', f'Reading {r['reading']}')}{' (alert)' if r['alert'] else ''},"
-        f" {_a(f'/threads/{r['thread']}', r['title'] or f'Thread {r['thread']}')}: {escape(r['what_it_is'])},"
+        f"<li>{a(f'/ai/readings/{r['reading']}', f'Reading {r['reading']}')}{' (alert)' if r['alert'] else ''},"
+        f" {a(f'/threads/{r['thread']}', r['title'] or f'Thread {r['thread']}')}: {escape(r['what_it_is'])},"
         f" {escape(r['kind'])}, {escape(r['what_to_do'])}, confidence {r['confidence']:g}</li>"
         for r in data["readings"]) + "</ul>" if data["readings"] else "<p>No reading.</p>")
-    return _page(f"The AI team's brief, run {data['run']}, T {_when(data['at'])}", body)
+    return page(f"The AI team's brief, run {data['run']}, T {when(data['at'])}", body)
 
 
 def register_page(data) -> str:
     body = ["<h2>Labs and organisations</h2><table><tr><th>Name</th><th>Kind</th><th>Channels</th><th>People</th></tr>"]
-    body += [f"<tr><td>{_a(f'/orgs/{o['org']}', o['name'])}</td><td>{escape(o['kind'])}</td><td>{o['channels']}</td>"
+    body += [f"<tr><td>{a(f'/orgs/{o['org']}', o['name'])}</td><td>{escape(o['kind'])}</td><td>{o['channels']}</td>"
              f"<td>{o['people']}</td></tr>" for o in data["orgs"]]
     body.append("</table><h2>People</h2><table><tr><th>Name</th><th>Now at</th><th>Channels</th></tr>")
-    body += [f"<tr><td>{_a(f'/people/{p['person']}', p['name'])}</td><td>{escape(p['now_at'] or '')}</td>"
+    body += [f"<tr><td>{a(f'/people/{p['person']}', p['name'])}</td><td>{escape(p['now_at'] or '')}</td>"
              f"<td>{p['channels']}</td></tr>" for p in data["people"]]
     body.append("</table>")
-    return _page("The register", body, active="/register")
+    return page("The register", body, active="/register")
 
 
 def _owner_html(data) -> list[str]:
     body = ["<h2>Channels</h2><ul>" + "".join(
-        f"<li>{escape(c['connector'])}{' by ' + escape(c['via']) if c['via'] else ''}: {_out(c['address'])}"
+        f"<li>{escape(c['connector'])}{' by ' + escape(c['via']) if c['via'] else ''}: {source_link(c['address'])}"
         f"{' (paused)' if c['paused'] else ''}</li>" for c in data["channels"]) + "</ul>"]
     body.append("<h2>Recent items</h2>")
     body.append("<ul>" + "".join(
-        f"<li>{_when(i['time'])}, {escape(i['connector'])}: {_a(f'/items/{i['item']}', i['title'] or f'Item {i['item']}')}</li>"
+        f"<li>{when(i['time'])}, {escape(i['connector'])}: {a(f'/items/{i['item']}', i['title'] or f'Item {i['item']}')}</li>"
         for i in data["items"]) + "</ul>" if data["items"] else "<p>None.</p>")
     if data.get("contributions") is not None:
         body.append(data["contributions"])
@@ -355,22 +350,21 @@ def _owner_html(data) -> list[str]:
 
 
 def _tie(t) -> str:
-    when = f"{t['from_date'] or 'before'} to {t['until_date'] or 'now'}"
-    return f"{when}"
+    return f"{t['from_date'] or 'before'} to {t['until_date'] or 'now'}"
 
 
 def org_page(data) -> str:
     body = [f"<p>A {escape(data['kind'])}.</p>", "<h2>People</h2>"]
-    body.append("<ul>" + "".join(f"<li>{_a(f'/people/{p['person']}', p['name'])}, {escape(_tie(p))}</li>"
+    body.append("<ul>" + "".join(f"<li>{a(f'/people/{p['person']}', p['name'])}, {escape(_tie(p))}</li>"
                                  for p in data["people"]) + "</ul>" if data["people"] else "<p>None in the register.</p>")
-    return _page(data["name"], body + _owner_html(data))
+    return page(data["name"], body + _owner_html(data))
 
 
 def person_page(data) -> str:
     body = ["<h2>Ties</h2>"]
-    body.append("<ul>" + "".join(f"<li>{_a(f'/orgs/{t['org']}', t['name'])}, {escape(_tie(t))}</li>"
+    body.append("<ul>" + "".join(f"<li>{a(f'/orgs/{t['org']}', t['name'])}, {escape(_tie(t))}</li>"
                                  for t in data["ties"]) + "</ul>" if data["ties"] else "<p>None in the register.</p>")
-    return _page(data["name"], body + _owner_html(data))
+    return page(data["name"], body + _owner_html(data))
 
 
 def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
@@ -408,12 +402,12 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
         shown = investment_page(dsn, path)
         if shown is None:
             return None
-        body = shown[1].replace("<h2>The brief</h2>", f"<p>{_a(f'/ai/{number}', "The AI team's brief of this run")}.</p>"
+        body = shown[1].replace("<h2>The brief</h2>", f"<p>{a(f'/ai/{number}', "The AI team's brief of this run")}.</p>"
                                 "<h2>The brief</h2>", 1)
         return shown[0], body
     if kind == "threads":
         # An AI team thread shows the AI team's readings. The investment team's threads are step 3's page.
-        with _connect(dsn) as conn:
+        with db.connect(dsn) as conn:
             mine = conn.execute("SELECT 1 FROM thread WHERE id = %s AND reader = 'ai'", (number,)).fetchone()
         if not mine:
             return None
@@ -435,7 +429,7 @@ def case_section(dsn, settings, number: int) -> str:
     """What a case's page adds after its events: each thread in any scope that holds one of its events, with the
     thread's readings and their times, and then the fact, as a record."""
     from labrador.fetch.evaluate import case_views
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         view = next((v for v in case_views(conn, settings)[0] if v.case["id"] == number), None)
         if view is None:
             return ""
@@ -459,17 +453,17 @@ def case_section(dsn, settings, number: int) -> str:
         body.append("<p>No thread holds one of its events yet.</p>")
     for t in threads:
         scope = f"simulation {t['simulation']}" if t["simulation"] else "live"
-        body.append(f"<h3>{_a(f'/threads/{t['thread']}', t['title'] or f'Thread {t['thread']}')}, {escape(scope)},"
+        body.append(f"<h3>{a(f'/threads/{t['thread']}', t['title'] or f'Thread {t['thread']}')}, {escape(scope)},"
                     f" for {escape(READERS[t['reader']][0])}</h3><ul>")
         link = READERS[t["reader"]][2]
         for r in t["readings"]:
-            when = "before the fact" if r["at"] < fact_at else "after the fact"
+            side = "before the fact" if r["at"] < fact_at else "after the fact"
             what = ("; ".join(f"{c['name']} ({c['ticker']}): {c['direction']}" for c in r["companies"]) or "no company"
                     if t["reader"] == "investment" else f"{r['what_it_is']}: {r['what_to_do']}")
-            body.append(f"<li>{_a(link + str(r['reading']), f'Reading {r['reading']}')}, {_when(r['at'])}, {when}"
+            body.append(f"<li>{a(link + str(r['reading']), f'Reading {r['reading']}')}, {when(r['at'])}, {side}"
                         f"{', an alert' if r['alert'] else ''}, confidence {r['confidence']:g}: {escape(what)}</li>")
         body.append("</ul>" if t["readings"] else "<li>No reading.</li></ul>")
-    body += ["<h2>Then the fact</h2>", f"<p>{_when(fact_at)}. {escape(view.case['fact'])}</p>",
+    body += ["<h2>Then the fact</h2>", f"<p>{when(fact_at)}. {escape(view.case['fact'])}</p>",
              "<p>What the shares did is a record of what happened, not a forecast. The system never sees a price.</p>"]
     return "\n".join(body)
 
@@ -478,7 +472,7 @@ def case_section(dsn, settings, number: int) -> str:
 
 def contributors_data(dsn) -> dict | None:
     """The newest finished run of all owners, its contributors by score with their inputs, and its contributions."""
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute("SELECT id AS run, at, window_days, model, cost, refused FROM contributor_run"
                              " WHERE status = 'finished' AND owners IS NULL ORDER BY at DESC, id DESC LIMIT 1").fetchone()
         if not found:
@@ -491,7 +485,7 @@ def contributors_data(dsn) -> dict | None:
 
 
 def contributions_of(dsn, column: str, owner_id: int) -> list[dict]:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             f"SELECT c.id, c.name, c.what, c.kind, c.on_date, c.items, c.why, c.reader, c.score, c.inputs, r.at,"
             f" r.window_days FROM contribution c JOIN contributor_run r ON r.id = c.run_id WHERE c.{column} = %s AND"
@@ -506,18 +500,18 @@ SCORE_SAID = ("A contribution's score is the mean of three ranks among all contr
 
 def contributors_page(data) -> str:
     if data is None:
-        return _page("Contributors", ["<p>No run yet.</p>"], active="/contributors")
-    body = [f"<p>The window: {data['window_days']} days to {_when(data['at'])}. {escape(SCORE_SAID)}"
-            f" Read by {escape(data['model'])}, {_cost(data['cost'])}; {data['refused']} contributions were dropped"
+        return page("Contributors", ["<p>No run yet.</p>"], active="/contributors")
+    body = [f"<p>The window: {data['window_days']} days to {when(data['at'])}. {escape(SCORE_SAID)}"
+            f" Read by {escape(data['model'])}, {spent(data['cost'])}; {data['refused']} contributions were dropped"
             " because a quote was not in its item.</p>",
             "<table><tr><th>Lab or person</th><th>Score</th><th>Contributions</th><th>Items</th>"
             "<th>Items in the window before</th></tr>"]
     for c in data["contributors"]:
         link = f"/orgs/{c['org']}" if c["org"] else f"/people/{c['person']}"
-        body.append(f"<tr><td>{_a(link, c['name'])}</td><td>{c['score']:g}</td><td>{c['inputs']['contributions']}</td>"
+        body.append(f"<tr><td>{a(link, c['name'])}</td><td>{c['score']:g}</td><td>{c['inputs']['contributions']}</td>"
                     f"<td>{c['inputs']['items']}</td><td>{c['before']['items']}</td></tr>")
     body.append("</table>")
-    return _page("Contributors", body, active="/contributors")
+    return page("Contributors", body, active="/contributors")
 
 
 def contributions_html(contributions: list[dict], owner_kind: str) -> str:
@@ -525,10 +519,10 @@ def contributions_html(contributions: list[dict], owner_kind: str) -> str:
         return "<h2>Key contributions</h2><p>None in the newest run.</p>"
     first = contributions[0]
     whose = "the lab's own channels" if owner_kind == "orgs" else "the person's own channels"
-    out = [f"<h2>Key contributions, {first['window_days']} days to {_when(first['at'])}</h2>",
+    out = [f"<h2>Key contributions, {first['window_days']} days to {when(first['at'])}</h2>",
            f"<p>From {whose}. {escape(SCORE_SAID)}</p><ol>"]
     for c in contributions:
-        quotes = "".join(f"<blockquote>{escape(e['quote'])}</blockquote><p>From {_a(f'/items/{e['item']}', f'item {e['item']}')}.</p>"
+        quotes = "".join(f"<blockquote>{escape(e['quote'])}</blockquote><p>From {a(f'/items/{e['item']}', f'item {e['item']}')}.</p>"
                          for e in c["items"])
         inputs = c["inputs"]
         out.append(f"<li><p><strong>{escape(c['name'])}</strong>, a {escape(c['kind'])}, {c['on_date']}, for"

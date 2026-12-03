@@ -21,7 +21,8 @@ from labrador.filter import run as filter_run
 from labrador.insights import ai, contributors, day, simulations
 from labrador.ops import mail, marks
 from labrador.ops.check import wrong
-from labrador.ops.status import plain, report
+from labrador.core.text import plain
+from labrador.ops.status import report
 from labrador.ops.timer import calendar
 from labrador.register import edit as register
 from labrador.register.seed import SeedError, cases, holdings, known, seed

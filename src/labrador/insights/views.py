@@ -14,7 +14,7 @@ from decimal import Decimal
 
 import psycopg
 from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
 from labrador.fetch.cases import TIMED, given_by, item_time

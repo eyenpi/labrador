@@ -10,15 +10,12 @@ from psycopg.rows import dict_row
 
 from labrador.core.settings import Settings
 from labrador.ops.status import OPEN_PROBLEMS, problem_lines
+from labrador.core.text import when
 
 # A run with an alert in either team's brief, with both briefs' alerts.
 BRIEF = ("SELECT r.id, r.at, r.simulation_id, coalesce(b.alerts, '[]') AS alerts, coalesce(a.alerts, '[]') AS ai_alerts"
          " FROM day_run r LEFT JOIN brief b ON b.run_id = r.id LEFT JOIN ai_brief a ON a.run_id = r.id"
          " WHERE jsonb_array_length(coalesce(b.alerts, '[]')) + jsonb_array_length(coalesce(a.alerts, '[]')) > 0")
-
-
-def _when(time: datetime) -> str:
-    return f"{time:%Y-%m-%d %H:%M} UTC"
 
 
 def _subject(text: str) -> str:
@@ -55,8 +52,8 @@ def text(dsn: str, settings: Settings, *, after: int | None = None, run: int | N
     scope = "The day's run" if found["simulation_id"] is None else f"Simulation {found['simulation_id']}'s run"
     lines = [str(found["id"]),
              _subject(f"Labrador alert: {(alerts + ai_alerts)[0]['line']}" if count == 1
-                      else f"Labrador: {count} alerts from the run of {_when(found['at'])}"),
-             f"{scope} of {_when(found['at'])} raised {raised}."]
+                      else f"Labrador: {count} alerts from the run of {when(found['at'])}"),
+             f"{scope} of {when(found['at'])} raised {raised}."]
     for alert in alerts:
         reading = readings[alert["reading"]]
         lines += ["", " ".join(alert["line"].split())]

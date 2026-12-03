@@ -7,7 +7,7 @@ from datetime import timedelta
 from html import escape
 
 from labrador.web import app
-from labrador.web.insights import _connect
+from labrador.core import db
 from labrador.web.ui import IMPACT, a, day_name, page, pct, plural, short_day, tag
 
 # Biggest impact first, among calls as sure.
@@ -20,7 +20,7 @@ TEAMS = ("investment", "ai")
 # The data.
 
 def newest_live(dsn) -> int | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute("SELECT id FROM day_run WHERE simulation_id IS NULL ORDER BY at DESC, id DESC LIMIT 1").fetchone()
     return found and found["id"]
 
@@ -51,7 +51,7 @@ def newest_tries(rows: list[dict]) -> list[dict]:
 
 
 def data(dsn, run_id: int, settings) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         run = conn.execute(
             "SELECT r.id AS run, r.at, r.status, r.simulation_id AS simulation, b.alerts, x.alerts AS ai_alerts,"
             " (SELECT status FROM ai_session WHERE run_id = r.id ORDER BY id DESC LIMIT 1) AS ai_status"
@@ -84,7 +84,7 @@ def data(dsn, run_id: int, settings) -> dict | None:
 
 def days(dsn) -> dict:
     """Each live day, newest first, with both teams' alerts and how many calls and to-dos it made."""
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         rows = conn.execute(
             "SELECT r.id AS run, r.at, r.status, b.alerts, x.alerts AS ai_alerts,"
             f" (SELECT count(*) FROM reading y CROSS JOIN LATERAL jsonb_array_elements(y.companies) c"

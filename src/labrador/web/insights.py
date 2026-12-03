@@ -8,8 +8,10 @@ from datetime import datetime
 from decimal import Decimal
 from html import escape
 
-import psycopg
-from psycopg.rows import dict_row
+from labrador.core import db
+from labrador.core.text import when
+from labrador.web.ui import a, page, source_link, spent
+
 
 # /day, /day/<run>, /threads/<n>, /readings/<n>, /items/<n>, /sources/<n>, each also under /api/.
 PATH = re.compile(r"/(api/)?(day|threads|readings|items|sources)(?:/(\d{1,9}))?")
@@ -21,14 +23,8 @@ OWNER = """(SELECT coalesce(o.name, p.name) FROM sighting s JOIN channel c ON c.
             WHERE s.item_id = {} ORDER BY s.seen_at, s.channel_id LIMIT 1)"""
 
 
-def _connect(dsn):
-    conn = psycopg.connect(dsn, row_factory=dict_row)
-    conn.execute("SET TIME ZONE 'UTC'")
-    return conn
-
-
 def runs(dsn) -> list[dict]:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             "SELECT r.id AS run, r.simulation_id AS simulation, r.at, r.status, r.list_cost AS cost, r.note,"
             " b.run_id IS NOT NULL AS brief, coalesce(jsonb_array_length(b.alerts), 0) AS alerts"
@@ -37,7 +33,7 @@ def runs(dsn) -> list[dict]:
 
 
 def run(dsn, run_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute(
             "SELECT id AS run, simulation_id AS simulation, at, status, list_cost AS cost, note, started_at, ended_at"
             " FROM day_run WHERE id = %s", (run_id,)).fetchone()
@@ -61,7 +57,7 @@ def run(dsn, run_id: int) -> dict | None:
 
 
 def thread(dsn, thread_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         found = conn.execute(
             "SELECT id AS thread, simulation_id AS simulation, opened_by, split_from FROM thread WHERE id = %s",
             (thread_id,)).fetchone()
@@ -83,7 +79,7 @@ def thread(dsn, thread_id: int) -> dict | None:
 
 
 def reading(dsn, reading_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             f"SELECT x.id AS reading, x.run_id AS run, r.at, x.thread_id AS thread, {TITLE.format('x.thread_id', 'r.at')}"
             " AS title, x.agent, x.what_changed, x.shown_by, x.chain_link, x.companies, x.claims, x.objection,"
@@ -92,7 +88,7 @@ def reading(dsn, reading_id: int) -> dict | None:
 
 
 def item(dsn, item_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             f"SELECT i.id AS item, i.address, i.title, coalesce(t.at, i.published_at, i.first_seen_at) AS time,"
             f" {OWNER.format('i.id')} AS owner, f.result AS filter, f.reason AS filter_reason, i.text"
@@ -103,7 +99,7 @@ def item(dsn, item_id: int) -> dict | None:
 
 
 def source(dsn, source_id: int) -> dict | None:
-    with _connect(dsn) as conn:
+    with db.connect(dsn) as conn:
         return conn.execute(
             "SELECT id AS source, kind, address, title, public_at, text FROM source WHERE id = %s",
             (source_id,)).fetchone()
@@ -122,37 +118,12 @@ def as_json(data) -> str:
 
 # The pages.
 
-STYLE = ("body{font:16px/1.5 system-ui,sans-serif;max-width:50em;margin:2em auto;padding:0 1em}"
-         "blockquote{border-left:3px solid #999;margin:0.5em 0;padding-left:1em}.text{white-space:pre-wrap}"
-         "td,th{padding:0 0.6em 0 0;text-align:left;vertical-align:top}")
-
-
-def _when(time) -> str:
-    return time.strftime("%Y-%m-%d %H:%M UTC") if time else "no time"
-
-
-def _a(href: str, text) -> str:
-    return f'<a href="{escape(href)}">{escape(str(text))}</a>'
-
-
-def _out(address) -> str:
-    """A stored address as a link when it is a web address, else as text."""
-    if address and re.match(r"https?://", address):
-        return _a(address, address)
-    return escape(address or "")
-
-
 def _page(title: str, body: list[str]) -> str:
-    from labrador.web.ui import page
     return page(title, body, active="/day")
 
 
 def _scope(data) -> str:
     return f"simulation {data['simulation']}" if data["simulation"] else "live"
-
-
-def _cost(cost) -> str:
-    return f"${cost:.2f}" if cost is not None else "no cost yet"
 
 
 def _company(c) -> str:
@@ -164,14 +135,14 @@ def runs_page(rows) -> str:
     body = ["<table><tr><th>Run</th><th>Scope</th><th>T</th><th>Status</th><th>Cost</th><th>Alerts</th></tr>"]
     for r in rows:
         alerts = r["alerts"] if r["brief"] else "no brief"
-        body.append(f"<tr><td>{_a(f'/day/{r['run']}', r['run'])}</td><td>{escape(_scope(r))}</td>"
-                    f"<td>{_when(r['at'])}</td><td>{escape(r['status'])}</td><td>{_cost(r['cost'])}</td>"
+        body.append(f"<tr><td>{a(f'/day/{r['run']}', r['run'])}</td><td>{escape(_scope(r))}</td>"
+                    f"<td>{when(r['at'])}</td><td>{escape(r['status'])}</td><td>{spent(r['cost'])}</td>"
                     f"<td>{escape(str(alerts))}</td></tr>")
     return _page("The days", [*body, "</table>"] if rows else ["<p>No run yet.</p>"])
 
 
 def run_page(data) -> str:
-    body = [f"<p>{escape(_scope(data))}, {escape(data['status'])}, {_cost(data['cost'])}."
+    body = [f"<p>{escape(_scope(data))}, {escape(data['status'])}, {spent(data['cost'])}."
             f"{' ' + escape(data['note']) if data['note'] else ''}</p>", "<h2>The brief</h2>"]
     brief = data["brief"]
     if not brief:
@@ -181,22 +152,22 @@ def run_page(data) -> str:
             body.append(f"<h3>{heading}</h3>")
             body.append("<ul>" + "".join(f"<li>{line(e)}</li>" for e in entries) + "</ul>" if entries else "<p>None.</p>")
 
-        listed("Alerts", brief["alerts"], lambda e: f"{_a(f'/readings/{e['reading']}', f'Reading {e['reading']}')}: {escape(e['line'])}")
+        listed("Alerts", brief["alerts"], lambda e: f"{a(f'/readings/{e['reading']}', f'Reading {e['reading']}')}: {escape(e['line'])}")
         def thread_line(e):
-            return f"{_a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}"
+            return f"{a(f'/threads/{e['thread']}', e.get('title') or f'Thread {e['thread']}')}: {escape(e['line'])}"
 
         listed("Threads that moved", brief["moved"], thread_line)
         listed("Threads closed", brief["closed"], thread_line)
         listed("Items that carried instructions for an AI agent", brief["instructions"],
-               lambda e: f"{_a(f'/items/{e['item']}', f'Item {e['item']}')}: {escape(e['what'])}")
+               lambda e: f"{a(f'/items/{e['item']}', f'Item {e['item']}')}: {escape(e['what'])}")
         body += ["<h3>What it could not do</h3>", f"<p>{escape(brief['could_not'])}</p>"]
     body.append("<h2>Readings</h2>")
     body.append("<ul>" + "".join(
-        f"<li>{_a(f'/readings/{r['reading']}', f'Reading {r['reading']}')}{' (alert)' if r['alert'] else ''},"
-        f" {_a(f'/threads/{r['thread']}', r['title'] or f'Thread {r['thread']}')}, by the {escape(r['agent'])},"
+        f"<li>{a(f'/readings/{r['reading']}', f'Reading {r['reading']}')}{' (alert)' if r['alert'] else ''},"
+        f" {a(f'/threads/{r['thread']}', r['title'] or f'Thread {r['thread']}')}, by the {escape(r['agent'])},"
         f" confidence {r['confidence']:g}: {escape('; '.join(_company(c) for c in r['companies']) or 'no company')}</li>"
         for r in data["readings"]) + "</ul>" if data["readings"] else "<p>No reading.</p>")
-    return _page(f"Run {data['run']}, T {_when(data['at'])}", body)
+    return _page(f"Run {data['run']}, T {when(data['at'])}", body)
 
 
 def thread_page(data) -> str:
@@ -205,24 +176,24 @@ def thread_page(data) -> str:
     if last.get("final_line"):
         body.append(f"<p>{escape(last['final_line'])}</p>")
     body.append("<h2>Items</h2><ul>" + "".join(
-        f"<li>{_a(f'/items/{i['item']}', i['title'] or f'Item {i['item']}')}, {_when(i['time'])}: {escape(i['why'] or '')}"
+        f"<li>{a(f'/items/{i['item']}', i['title'] or f'Item {i['item']}')}, {when(i['time'])}: {escape(i['why'] or '')}"
         f"{' (removed)' if i['removed_by'] else ''}</li>" for i in data["items"]) + "</ul>")
     body.append("<h2>Readings</h2><ul>" + "".join(
-        f"<li>{_a(f'/readings/{r['reading']}', f'Reading {r['reading']}')} of {_a(f'/day/{r['run']}', f'run {r['run']}')},"
-        f" T {_when(r['at'])}{', an alert' if r['alert'] else ''}, confidence {r['confidence']:g}</li>"
+        f"<li>{a(f'/readings/{r['reading']}', f'Reading {r['reading']}')} of {a(f'/day/{r['run']}', f'run {r['run']}')},"
+        f" T {when(r['at'])}{', an alert' if r['alert'] else ''}, confidence {r['confidence']:g}</li>"
         for r in data["readings"]) + "</ul>")
     body.append("<h2>History</h2><ul>" + "".join(
-        f"<li>{_a(f'/day/{s['run']}', f'Run {s['run']}')}: {escape(s['action'])}, {escape(s['state'])}. {escape(s['reason'] or '')}</li>"
+        f"<li>{a(f'/day/{s['run']}', f'Run {s['run']}')}: {escape(s['action'])}, {escape(s['state'])}. {escape(s['reason'] or '')}</li>"
         for s in data["states"]) + "</ul>")
     return _page(last.get("title") or f"Thread {data['thread']}", body)
 
 
 def reading_page(data) -> str:
     body = [
-        f"<p>{_a(f'/threads/{data['thread']}', data['title'] or f'Thread {data['thread']}')},"
-        f" {_a(f'/day/{data['run']}', f'run {data['run']}')}, T {_when(data['at'])}, by the {escape(data['agent'])}.</p>",
+        f"<p>{a(f'/threads/{data['thread']}', data['title'] or f'Thread {data['thread']}')},"
+        f" {a(f'/day/{data['run']}', f'run {data['run']}')}, T {when(data['at'])}, by the {escape(data['agent'])}.</p>",
         "<h2>What changed</h2>", f"<p>{escape(data['what_changed'])} Shown by "
-        f"{_a(f'/items/{data['shown_by']}', f'item {data['shown_by']}')}.</p>",
+        f"{a(f'/items/{data['shown_by']}', f'item {data['shown_by']}')}.</p>",
         "<h2>Link in the chain</h2>", f"<p>{escape(data['chain_link'])}</p>", "<h2>Companies</h2>",
     ]
     body.append("<ul>" + "".join(
@@ -231,7 +202,7 @@ def reading_page(data) -> str:
     body.append("<h2>Claims</h2><ol>")
     for claim in data["claims"]:
         kind, number = next(iter(claim["source"].items()))
-        where = _a(f"/items/{number}", f"item {number}") if kind == "item" else _a(f"/sources/{number}", f"filing {number}")
+        where = a(f"/items/{number}", f"item {number}") if kind == "item" else a(f"/sources/{number}", f"filing {number}")
         body.append(f"<li><p>{escape(claim['sentence'])}</p><blockquote>{escape(claim['quote'])}</blockquote>"
                     f"<p>From {where}.</p></li>")
     body.append("</ol>")
@@ -245,7 +216,7 @@ def reading_page(data) -> str:
 
 
 def item_page(data) -> str:
-    body = [f"<p>{escape(data['owner'] or 'No owner')}, {_when(data['time'])}. {_out(data['address'])}</p>"]
+    body = [f"<p>{escape(data['owner'] or 'No owner')}, {when(data['time'])}. {source_link(data['address'])}</p>"]
     if data["filter"]:
         body.append(f"<p>The filter: {escape(data['filter'])}. {escape(data['filter_reason'] or '')}</p>")
     body.append(f'<div class="text">{escape(data["text"] or "")}</div>')
@@ -253,7 +224,7 @@ def item_page(data) -> str:
 
 
 def source_page(data) -> str:
-    body = [f"<p>A {escape(data['kind'])}, public {_when(data['public_at'])}. {_out(data['address'])}</p>",
+    body = [f"<p>A {escape(data['kind'])}, public {when(data['public_at'])}. {source_link(data['address'])}</p>",
             f'<div class="text">{escape(data["text"] or "")}</div>']
     return _page(data["title"] or f"Source {data['source']}", body)
 

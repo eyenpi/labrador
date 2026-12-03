@@ -25,6 +25,7 @@ from labrador.filter.decide import (
 from labrador.filter.jev import Busy, Down, Failed, Jev, KeyRefused
 from labrador.filter.questions import load
 from labrador.filter.repeats import first_items
+from labrador.core import db
 
 log = logging.getLogger(__name__)
 
@@ -364,8 +365,7 @@ def on_case(dsn, settings, number, *, key, transport=None, clock=None, questions
     """
     questions = questions or load()
     version = Versions.of(settings, questions)
-    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
-        conn.execute("SET TIME ZONE 'UTC'")
+    with db.connect(dsn, autocommit=True) as conn:
         case = conn.execute('SELECT * FROM "case" WHERE id = %s', (number,)).fetchone()
         if case is None:
             return [f"There is no case {number}."], False
