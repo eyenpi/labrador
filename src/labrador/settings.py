@@ -272,8 +272,10 @@ class Settings(_Strict):
     quote_refusals: int = Field(3, ge=1)
     # An alert needs a company whose lean is at least this likely and touches a large part of what it earns.
     alert_probability: float = Field(0.7, ge=0.5, le=1)
-    # The days a day's board looks back over for each company's newest call and each to-do, that day included.
-    board_days: int = Field(7, ge=1)
+    # The most stories one team's report of the day tells.
+    report_stories: int = Field(6, ge=1)
+    # The app's address, which the email of a day's highlights links to. Empty, the email gives the page's path.
+    report_address: str = ""
     # The newest live run's alerts are mailed when the run is at most this many hours old, so a server's first
     # send is not a pile of old alerts.
     alert_mail_hours: float = Field(24, gt=0)

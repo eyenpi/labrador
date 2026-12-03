@@ -188,6 +188,8 @@ def test_dev_goes_live_every_day_and_reads_x_within_the_budgets_ali_gave():
         "problem_mail_on": True,
         "read_every_days": {"web": 1 / 24, "page": 1 / 24, "openalex": 1, "github": 1, "huggingface": 1, "x": 1,
                             "press": 1 / 24},
+        # The email of a day's highlights links to the day's reports on dev's app.
+        "report_address": "https://d1mzdtgfv6bmlv.cloudfront.net",
     }
 
 

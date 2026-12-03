@@ -9,7 +9,7 @@ import hmac
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from labrador import app_page, cases_page, day_page, insights_page, sims_page, story_page
+from labrador import app_page, cases_page, day_page, insights_page, sims_page
 from labrador.status import page
 
 
@@ -32,14 +32,6 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
         def do_GET(self):
             if not self._has_the_password():
                 self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})
-            elif self.path.startswith("/marks?"):
-                # A reader's mark on an alert, from the alert's own form.
-                status, said = app_page.mark(dsn, password, self.path.partition("?")[2].encode()[: settings.mark_body_bytes],
-                                             self.headers)
-                if status == 303:
-                    self._answer(303, "Marked.", {"Location": said})
-                else:
-                    self._answer(status, said)
             elif self.path.startswith("/sims/new?"):
                 # A simulation asked from the form. The worker runs it; the page only stores it.
                 status, said = sims_page.start(dsn, settings, password, self.path.partition("?")[2][:2000], self.headers, now())
@@ -52,19 +44,15 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
                 self._answer(200, sims_page.listing_page(sims_page.listing(dsn), password, settings),
                              kind="text/html; charset=utf-8")
             elif (one := re.fullmatch(r"/sim/(\d{1,9})", self.path)) and (found := sims_page.one(dsn, int(one[1]))):
-                self._answer(200, sims_page.one_page(found, password, settings.alert_probability), kind="text/html; charset=utf-8")
+                self._answer(200, sims_page.one_page(found, password), kind="text/html; charset=utf-8")
             elif self.path == "/":
                 newest = day_page.newest_live(dsn)
-                self._answer(200, day_page.board_page(day_page.data(dsn, newest, settings)) if newest
-                             else day_page.empty_page(), kind="text/html; charset=utf-8")
-            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := day_page.data(dsn, int(shown[1]), settings)):
-                self._answer(200, day_page.board_page(found), kind="text/html; charset=utf-8")
-            elif self.path == "/days":
-                self._answer(200, day_page.days_page(day_page.days(dsn), settings.alert_probability),
+                self._answer(200, day_page.day_page(day_page.data(dsn, newest)) if newest else day_page.empty_page(),
                              kind="text/html; charset=utf-8")
-            elif (shown := re.fullmatch(r"/(ai/)?readings/(\d{1,9})", self.path)) and (
-                    found := (story_page.ai if shown[1] else story_page.investment)(dsn, int(shown[2]), password)):
-                self._answer(200, found, kind="text/html; charset=utf-8")
+            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := day_page.data(dsn, int(shown[1]))):
+                self._answer(200, day_page.day_page(found), kind="text/html; charset=utf-8")
+            elif self.path == "/days":
+                self._answer(200, day_page.days_page(day_page.days(dsn)), kind="text/html; charset=utf-8")
             elif self.path == "/status":
                 self._answer(200, page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
             elif found := app_page.answer(dsn, self.path, password):

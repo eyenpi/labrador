@@ -105,9 +105,12 @@ def test_the_ai_brief_lists_only_its_own_alerts_and_is_kept_apart_from_the_inves
     with ai.ai_views(dsn, run.id) as ai_run:
         thread_id = open_thread(ai_run, ai.AGENT, post, "A grader for agents")
         alert = ok(answer(ai_run, ai.AGENT, "write_reading", reading(thread_id, post)))["reading"]
-        brief = {"moved": [{"thread": thread_id, "line": "new"}], "closed": [], "instructions": [], "could_not": "nothing"}
-        not_an_alert = answer(ai_run, ai.AGENT, "write_brief", brief | {"alerts": [{"reading": alert + 1, "line": "x"}]})
-        written = answer(ai_run, ai.AGENT, "write_brief", brief | {"alerts": [{"reading": alert, "line": "Try it."}]})
+        brief = {"headline": "A grader.", "watching": [{"thread": thread_id, "line": "new"}], "instructions": [],
+                 "could_not": "nothing"}
+        not_an_alert = answer(ai_run, ai.AGENT, "write_brief", brief | {"stories": [
+            {"reading": alert + 1, "title": "x", "text": "x", "highlight": True}]})
+        written = answer(ai_run, ai.AGENT, "write_brief", brief | {"stories": [
+            {"reading": alert, "title": "Try it.", "text": "A grader.", "highlight": True}]})
 
     assert not_an_alert.is_error
     assert not written.is_error, written.text
@@ -128,7 +131,7 @@ from tests.made_up_session import call, client, idle  # noqa: E402
 AGENTS = {"lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2},
           "environment": "env_made_up"}
 AI_AGENTS = {"ai": {"id": "agent_ai", "version": 1}, "environment": "env_made_up"}
-BRIEF = {"alerts": [], "moved": [], "closed": [], "instructions": [], "could_not": "Nothing."}
+BRIEF = {"headline": "A quiet day.", "stories": [], "watching": [], "instructions": [], "could_not": "Nothing."}
 
 
 class NoWait(Clock):

@@ -1,4 +1,4 @@
-"""The email of a brief's alerts. `labrador mail` prints it, and the server sends it to the environment's topic
+"""The email of a day's highlights. `labrador mail` prints it, and the server sends it to the environment's topic
 once: its first line is the run, which the server keeps so as not to send it again, its second the subject, the
 rest the body."""
 
@@ -13,11 +13,14 @@ from tests.made_up_day import HOUR, T, live_run, sim_run
 from tests.test_readings import LEANING, claim, open_thread, reading, setup
 
 LINE = "Data Store Inc loses its chief executive to a lab."
+STORY = "A lab hired Data Store's chief executive. Investors are likely to expect less from it for a while."
 # A live run sees what fetch had seen by its time, and the made-up items were seen on 1 December.
 LIVE = datetime(2026, 12, 2, 13, 0, tzinfo=timezone.utc)
+REPORTS = "The day's reports: https://d1mzdtgfv6bmlv.cloudfront.net/day/{}"
 
 
 def day(db, dsn, run, post, alert=True):
+    """A day whose lead wrote one reading and its report, the reading's story a highlight when it is an alert."""
     with run as r:
         thread_id = open_thread(r, post)
         written = answer(r, "analyst", "write_reading", reading(
@@ -25,8 +28,9 @@ def day(db, dsn, run, post, alert=True):
             companies=[LEANING, reading(0, 0)["companies"][1]], alert=alert))
         reading_id = json.loads(written.text)["reading"]
         brief = answer(r, "lead", "write_brief", {
-            "alerts": [{"reading": reading_id, "line": LINE}] if alert else [],
-            "moved": [], "closed": [], "instructions": [], "could_not": "Nothing."})
+            "headline": "A lab hires a listed company's chief executive.",
+            "stories": [{"reading": reading_id, "title": LINE, "text": STORY, "highlight": alert}],
+            "watching": [], "instructions": [], "could_not": "Nothing."})
         assert not brief.is_error, brief.text
     return r.id, reading_id
 
@@ -36,27 +40,29 @@ def mail(capsys, *args):
     return capsys.readouterr().out
 
 
-def test_a_live_briefs_alert_is_mailed_with_its_company_lean_and_reading(db, dsn, capsys, monkeypatch):
+def test_a_live_days_highlight_is_mailed_with_its_story_its_calls_and_the_link_to_the_days_reports(db, dsn, capsys, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
-    run_id, reading_id = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00")
 
     assert out.splitlines() == [
         str(run_id),
-        "Labrador alert: Data Store Inc loses its chief executive to a lab.",
-        "The day's run of 2026-12-02 13:00 UTC raised 1 alert.",
+        f"Labrador: {LINE}",
+        "The highlight of Wed 2 Dec 2026.",
+        "",
+        "For PMs",
         "",
         LINE,
-        "Data Store Inc (DATA): down, probability 0.80, size large, named",
-        "What changed: A lab hired the chief executive of a listed database company.",
-        "Objection: She may have planned to leave anyway.",
-        f"Reading {reading_id}: /readings/{reading_id} on the app.",
+        STORY,
+        "SELL DATA Data Store Inc: 80% sure, big impact",
+        "",
+        REPORTS.format(run_id),
     ]
 
 
-def test_nothing_is_mailed_twice_or_late_or_without_an_alert_or_from_a_simulation(db, dsn, capsys, monkeypatch):
+def test_nothing_is_mailed_twice_or_late_or_without_a_highlight_or_from_a_simulation(db, dsn, capsys, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
     post = setup(db)
@@ -66,45 +72,46 @@ def test_nothing_is_mailed_twice_or_late_or_without_an_alert_or_from_a_simulatio
 
     # The run the server sent last.
     assert mail(capsys, "--after", str(run_id), "--at", "2026-12-04T14:00") == ""
-    # A brief older than alert_mail_hours is not sent, so the first send on a server is not a pile of old ones.
+    # A report older than alert_mail_hours is not sent, so the first send on a server is not a pile of old ones.
     assert mail(capsys, "--after", "0", "--at", "2026-12-03T14:00") == ""
     assert quiet > run_id and simulated > run_id
-    # A person may send a run of their choice, a simulated one too, to try the way an email goes.
-    assert mail(capsys, "--run", str(simulated)).splitlines()[0] == str(simulated)
+    # A person may send a run of their choice, a simulated one too, to see the email it would have made.
+    assert mail(capsys, "--run", str(simulated)).splitlines()[:3] == [
+        str(simulated), f"Labrador: {LINE}", "The highlight of Mon 28 Sep 2026, in a simulation."]
     assert mail(capsys, "--run", str(quiet)) == ""
 
 
-def test_the_ai_teams_alerts_of_the_same_run_follow_under_their_own_heading(db, dsn, capsys, monkeypatch):
+def test_the_dev_reports_highlights_follow_the_pm_reports_under_their_own_heading(db, dsn, capsys, monkeypatch):
     from tests.test_app import ai_alert
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
-    run_id, reading_id = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
-    _, ai_reading_id, _ = ai_alert(db, dsn, run_id)
+    run_id, _ = day(db, dsn, live_run(dsn, at=LIVE), setup(db))
+    ai_alert(db, dsn, run_id)
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00")
 
     assert out.splitlines() == [
         str(run_id),
-        "Labrador: 2 alerts from the run of 2026-12-02 13:00 UTC",
-        "The day's run of 2026-12-02 13:00 UTC raised 1 alert for the investment team and 1 for the AI team.",
+        "Labrador: 2 highlights of Wed 2 Dec 2026",
+        "The highlights of Wed 2 Dec 2026.",
+        "",
+        "For PMs",
         "",
         LINE,
-        "Data Store Inc (DATA): down, probability 0.80, size large, named",
-        "What changed: A lab hired the chief executive of a listed database company.",
-        "Objection: She may have planned to leave anyway.",
-        f"Reading {reading_id}: /readings/{reading_id} on the app.",
+        STORY,
+        "SELL DATA Data Store Inc: 80% sure, big impact",
         "",
-        "For the AI team",
+        "For devs",
         "",
         "Try the grader on last week's readings.",
-        "A way to grade agents' runs, by Lab One: try, confidence 0.80",
-        "First step: Grade last week's readings with it.",
-        "Objection: Its tasks are not ours.",
-        f"Reading {ai_reading_id}: /ai/readings/{ai_reading_id} on the app.",
+        "Lab One grades every run of its agents with a second model.",
+        "TRY, 80% sure. First step: Grade last week's readings with it.",
+        "",
+        REPORTS.format(run_id),
     ]
 
 
-def test_a_run_whose_only_alerts_are_the_ai_teams_is_mailed(db, dsn, capsys, monkeypatch):
+def test_a_day_whose_only_highlight_is_the_dev_reports_is_mailed(db, dsn, capsys, monkeypatch):
     from tests.test_app import ai_alert
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
@@ -113,8 +120,8 @@ def test_a_run_whose_only_alerts_are_the_ai_teams_is_mailed(db, dsn, capsys, mon
 
     out = mail(capsys, "--after", "0", "--at", "2026-12-02T14:00").splitlines()
 
-    assert out[:3] == [str(run_id), "Labrador alert: Try the grader on last week's readings.",
-                       "The day's run of 2026-12-02 13:00 UTC raised 1 alert for the AI team."]
+    assert out[:5] == [str(run_id), "Labrador: Try the grader on last week's readings.",
+                       "The highlight of Wed 2 Dec 2026.", "", "For devs"]
 
 
 @pytest.mark.parametrize("env", ["dev", "prod"])

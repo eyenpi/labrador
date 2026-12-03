@@ -1,5 +1,5 @@
 """The simulations in the app: the form that asks for one, the list of all of them, and one simulation's days,
-each with what both teams alerted on it. A simulation is run by the worker, never by the page: the page only
+each with both teams' headlines and highlights. A simulation is run by the worker, never by the page: the page only
 stores what a reader asked for. The form and the buttons are GET forms, which CloudFront passes as it is, guarded
 by a token made from the password and by the browser's word that they came from this site."""
 
@@ -9,8 +9,8 @@ from datetime import date, timedelta
 from html import escape
 from urllib.parse import parse_qs
 
-from labrador import app_page, sims
-from labrador.day_page import IS_CALL, _alert_chips
+from labrador import sims
+from labrador.day_page import SUMMARY, day_cells
 from labrador.insights_page import _connect
 from labrador.ui import a, badge, day_name, from_this_site, page, plural, short_day
 
@@ -45,17 +45,10 @@ def one(dsn, simulation_id: int) -> dict | None:
         return None
     with _connect(dsn) as conn:
         runs = {r["at"].date(): r for r in conn.execute(
-            "SELECT r.id AS run, r.at, r.status, coalesce(b.alerts, '[]') AS alerts,"
-            " coalesce(x.alerts, '[]') AS ai_alerts, a.status AS ai_status,"
-            " (SELECT count(*) FROM reading y CROSS JOIN LATERAL jsonb_array_elements(y.companies) c"
-            f"  WHERE y.run_id = r.id AND {IS_CALL}) AS calls,"
-            " (SELECT count(*) FROM ai_reading y WHERE y.run_id = r.id AND y.what_to_do IN ('adopt', 'try')) AS tries"
+            f"SELECT r.id AS run, r.at, r.status, {SUMMARY}, a.status AS ai_status"
             " FROM day_run r LEFT JOIN brief b ON b.run_id = r.id LEFT JOIN ai_brief x ON x.run_id = r.id"
             " LEFT JOIN LATERAL (SELECT status FROM ai_session WHERE run_id = r.id ORDER BY id DESC LIMIT 1) a"
             " ON true WHERE r.simulation_id = %s", (simulation_id,))}
-        for r in runs.values():
-            r["alerts"] = app_page._alerts(conn, "investment", r["run"], r["alerts"])
-            r["ai_alerts"] = app_page._alerts(conn, "ai", r["run"], r["ai_alerts"])
         ahead = conn.execute(
             "SELECT count(*) AS n FROM simulation WHERE asked_at IS NOT NULL AND ended_at IS NULL AND stop_asked_at IS NULL"
             " AND stopped_why IS NULL AND (asked_at, id) < (%s, %s)", (found["asked_at"], simulation_id)).fetchone()["n"] \
@@ -91,8 +84,8 @@ def _going(s: dict) -> bool:
 # The pages.
 
 NOTE = ('<p class="note">A simulation replays a past period one day at a time, as if the system had gone live on its '
-        "first day. Each day sees only what had been published by the hour of the daily run, and shows what the "
-        "system would have alerted then.</p>")
+        "first day. Each day sees only what had been published by the hour of the daily run, and has the two "
+        "reports the system would have written then. A day with a highlight would have been emailed.</p>")
 
 
 def _progress(s: dict) -> str:
@@ -125,7 +118,7 @@ def listing_page(rows: list[dict], password: str, settings, given: dict | None =
     if not rows:
         body.append('<p class="empty">No simulation yet.</p>')
     else:
-        body.append("<table><tr><th>Simulation</th><th>Period</th><th>Progress</th><th>Alerts</th><th>State</th></tr>")
+        body.append("<table><tr><th>Simulation</th><th>Period</th><th>Progress</th><th>Highlights</th><th>State</th></tr>")
         for s in rows:
             label, kind = state(s)
             body.append(
@@ -139,13 +132,13 @@ def listing_page(rows: list[dict], password: str, settings, given: dict | None =
     return page("Simulations", body, active="/sims", refresh=REFRESH if any(_going(s) for s in rows) else None)
 
 
-def one_page(s: dict, password: str, bar: float) -> str:
+def one_page(s: dict, password: str) -> str:
     label, kind = state(s)
     going = kind == "run"
     head = [f'<div class="crumbs">{a("/sims", "Simulations")} · #{s["id"]}</div>',
             f"<h1>{escape(s['title'] or f'Simulation {s['id']}')}</h1>",
             f'<p class="sub">{escape(day_name(s["starts_on"]))} → {escape(day_name(s["ends_on"]))} · {badge(label[:120], kind)}'
-            f" · {plural(s['alerts'], 'alert')} for PMs, {s['ai_alerts']} for devs</p>",
+            f" · {plural(s['alerts'], 'highlight')} for PMs, {s['ai_alerts']} for devs</p>",
             _progress(s)]
     if s["asked_at"] and label == "Queued" and s["ahead"]:
         head.append(f'<p class="small muted">{s["ahead"]} simulation{"s" if s["ahead"] != 1 else ""} ahead of it.</p>')
@@ -160,21 +153,18 @@ def one_page(s: dict, password: str, bar: float) -> str:
                        '<button class="primary">Run again from the first day not done</button></form>')
     if buttons:
         head.append(f'<p class="row">{"".join(buttons)}</p>')
-    rows = ["<table><tr><th>Day</th><th>For PMs</th><th>For devs</th><th></th></tr>"]
+    rows = ["<table><tr><th>Day</th><th>For PMs</th><th>For devs</th><th>Email</th></tr>"]
     for d in s["days_list"]:
         r = d["run"]
         if r is None:
             status = badge("waiting")
+            day = f"<b>{escape(short_day(d['on']))}</b>"
             cells = '<td class="small muted">—</td><td class="small muted">—</td><td></td>'
         else:
             status = badge("done", "ok") if r["status"] == "finished" else badge(r["status"], "run")
-            ai_note = "" if r["ai_status"] in (None, "finished") else f'<div class="small muted">{escape(r["ai_status"])}</div>'
-            pms = _alert_chips(r["alerts"], "investment", bar) or '<span class="muted">No alert</span>'
-            devs = _alert_chips(r["ai_alerts"], "ai", bar) or '<span class="muted">No alert</span>'
-            cells = (f'<td>{pms}<div class="small muted">{plural(r["calls"], "call")}</div></td>'
-                     f'<td>{devs}{ai_note}<div class="small muted">{r["tries"]} to adopt or try</div></td>'
-                     f'<td>{a(f"/day/{r['run']}", "Open the day →")}</td>')
-        rows.append(f"<tr><td><b>{escape(short_day(d['on']))}</b><div>{status}</div></td>{cells}</tr>")
+            day = a(f"/day/{r['run']}", short_day(d["on"]))
+            cells = day_cells(r, live=False)
+        rows.append(f"<tr><td>{day}<div>{status}</div></td>{cells}</tr>")
     rows.append("</table>")
     return page(s["title"] or f"Simulation {s['id']}", [*head, *rows], active="/sims",
                 refresh=REFRESH if going else None, heading=False)

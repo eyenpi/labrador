@@ -14,7 +14,7 @@ from tests.made_up_session import Dropped, call, client, idle, thread_created
 
 AGENTS = {"lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2},
           "environment": "env_made_up"}
-BRIEF = {"alerts": [], "moved": [], "closed": [], "instructions": [], "could_not": "Nothing."}
+BRIEF = {"headline": "A quiet day.", "stories": [], "watching": [], "instructions": [], "could_not": "Nothing."}
 
 
 class NoWait(Clock):
@@ -129,7 +129,7 @@ def test_past_the_cap_on_calls_only_the_brief_is_answered(db, dsn):
 
     assert made_up.beta.sessions.results() == [("sevt_call1", False), ("sevt_call2", True), ("sevt_call3", False)]
     told = [e for e in made_up.beta.sessions.sent if e.get("custom_tool_use_id") == "sevt_call2"][0]
-    assert "write the brief" in told["content"][0]["text"]
+    assert "write the report" in told["content"][0]["text"]
 
 
 def test_a_second_run_of_the_same_time_in_the_same_scope_is_refused(db, dsn):

@@ -409,34 +409,64 @@ def _lines(given, name, key) -> list[dict]:
     return out
 
 
-def _write_brief(run, agent, given) -> Answer:
-    if agent != "lead":
-        raise Refused("Only the lead writes the brief.")
-    alerts, moved, closed = _lines(given, "alerts", "reading"), _lines(given, "moved", "thread"), _lines(given, "closed", "thread")
+def _stories(given, most: int) -> list[dict]:
+    listed = given.get("stories")
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        raise Refused("stories is missing. It is a list of {reading, title, text, highlight}, empty on a day with none.")
+    if len(listed) > most:
+        raise Refused(f"A report tells at most {most} stories. Keep the ones that matter most.")
+    stories = []
+    for entry in listed:
+        if not isinstance(entry.get("highlight"), bool):
+            raise Refused("Each story's highlight is true or false.")
+        stories.append({"reading": _number(entry, "reading"), "title": _text(entry, "title"),
+                        "text": _text(entry, "text"), "highlight": entry["highlight"]})
+    readings = [s["reading"] for s in stories]
+    if twice := sorted({n for n in readings if readings.count(n) > 1}):
+        raise Refused(f"Reading {twice[0]} is told twice. A reading is one story.")
+    return stories
+
+
+def _write_report(run, given, briefs: str, readings: str) -> Answer:
+    """The day's report of a team, written once, last: its headline, its stories in order, each on a reading of
+    this run, and the threads to watch. A highlight is a story whose reading is an alert."""
+    headline = _text(given, "headline")
+    stories = _stories(given, run.settings.report_stories)
+    watching = _lines(given, "watching", "thread")
     listed = given.get("instructions")
     if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
         raise Refused("instructions is missing. It is a list of {item, what}, empty when no item carried any.")
     instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
     could_not = _text(given, "could_not")
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        mine = {r["id"] for r in conn.execute("SELECT id FROM reading WHERE run_id = %s", (run.id,))}
-        for alert in alerts:
-            if alert["reading"] not in mine:
-                raise Refused(f"There is no reading {alert['reading']} of this run.")
-        for entry in moved + closed:
+        mine = {r["id"]: r["alert"] for r in conn.execute(f"SELECT id, alert FROM {readings} WHERE run_id = %s", (run.id,))}
+        for story in stories:
+            if story["reading"] not in mine:
+                raise Refused(f"There is no reading {story['reading']} of this run.")
+            if story["highlight"] and not mine[story["reading"]]:
+                raise Refused(f"Reading {story['reading']} is not an alert. A highlight is a story whose reading was"
+                              " written with alert true.")
+        for entry in watching:
             _seen_thread(conn, run, entry["thread"])
         for entry in instructions:
             _seen_item(conn, run, entry["item"])
+        highlights = [{"reading": s["reading"], "line": s["title"]} for s in stories if s["highlight"]]
         try:
             conn.execute(
-                "INSERT INTO brief (run_id, alerts, moved, closed, instructions, could_not, written_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (run.id, _json(alerts), _json(moved), _json(closed), _json(instructions), could_not,
+                f"INSERT INTO {briefs} (run_id, headline, stories, watching, alerts, moved, closed, instructions, could_not,"
+                " written_at) VALUES (%s, %s, %s, %s, %s, '[]', '[]', %s, %s, %s)",
+                (run.id, headline, _json(stories), _json(watching), _json(highlights), _json(instructions), could_not,
                  datetime.now(timezone.utc)),
             )
         except psycopg.errors.UniqueViolation:
-            raise Refused("This run has its brief already.") from None
-    return Answer(_json({"brief": run.id, "alerts": len(alerts), "moved": len(moved), "closed": len(closed)}))
+            raise Refused("This run has its report already.") from None
+    return Answer(_json({"report": run.id, "stories": len(stories), "highlights": len(highlights)}))
+
+
+def _write_brief(run, agent, given) -> Answer:
+    if agent != "lead":
+        raise Refused("Only the lead writes the report.")
+    return _write_report(run, given, "brief", "reading")
 
 
 def _sec(run) -> Sec:
@@ -643,34 +673,7 @@ def _write_ai_reading(run, agent, given) -> Answer:
 
 
 def _write_ai_brief(run, agent, given) -> Answer:
-    alerts, moved, closed = _lines(given, "alerts", "reading"), _lines(given, "moved", "thread"), _lines(given, "closed", "thread")
-    listed = given.get("instructions")
-    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
-        raise Refused("instructions is missing. It is a list of {item, what}, empty when no item carried any.")
-    instructions = [{"item": _number(e, "item"), "what": _text(e, "what")} for e in listed]
-    could_not = _text(given, "could_not")
-    with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
-        mine = {r["id"]: r["alert"] for r in conn.execute("SELECT id, alert FROM ai_reading WHERE run_id = %s", (run.id,))}
-        for alert in alerts:
-            if alert["reading"] not in mine:
-                raise Refused(f"There is no reading {alert['reading']} of this run.")
-            if not mine[alert["reading"]]:
-                raise Refused(f"Reading {alert['reading']} is not an alert. An alert in the brief is a reading written"
-                              " with alert true.")
-        for entry in moved + closed:
-            _seen_thread(conn, run, entry["thread"])
-        for entry in instructions:
-            _seen_item(conn, run, entry["item"])
-        try:
-            conn.execute(
-                "INSERT INTO ai_brief (run_id, alerts, moved, closed, instructions, could_not, written_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (run.id, _json(alerts), _json(moved), _json(closed), _json(instructions), could_not,
-                 datetime.now(timezone.utc)),
-            )
-        except psycopg.errors.UniqueViolation:
-            raise Refused("This run has its brief already.") from None
-    return Answer(_json({"brief": run.id, "alerts": len(alerts), "moved": len(moved), "closed": len(closed)}))
+    return _write_report(run, given, "ai_brief", "ai_reading")
 
 
 # The tools the AI team's agent calls in place of the lead's.

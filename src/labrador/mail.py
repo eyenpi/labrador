@@ -1,6 +1,6 @@
-"""The email of a brief's alerts. The program writes it, and the server sends it to its environment's topic,
-since the server's role may send and the program's container can't reach that role. The first line is the run,
-which the server keeps so as not to send it again, the second the subject, the rest the body."""
+"""The email of a day's highlights, with a link to the day's reports. The program writes it, and the server sends it
+to its environment's topic, since the server's role may send and the program's container can't reach that role. The
+first line is the run, which the server keeps so as not to send it again, the second the subject, the rest the body."""
 
 import unicodedata
 from datetime import datetime, timedelta
@@ -8,13 +8,17 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg.rows import dict_row
 
+from labrador.day_page import IMPACT, calls
 from labrador.settings import Settings
 from labrador.status import OPEN_PROBLEMS, problem_lines
+from labrador.ui import day_name
 
-# A run with an alert in either team's brief, with both briefs' alerts.
-BRIEF = ("SELECT r.id, r.at, r.simulation_id, coalesce(b.alerts, '[]') AS alerts, coalesce(a.alerts, '[]') AS ai_alerts"
+# A run with a highlight in either team's report, with both reports' highlights and stories.
+BRIEF = ("SELECT r.id, r.at, r.simulation_id, coalesce(b.alerts, '[]') AS alerts, coalesce(a.alerts, '[]') AS ai_alerts,"
+         " b.stories, a.stories AS ai_stories"
          " FROM day_run r LEFT JOIN brief b ON b.run_id = r.id LEFT JOIN ai_brief a ON a.run_id = r.id"
          " WHERE jsonb_array_length(coalesce(b.alerts, '[]')) + jsonb_array_length(coalesce(a.alerts, '[]')) > 0")
+TAGS = {"up": "BUY", "down": "SELL"}
 
 
 def _when(time: datetime) -> str:
@@ -27,11 +31,23 @@ def _subject(text: str) -> str:
     return plain[:100]
 
 
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _highlights(alerts: list[dict], stories: list[dict] | None, readings: dict) -> list[dict]:
+    """Each highlight with its title and text. A brief from before the reports has its alert's line and what changed."""
+    told = {s["reading"]: s for s in stories or []}
+    return [{"title": told[e["reading"]]["title"] if e["reading"] in told else e["line"],
+             "text": told[e["reading"]]["text"] if e["reading"] in told else readings[e["reading"]]["what_changed"],
+             "reading": readings[e["reading"]]} for e in alerts]
+
+
 def text(dsn: str, settings: Settings, *, after: int | None = None, run: int | None = None,
          now: datetime | None = None) -> str:
-    """The email of the oldest live run after the run `after` whose brief has an alert, when the run is no older
-    than alert_mail_hours. Or the email of the run `run`, of any scope, for a person trying the way. Empty when
-    there is none."""
+    """The email of the oldest live run after the run `after` whose report has a highlight, when the run is no
+    older than alert_mail_hours. Or the email of the run `run`, of any scope, for a person to see what it would be.
+    Empty when there is none."""
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         if run is not None:
             found = conn.execute(BRIEF + " AND r.id = %s", (run,)).fetchone()
@@ -40,42 +56,35 @@ def text(dsn: str, settings: Settings, *, after: int | None = None, run: int | N
                                  (after, now - timedelta(hours=settings.alert_mail_hours))).fetchone()
         if found is None:
             return ""
-        alerts, ai_alerts = found["alerts"], found["ai_alerts"]
         readings = {r["id"]: r for r in conn.execute(
-            "SELECT id, companies, what_changed, objection FROM reading WHERE id = ANY(%s)",
-            ([a["reading"] for a in alerts],))}
+            "SELECT id, companies, what_changed FROM reading WHERE id = ANY(%s)",
+            ([e["reading"] for e in found["alerts"]],))}
         ai_readings = {r["id"]: r for r in conn.execute(
-            "SELECT id, what_it_is, made_by, what_to_do, confidence, first_step, objection FROM ai_reading"
-            " WHERE id = ANY(%s)", ([a["reading"] for a in ai_alerts],))}
-    count = len(alerts) + len(ai_alerts)
-    raised = (f"{len(alerts)} alert{'' if len(alerts) == 1 else 's'}" if not ai_alerts
-              else f"{len(ai_alerts)} alert{'' if len(ai_alerts) == 1 else 's'} for the AI team" if not alerts
-              else f"{len(alerts)} alert{'' if len(alerts) == 1 else 's'} for the investment team and {len(ai_alerts)}"
-                   " for the AI team")
-    scope = "The day's run" if found["simulation_id"] is None else f"Simulation {found['simulation_id']}'s run"
+            "SELECT id, what_changed, what_to_do, confidence, first_step FROM ai_reading WHERE id = ANY(%s)",
+            ([e["reading"] for e in found["ai_alerts"]],))}
+    pm = _highlights(found["alerts"], found["stories"], readings)
+    dev = _highlights(found["ai_alerts"], found["ai_stories"], ai_readings)
+    every = pm + dev
+    day = day_name(found["at"])
     lines = [str(found["id"]),
-             _subject(f"Labrador alert: {(alerts + ai_alerts)[0]['line']}" if count == 1
-                      else f"Labrador: {count} alerts from the run of {_when(found['at'])}"),
-             f"{scope} of {_when(found['at'])} raised {raised}."]
-    for alert in alerts:
-        reading = readings[alert["reading"]]
-        lines += ["", " ".join(alert["line"].split())]
-        for c in reading["companies"]:
-            if "probability" in c:
-                ticker = f" ({c['ticker']})" if c.get("ticker") else ""
-                lines.append(f"{c['name']}{ticker}: {c['direction']}, probability {c['probability']:.2f},"
-                             f" size {c['size']}, {c['tie']}")
-        lines += [f"What changed: {reading['what_changed']}", f"Objection: {reading['objection']}",
-                  f"Reading {reading['id']}: /readings/{reading['id']} on the app."]
-    if ai_alerts:
-        lines += ["", "For the AI team"]
-    for alert in ai_alerts:
-        reading = ai_readings[alert["reading"]]
-        lines += ["", " ".join(alert["line"].split()),
-                  f"{reading['what_it_is']}, by {reading['made_by']}: {reading['what_to_do']},"
-                  f" confidence {reading['confidence']:.2f}",
-                  f"First step: {reading['first_step']}", f"Objection: {reading['objection']}",
-                  f"Reading {reading['id']}: /ai/readings/{reading['id']} on the app."]
+             _subject(f"Labrador: {every[0]['title']}" if len(every) == 1 else f"Labrador: {len(every)} highlights of {day}"),
+             f"The highlight{'' if len(every) == 1 else 's'} of {day}"
+             f"{'' if found['simulation_id'] is None else ', in a simulation'}."]
+    for heading, told in (("For PMs", pm), ("For devs", dev)):
+        if told:
+            lines += ["", heading]
+        for h in told:
+            lines += ["", _one_line(h["title"]), _one_line(h["text"])]
+            if heading == "For PMs":
+                lines += [f"{TAGS[c['direction']]} {c.get('ticker') or ''} {c['name']}: {float(c['probability']):.0%} sure,"
+                          f" {IMPACT.get(c.get('size'), c.get('size') or '')} impact".replace("  ", " ")
+                          for c in calls(h["reading"]["companies"])]
+            else:
+                r = h["reading"]
+                lines.append(f"{r['what_to_do'].upper()}, {float(r['confidence']):.0%} sure. First step: {_one_line(r['first_step'])}")
+    path = f"/day/{found['id']}"
+    lines += ["", f"The day's reports: {settings.report_address}{path}" if settings.report_address
+              else f"The day's reports: {path} on the app."]
     return "\n".join(lines) + "\n"
 
 
