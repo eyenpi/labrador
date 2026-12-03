@@ -1,10 +1,10 @@
 """The server of the status page and the app, behind a password.
 
-It answers the reports of the days (/, /day/<run>, /days), the simulations (/sims, /sim/<n>), the records
-(/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and /sources) and the
-same data under /api/ as JSON, with one method, and only to a request that carries the password. The only
-writes are a simulation asked for and a decision on a change proposed to the register, each from a form of the
-site's own.
+It answers the reports of the days (/, /day/<run>, /days), the simulations (/sims, /sim/<n>), the live calls
+(/calls), the records (/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and
+/sources) and the same data under /api/ as JSON, with one method, and only to a request that carries the
+password. The only writes are a simulation asked for and a decision on a change proposed to the register, each
+from a form of the site's own.
 """
 
 import base64
@@ -13,7 +13,9 @@ import re
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from labrador.insights import calls
 from labrador.web import app, board, cases, insights, simulations
+from labrador.web import calls as calls_page
 from labrador.web.status import status_page
 
 HTML = "text/html; charset=utf-8"
@@ -37,7 +39,7 @@ def _after_form(status: int, said: str, done: str, kind: str = TEXT) -> Answer:
     return Answer(303, done, headers={"Location": said}) if status == 303 else Answer(status, said, kind)
 
 
-def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers) -> Answer | None:
+def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers, prices=None) -> Answer | None:
     """The answer to a request for path that carries the password, or None when nothing is there."""
     if decided := re.fullmatch(r"/register/changes/(\d{1,9})/(accept|refuse)\?(.{0,500})", path):
         # A change the register agent proposed, accepted or refused from its button.
@@ -65,6 +67,8 @@ def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers
         return _html(board.day_page(found))
     if path == "/days":
         return _html(board.days_page(board.days(dsn)))
+    if path == "/calls":
+        return _html(calls_page.calls_page(calls.record(dsn, settings, prices), settings))
     if path == "/status":
         return _html(status_page(dsn, settings, commit, now()))
     if found := app.answer(dsn, path, password):
@@ -81,10 +85,12 @@ def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers
     return None
 
 
-def make_server(dsn, settings, *, commit: str, password: str, port: int, now) -> ThreadingHTTPServer:
-    """The server of the page. now() gives the time, for the late-run line."""
+def make_server(dsn, settings, *, commit: str, password: str, port: int, now, prices=None) -> ThreadingHTTPServer:
+    """The server of the page. now() gives the time, for the late-run line. prices gives the closes of /calls, and keeps
+    them across requests."""
     if not password:
         raise ValueError("The status page does not start without a password.")
+    prices = prices or calls.Yahoo(settings)
 
     class Handler(BaseHTTPRequestHandler):
         # A connection that sends nothing is closed after the time cap of a request.
@@ -101,7 +107,8 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
             if not self._has_the_password():
                 self._send(Answer(401, "The status page needs its password.", headers={"WWW-Authenticate": 'Basic realm="labrador"'}))
                 return
-            found = answer(dsn, settings, commit=commit, password=password, now=now, path=self.path, headers=self.headers)
+            found = answer(dsn, settings, commit=commit, password=password, now=now, path=self.path, headers=self.headers,
+                           prices=prices)
             self._send(found or Answer(404, "Nothing here."))
 
         def _has_the_password(self) -> bool:

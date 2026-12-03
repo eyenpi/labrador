@@ -288,6 +288,24 @@ class Settings(_Strict):
     alert_mail_hours: float = Field(24, gt=0)
     # Whether each problem that opens is mailed too, once.
     problem_mail_on: bool = False
+    # The record of live calls, on /calls. A reading's calls count when it was written at most this many hours after
+    # its run's time, so a simulation of the past gives none.
+    calls_live_hours: float = Field(24, gt=0)
+    # The sessions after a call at which its share's move is read, and the sessions before it whose daily moves
+    # give the share's noise. A move is measured against the share's market and in units of that noise.
+    calls_after_sessions: list[int] = [1, 5]
+    calls_noise_sessions: int = Field(60, ge=2)
+    # Daily closes from Yahoo's chart, from this many days before the first call. Each market's shares are measured
+    # against one benchmark, found by the market's time zone. A share whose market has none is not scored.
+    calls_prices_url: str = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+    calls_history_days: int = Field(120, ge=1)
+    calls_benchmarks: dict[str, str] = {
+        "America/New_York": "SPY", "America/Toronto": "^GSPTSE", "Asia/Seoul": "^KS11", "Asia/Tokyo": "^N225",
+        "Asia/Taipei": "^TWII", "Asia/Hong_Kong": "^HSI", "Europe/London": "^FTSE", "Europe/Berlin": "^GDAXI",
+        "Europe/Paris": "^FCHI", "Europe/Amsterdam": "^AEX", "Europe/Zurich": "^SSMI",
+    }
+    # Minutes a share's closes are kept before Yahoo is asked again.
+    calls_cache_minutes: float = Field(30, ge=0)
     # The most one reread of a thread may spend, in dollars.
     reread_budget_usd: float = Field(1, gt=0)
     # Requests to the SEC each second. The SEC allows ten.
