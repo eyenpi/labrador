@@ -15,6 +15,7 @@ A system that follows the frontier AI labs and their key people, stores what the
 
 - A push to `main` deploys to dev. `ship` sends dev's version to prod. Ask before either.
 - Prod changes only through `ship`. Dev may be broken.
+- Prod is off from 3 December 2026, Ali's call: dev is the only environment for now. Prod's timer and services are stopped and disabled, its data is kept, and its alarm `labrador-prod-quiet` sends nothing. `ship` would turn it on again, so do not ship until Ali says prod is back.
 - Ask before anything that costs money or changes AWS: `terraform apply`, a call to the X API, a new service or account. `terraform plan` needs no asking.
 
 ## Done means a real run
