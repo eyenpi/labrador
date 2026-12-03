@@ -1,13 +1,18 @@
 import os
+import threading
 import uuid
 from contextlib import contextmanager
 
+import httpx
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
 from labrador.core import db as labrador_db
+from labrador.core.settings import Settings
+from labrador.web.server import make_server
+from tests.made_up import NOON, PASSWORD
 
 SERVER = os.environ["LABRADOR_TEST_DSN"]
 
@@ -98,3 +103,20 @@ def seed_folder(tmp_path):
     for name, text in SEED_FILES.items():
         (tmp_path / name).write_text(text)
     return tmp_path
+
+
+@pytest.fixture
+def page(dsn):
+    """The status page, served on this machine. Gives a function that asks for it."""
+    server = make_server(dsn, Settings(failures_before_problem=1), commit="3f2c1ab", password=PASSWORD, port=0, now=lambda: NOON)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def ask(path="/status", password=PASSWORD, method="GET"):
+        auth = ("labrador", password) if password else None
+        return httpx.request(method, address + path, auth=auth)
+
+    ask.server = server.server_address
+    yield ask
+    server.shutdown()
+    server.server_close()

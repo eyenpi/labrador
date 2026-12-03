@@ -1,0 +1,154 @@
+"""The agents' files: each custom tool they name is one the program answers, the lead alone keeps threads
+and writes the brief, and nothing in them names a company of a case."""
+
+import json
+import re
+
+import pytest
+
+from labrador.insights.ai import PLATFORM
+from labrador.insights.tools import TOOLS
+from tests.made_up import ROOT
+
+
+# The agents main runs, and a trial pair that one simulation can run instead.
+FOLDERS = ["agents", "trials/agents"]
+
+
+def tools_of(name, folder="agents"):
+    text = (ROOT / folder / f"{name}.md").read_text()
+    return set(re.findall(r"^    name: (\w+)$", text, re.MULTILINE))
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_each_agent_names_only_tools_the_program_answers(folder):
+    analyst = {"query", "read_item", "screen", "search_filings", "read_filing", "write_reading"}
+    assert tools_of("analyst", folder) == analyst
+    assert tools_of("lead", folder) == analyst | {"thread", "write_brief"}
+    assert tools_of("lead", folder) <= set(TOOLS)
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_the_prompts_name_no_company_of_a_case(folder):
+    # The examples in the prompts are ours. The cases test whether the agents find these by themselves.
+    names = ["MongoDB", "Meta", "Expedia", "Airbnb", "Booking", "Navan", "Synopsys", "Cadence", "OpenAI", "AMD",
+             "Nvidia", "SpaceX", "Anthropic", "Amazon", "Google", "Alphabet", "Broadcom", "Oracle", "CoreWeave",
+             "Microsoft", "Salesforce", "ServiceNow", "Snowflake", "DeepSeek", "Huawei", "TSMC", "Micron",
+             "CrowdStrike", "Muse", "Desai", "Amodei", "travel", "chip design", "security", "legal", "power"]
+    for name in ("lead", "analyst"):
+        text = (ROOT / folder / f"{name}.md").read_text()
+        assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], name
+
+
+def test_the_ai_teams_agent_keeps_its_threads_and_writes_its_brief_with_tools_the_program_answers():
+    assert tools_of("ai-team") == {"query", "read_item", "screen", "search_filings", "read_filing", "thread",
+                                    "write_reading", "write_brief"}
+
+
+def test_the_ai_teams_prompt_and_platform_name_nothing_its_cases_must_name():
+    # The AI team's cases test whether its agent finds these by itself.
+    names = ["Mistral", "Large 4", "Claude Code", "mods", "Qwen", "Qwen-Image"]
+    for path in (ROOT / "agents" / "ai-team.md", PLATFORM):
+        text = path.read_text()
+        assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], path.name
+
+
+@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json", "ai-team-lock.json"])
+def test_the_committed_lock_names_no_organization_or_workspace(path):
+    # ant apply writes them in an "origin" block. They name Ali's account, and the repository can be made
+    # public, so the block is taken out before the lock is committed. ant finds them from the key instead.
+    if not (ROOT / path).exists():
+        pytest.skip(f"{path} is written by the first ant apply of its folder")
+    lock = json.loads((ROOT / path).read_text())
+
+    assert "origin" not in lock
+    assert not re.search(r"\b(org|wrkspc)_\w+|organization|workspace", json.dumps(lock))
+
+
+def test_a_runs_agents_are_the_lead_at_the_locks_version_the_analyst_its_roster_names_and_the_environment(tmp_path):
+    # The lock is committed with the code, so prod runs the version it was shipped with, and ant apply
+    # on another branch changes nothing that runs until its lock is pushed or shipped.
+    from types import SimpleNamespace
+
+    from anthropic.types.beta import BetaManagedAgentsAgent
+
+    from labrador.insights import day
+    from tests.made_up.session import LEAD
+
+    lock = tmp_path / "claude-lock.json"
+    lock.write_text(json.dumps({"version": 1, "resources": {
+        "./agents/lead.md": {"kind": "agent", "id": "agent_lead", "version": "3"},
+        "./agents/analyst.md": {"kind": "agent", "id": "agent_analyst", "version": "1"},
+        "./environments/run.yaml": {"kind": "environment", "id": "env_run"}}}))
+    def lead(version, analyst):
+        return BetaManagedAgentsAgent.model_validate(LEAD | {
+            "version": version, "created_at": "2026-12-01T21:01:00Z", "updated_at": "2026-12-01T21:01:00Z", "metadata": {},
+            "multiagent": {"type": "multiagent_20261001", "advisor": {"type": "disabled"}, "workflows": {"type": "disabled"},
+                           "subagents": {"type": "enabled", "inline_agents": {"type": "disabled"},
+                                         "predefined_agents": [{"type": "agent", "id": "agent_analyst", "version": analyst}]}}})
+    # Version 4 was applied after the lock was committed. Without a version, the API gives the latest.
+    versions = {3: lead(3, 2), 4: lead(4, 5), None: lead(4, 5)}
+    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(
+        retrieve=lambda agent_id, version=None: {"agent_lead": versions}[agent_id][version])))
+
+    assert day.agents_now(client, lock) == {
+        "lead": {"id": "agent_lead", "version": 3}, "analyst": {"id": "agent_analyst", "version": 2}, "environment": "env_run"}
+
+
+def test_a_trial_lock_with_agents_alone_runs_in_the_main_locks_environment(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from anthropic.types.beta import BetaManagedAgentsAgent
+
+    from labrador.insights import day
+    from tests.made_up.session import LEAD
+
+    main = tmp_path / "claude-lock.json"
+    main.write_text(json.dumps({"version": 1, "resources": {"./environments/run.yaml": {"kind": "environment", "id": "env_run"}}}))
+    monkeypatch.setattr(day, "LOCK_FILE", main)
+    trial = tmp_path / "trial-lock.json"
+    trial.write_text(json.dumps({"version": 1, "resources": {
+        "./agents/lead.md": {"kind": "agent", "id": "agent_trial_lead", "version": "1"},
+        "./agents/analyst.md": {"kind": "agent", "id": "agent_trial_analyst", "version": "1"}}}))
+    lead = BetaManagedAgentsAgent.model_validate(LEAD | {
+        "id": "agent_trial_lead", "version": 1, "created_at": "2026-12-02T08:00:00Z", "updated_at": "2026-12-02T08:00:00Z",
+        "metadata": {}, "multiagent": {"type": "multiagent_20261001", "advisor": {"type": "disabled"}, "workflows": {"type": "disabled"},
+                                       "subagents": {"type": "enabled", "inline_agents": {"type": "disabled"},
+                                                     "predefined_agents": [{"type": "agent", "id": "agent_trial_analyst", "version": 1}]}}})
+    client = SimpleNamespace(beta=SimpleNamespace(agents=SimpleNamespace(retrieve=lambda agent_id, version=None: {"agent_trial_lead": lead}[agent_id])))
+
+    assert day.agents_now(client, trial) == {
+        "lead": {"id": "agent_trial_lead", "version": 1}, "analyst": {"id": "agent_trial_analyst", "version": 1},
+        "environment": "env_run"}
+
+
+def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_locks_environment():
+    from labrador.insights import ai
+    agents = ai.agents_now()
+    lock = json.loads((ROOT / "ai-team-lock.json").read_text())["resources"]["./agents/ai-team.md"]
+    main = json.loads((ROOT / "claude-lock.json").read_text())["resources"]["./environments/run.yaml"]
+
+    assert (agents["ai"], agents["environment"]) == ({"id": lock["id"], "version": int(lock["version"])}, main["id"])
+
+
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
+    # The agents talked themselves out of every alert while the bar was "a sure lean". They are told the
+    # number, and it is the setting's default, which code refuses an alert below.
+    from labrador.core.settings import Settings
+
+    bar = f"{Settings().alert_probability:g}"
+    for name in ("lead", "analyst"):
+        text = (ROOT / folder / f"{name}.md").read_text()
+        assert f"probability of {bar} or more" in text, name
+
+
+def test_the_ai_teams_prompt_gives_its_alert_bar_and_asks_for_an_alert_whenever_a_reading_meets_it():
+    # On the nine simulated days of 2 December the agent met the bar twice, adopt at 0.75 and try at 0.7, and asked
+    # for no alert, while its prompt said alerts are rare. It is told the rule code holds, with the setting's number.
+    from labrador.core.settings import Settings
+
+    text = (ROOT / "agents/ai-team.md").read_text()
+    bar = f"{Settings().ai_alert_confidence:g}"
+    assert f"adopt or try with a confidence of {bar} or more, set alert to true" in text
+    assert "Alerts are rare" not in text and "A day with no alert is a normal day" not in text
