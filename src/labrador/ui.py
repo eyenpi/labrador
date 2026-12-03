@@ -79,7 +79,7 @@ font-weight:700;letter-spacing:.04em;color:#fff;background:var(--muted)}
 .held{font-size:12px;color:var(--alert);white-space:nowrap}
 table.calls td{vertical-align:middle}table.calls .why{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 table.calls a.why:hover{color:var(--accent)}td.when{white-space:nowrap}
-.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+table.calls .why.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .num{text-align:right;white-space:nowrap;font-weight:600}.num small{display:block;font-weight:400;color:var(--muted)}
 .act{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:16px 0 8px}
 .act>h2{margin:0 0 12px}
@@ -88,6 +88,9 @@ table.calls a.why:hover{color:var(--accent)}td.when{white-space:nowrap}
 .lead{font-size:17px;margin:4px 0 10px}
 footer{max-width:1240px;margin:0 auto;padding:0 20px 40px;font-size:13px;color:var(--muted)}
 footer a{color:var(--muted);margin-right:12px}
+@media (max-width:600px){main{padding:16px 16px 48px}.top .in{padding:10px 16px;gap:10px}footer{padding:0 16px 32px}
+th,td{padding:8px 7px}td.when{display:none}.act{padding:14px}table{display:block;overflow-x:auto}
+table.calls{display:table}}
 """
 
 NAV = [("/", "Today"), ("/days", "Past days"), ("/sims", "Simulations")]
