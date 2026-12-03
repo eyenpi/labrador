@@ -22,7 +22,7 @@ from labrador.fetch.poll import NothingFound, OutOfMoney, Poll, Purse, Result, u
 from labrador.fetch.press import watchlist as press_names
 
 
-log = logging.getLogger("labrador")
+log = logging.getLogger(__name__)
 
 # The database lock that one run holds. It is a name, not a limit.
 LOCK = 1_260_611

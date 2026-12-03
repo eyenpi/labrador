@@ -21,7 +21,7 @@ AGENT = "ai-team"
 # The platform the AI team writes for, in one file. It opens the first message of each session.
 PLATFORM = Path(__file__).with_name("platform.md")
 AGENT_FILE = "./agents/ai-team.md"
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 
 def platform_text() -> str:
@@ -112,7 +112,7 @@ def run_ai(dsn: str, run_id: int, settings: Settings, client, agents: dict, cloc
         )
         with psycopg.connect(dsn) as conn:
             conn.execute("UPDATE ai_session SET session_id = %s WHERE id = %s", (session.id, session_row))
-        logger.info("Run %s, AI team: session %s", run_id, session.id)
+        log.info("Run %s, AI team: session %s", run_id, session.id)
         status, note = Driver(client, run, session.id, clock).go(message)
         usage = client.beta.sessions.retrieve(session_id=session.id).usage
         with psycopg.connect(dsn) as conn:
@@ -141,7 +141,7 @@ def simulate(dsn: str, simulation_id: int, settings: Settings, client, agents: d
             (simulation_id,))]
     for run_id in waiting:
         status = run_ai(dsn, run_id, settings, client, agents, clock)
-        logger.info("Simulation %s, run %s, AI team: %s", simulation_id, run_id, status)
+        log.info("Simulation %s, run %s, AI team: %s", simulation_id, run_id, status)
         if status != "finished":
             return False
     return True

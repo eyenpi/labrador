@@ -12,7 +12,7 @@ Built so far: the tables, the seed command, one run of fetch, the seven connecto
 
 The filter gives every item one of four results, with the reason: not information, a repeat of an item we hold, routine, or kept for a careful read in step 3. Nothing is deleted.
 
-Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/questions.toml`. Code decides the result: it adds up the answers, compares the sum with the bars in the settings, and finds repeats by comparing items. The filter writes each result once, under the versions of the questions, the model and the settings. When a bar changes, it writes a new result for each item from the stored answers, without asking Jev again.
+Jev, TypeSafe's model, answers eleven yes-or-no questions about an item's text, each with the probability of yes. The questions are in `src/labrador/filter/questions.toml`. Code decides the result: it adds up the answers, compares the sum with the bars in the settings, and finds repeats by comparing items. The filter writes each result once, under the versions of the questions, the model and the settings. When a bar changes, it writes a new result for each item from the stored answers, without asking Jev again.
 
 The filter runs after fetch in the same hourly run. It needs `TYPESAFE_API_KEY`. It is on in dev and prod.
 
@@ -28,7 +28,7 @@ Built so far: the tables, the holdings, the tools, our side of a session, simula
 
 ## The AI team
 
-The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and brief, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
+The AI team is the second reader. After the investment team's session of a run, its own agent, `agents/ai-team.md`, has a session on the same T and scope, with the same first message and tools. It keeps its own threads and writes its own readings and brief, for the people who build the fund's AI platform: what a model, technique, tool or paper is, what was measured, what it would change on the platform, and whether to adopt, try or watch it. The platform it writes for is `src/labrador/insights/platform.md`, sent at the start of each session. A reading is an alert when it says adopt or try with a confidence of at least `ai_alert_confidence`. The agent has a lock of its own, `ai-team-lock.json`, so applying it never moves the investment team's agents.
 
 ## Contributors
 
@@ -147,32 +147,32 @@ The seed folder holds `orgs.csv`, `people.csv`, `affiliations.csv` and `channels
 | Place | What it holds |
 |---|---|
 | `src/labrador/migrations/` | The tables. A table changes only through a new file here |
-| `src/labrador/settings.py` | Every number fetch uses, with its default |
+| `src/labrador/core/settings.py` | Every number fetch uses, with its default |
 | `settings/` | One file for each environment, with the settings it changes |
-| `src/labrador/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
-| `src/labrador/run.py` | One run: the lock, which channels are due, the polls, the write |
-| `src/labrador/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
-| `src/labrador/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
-| `src/labrador/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
-| `src/labrador/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
-| `src/labrador/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
-| `src/labrador/connectors/x.py` | X: an account's original posts since the last one held. It stores only the posts, and nothing else about the account. It needs `X_BEARER_TOKEN`. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
-| `src/labrador/article.py` | Reading an article page, and the tries when one can't be read |
-| `src/labrador/filter.py` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
-| `src/labrador/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
-| `src/labrador/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
-| `src/labrador/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
-| `src/labrador/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
-| `src/labrador/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
-| `src/labrador/day.py` | Step 3's run: its time and scope, the first message, the session at Anthropic, and simulations |
-| `src/labrador/sight.py` | What a run sees: each item's time, the run's views, and the agent's read-only SQL |
-| `src/labrador/tools.py` | The tools the agents call, and the check of each quote |
-| `src/labrador/ai.py`, `src/labrador/platform.md` | The AI team's run, and the platform it writes for |
-| `src/labrador/contributors.py`, `src/labrador/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
-| `src/labrador/press.py`, `src/labrador/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
-| `src/labrador/app_page.py` | The app's pages and the marks |
-| `src/labrador/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
-| `src/labrador/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
+| `src/labrador/fetch/http.py` | The request rules: which hosts, the size cap and the time cap, the tries, robots |
+| `src/labrador/fetch/run.py` | One run: the lock, which channels are due, the polls, the write |
+| `src/labrador/fetch/connectors/` | The connectors. `web.py` reads articles. `web_feed.py` lists them from a feed, `web_sitemap.py` from a sitemap and `web_listing.py` from a listing page |
+| `src/labrador/fetch/connectors/page.py` | Watched pages. A change in a page's text is an item that holds the lines added and removed |
+| `src/labrador/fetch/connectors/openalex.py` | Papers by lab and by author from OpenAlex. When OpenAlex has no abstract, it asks arXiv. `OPENALEX_KEY` is optional |
+| `src/labrador/fetch/connectors/github.py` | Reads the repositories of an org or a person on GitHub by last push, then their releases. It needs `GITHUB_TOKEN` |
+| `src/labrador/fetch/connectors/huggingface.py` | Hugging Face: the newest models of each organisation, with their model cards |
+| `src/labrador/fetch/connectors/x.py` | X: an account's original posts since the last one held. It stores only the posts, and nothing else about the account. It needs `X_BEARER_TOKEN`. First polls pay from `x_first_poll_budget_usd` and other polls from `x_daily_cap_usd`. X's prices are settings |
+| `src/labrador/fetch/article.py` | Reading an article page, and the tries when one can't be read |
+| `src/labrador/filter/` | The filter: what Jev reads, the decision on its answers, and one run with its failures |
+| `src/labrador/filter/questions.toml` | The eleven questions Jev is asked, with a version. Raise the version with any change to the file, and Jev is asked about every item again |
+| `src/labrador/filter/repeats.py` | Whether an item repeats one we hold, by its links or by its text |
+| `src/labrador/filter/jev.py` | The requests to Jev through `typesafe-sdk`, pinned to one version |
+| `src/labrador/filter/labels.py` | The labels: the sets, the batches, the labeller's own test, the table of bars and the numbers of the check set |
+| `src/labrador/filter/labeller.md` | The labeller's instructions. The eleven questions are added from `questions.toml`. Raise `PROMPT_VERSION` with any change |
+| `src/labrador/insights/day.py` | Step 3's run: its time and scope, the first message, the session at Anthropic, and simulations |
+| `src/labrador/insights/views.py` | What a run sees: each item's time, the run's views, and the agent's read-only SQL |
+| `src/labrador/insights/tools.py` | The tools the agents call, and the check of each quote |
+| `src/labrador/insights/ai.py`, `src/labrador/insights/platform.md` | The AI team's run, and the platform it writes for |
+| `src/labrador/insights/contributors.py`, `src/labrador/insights/contributors.md` | Contributors: the run, the score and its check, and the instructions sent with each owner's items |
+| `src/labrador/fetch/press.py`, `src/labrador/fetch/connectors/press.py` | The press: GDELT's index, the keep rule, and the connector |
+| `src/labrador/web/app.py` | The app's pages and the marks |
+| `src/labrador/ops/mail.py` | The emails of a run's alerts, both teams', and of the problems that opened, which the server's `labrador-mail` sends |
+| `src/labrador/insights/sec.py` | SEC EDGAR: the full-text search, a filing's time of acceptance, its documents |
 | `agents/`, `environments/` | The agents' prompts and tools, and the container of their sessions, synced with `ant apply` |
 | `tests/` | The tests. Every page and answer in them is made up |
 | `infra/` | Terraform for the servers, the databases, the keys and the roles |

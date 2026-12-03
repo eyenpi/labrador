@@ -146,10 +146,6 @@ def short_day(on) -> str:
     return f"{on:%a} {on.day} {on:%b}"
 
 
-def money(cost) -> str:
-    return f"${cost:.2f}" if cost is not None else "—"
-
-
 def spent(cost) -> str:
     """What a run or a session has cost so far."""
     return f"${cost:.2f}" if cost is not None else "no cost yet"

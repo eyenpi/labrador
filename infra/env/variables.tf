@@ -64,7 +64,7 @@ variable "keep_data" {
 }
 
 variable "status_port" {
-  description = "The port of the status page on the server. The same number as status_port in src/labrador/settings.py"
+  description = "The port of the status page on the server. The same number as status_port in src/labrador/core/settings.py"
   type        = number
   default     = 8080
 }

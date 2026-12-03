@@ -1,4 +1,4 @@
-# Prod. A setting that is not here has the default in src/labrador/settings.py.
+# Prod. A setting that is not here has the default in src/labrador/core/settings.py.
 
 # Far enough back to hold the known events and the cases from a first poll on any day to the deadline.
 first_poll_days = 110

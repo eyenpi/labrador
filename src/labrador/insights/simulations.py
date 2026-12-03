@@ -17,7 +17,7 @@ from labrador.core.clock import Clock
 from labrador.core.settings import Settings
 from labrador.insights import ai, day
 
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 
 def ask(dsn: str, title: str, starts: date, ends: date, now: datetime, settings: Settings) -> int:
@@ -112,7 +112,7 @@ def serve(dsn: str, settings: Settings, client, agents: dict, ai_agents: dict, c
         try:
             did = step(dsn, now(), settings, client, agents, ai_agents, clock)
         except Exception as error:
-            logger.exception("A simulated day failed")
+            log.exception("A simulated day failed")
             # The simulation stops with the error, so a fault of its own is not paid for again and again.
             with psycopg.connect(dsn, row_factory=dict_row) as conn:
                 found = _next(conn)
@@ -121,6 +121,6 @@ def serve(dsn: str, settings: Settings, client, agents: dict, ai_agents: dict, c
                                  (f"The worker failed: {type(error).__name__}: {error}"[:500], found["id"]))
             did = None
         if did:
-            logger.info(did)
+            log.info(did)
         else:
             clock.sleep(settings.simulation_wait_seconds)

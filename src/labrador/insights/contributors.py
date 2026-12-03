@@ -26,7 +26,7 @@ from labrador.insights.tools import uniform
 PROMPT = Path(__file__).with_name("contributors.md")
 KINDS = ("model", "paper", "code", "product", "move", "direction")
 READERS = ("investment", "ai", "both")
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 # Each item in a window with its owner, by the channel of its first sighting, and the filter's newest result.
 ITEMS = """
@@ -162,7 +162,7 @@ def run(dsn: str, at: datetime, settings: Settings, batches, *, model: str | Non
     batch_id = batches.create(requests) if requests else None
     with psycopg.connect(dsn) as conn:
         conn.execute("UPDATE contributor_run SET batch_id = %s WHERE id = %s", (batch_id, run_id))
-    logger.info("Contributors run %s: %s owners, batch %s", run_id, len(requests), batch_id)
+    log.info("Contributors run %s: %s owners, batch %s", run_id, len(requests), batch_id)
     if batch_id:
         waited = 0.0
         while not batches.ended(batch_id):
@@ -175,7 +175,7 @@ def run(dsn: str, at: datetime, settings: Settings, batches, *, model: str | Non
         kind, _, number = result.custom_id.partition("-")
         owner = (kind, int(number))
         if result.result.type != "succeeded":
-            logger.warning("Contributors run %s: %s got no answer (%s)", run_id, result.custom_id, result.result.type)
+            log.warning("Contributors run %s: %s got no answer (%s)", run_id, result.custom_id, result.result.type)
             continue
         message = result.result.message
         usage = message.usage

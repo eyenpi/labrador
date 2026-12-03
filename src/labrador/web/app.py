@@ -216,9 +216,6 @@ def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
 
 # The pages.
 
-NAV = [("/", "Front page"), ("/register", "Register"), ("/day", "The days"), ("/cases", "Cases"),
-       ("/contributors", "Contributors"), ("/status", "Status")]
-
 
 def _form(password: str, reader: str, reading_id: int, back: str, marks: list[str]) -> str:
     now = f" Marked {escape(marks[-1])}." if marks else ""

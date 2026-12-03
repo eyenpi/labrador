@@ -1,4 +1,4 @@
-# Dev starts small. A setting that is not here has the default in src/labrador/settings.py.
+# Dev starts small. A setting that is not here has the default in src/labrador/core/settings.py.
 
 first_poll_days = 7
 

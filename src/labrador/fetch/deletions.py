@@ -27,7 +27,7 @@ from labrador.fetch.connectors.x import API, KEY, POST_KEY, iso, remove
 from labrador.fetch.poll import usd
 from labrador.fetch.run import X_MONEY, x_money
 
-log = logging.getLogger("labrador")
+log = logging.getLogger(__name__)
 
 # The name our subscriptions carry, among any others the app has.
 TAG = "labrador"

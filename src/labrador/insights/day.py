@@ -26,7 +26,7 @@ from labrador.insights import tools, views
 LOCK = 3_060_611
 # The ids ant apply gave the agents and the environment, committed with the code.
 LOCK_FILE = Path(__file__).resolve().parents[3] / "claude-lock.json"
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 # The settings that decide what a run does, kept with the run.
 RUN_SETTINGS = (
@@ -262,7 +262,7 @@ class Driver:
                 waits = self.run.settings.retry_waits_seconds
                 if drops >= len(waits):
                     return "unfinished", f"The stream dropped {drops + 1} times: {type(error).__name__}."
-                logger.info("The stream of %s dropped (%s). Opening it again.", self.session_id, type(error).__name__)
+                log.info("The stream of %s dropped (%s). Opening it again.", self.session_id, type(error).__name__)
                 self.clock.sleep(waits[drops])
                 drops += 1
 
@@ -317,7 +317,7 @@ class Driver:
         elif event.type == "session.status_terminated":
             return "terminated"
         elif event.type == "session.error":
-            logger.warning("The session reported an error: %s", event)
+            log.warning("The session reported an error: %s", event)
         return None
 
     def _agent(self, thread: str | None) -> str:
@@ -355,7 +355,7 @@ class Driver:
                 try:
                     found = tools.answer(self.run, agent, event.name, event.input)
                 except Exception as error:  # a fault of ours: the session must still get an answer
-                    logger.exception("The tool %s failed", event.name)
+                    log.exception("The tool %s failed", event.name)
                     found = tools.Answer(f"The tool failed: {type(error).__name__}. Try again, or go on without it.", True)
             with psycopg.connect(self.run.dsn) as conn:
                 conn.execute(
@@ -370,7 +370,7 @@ class Driver:
             try:
                 found = tools.answer(self.run, self._agent(event.session_thread_id), event.name, event.input)
             except Exception as error:  # a fault of ours: the session must still get an answer
-                logger.exception("The tool %s failed", event.name)
+                log.exception("The tool %s failed", event.name)
                 found = tools.Answer(f"The tool failed: {type(error).__name__}. Try again, or go on without it.", True)
             self.kept[event.id] = found
             if event.name == "write_reading" and not found.is_error:
@@ -437,7 +437,7 @@ def run_day(dsn: str, at: datetime, simulation_id: int | None, settings: Setting
         )
         with psycopg.connect(dsn) as conn:
             conn.execute("UPDATE day_run SET session_id = %s WHERE id = %s", (session.id, run.id))
-        logger.info("Run %s: session %s", run.id, session.id)
+        log.info("Run %s: session %s", run.id, session.id)
         status, note = Driver(client, run, session.id, clock).go(message)
         _record_usage(client, run, session.id)
     finally:
@@ -456,7 +456,7 @@ def simulate(dsn: str, starts: date, ends: date, settings: Settings, client, age
     # Refused before the simulation is made while another run is going, so a refusal leaves no empty one.
     _lock(dsn).close()
     scope = new_simulation(dsn, starts, ends, agents, clock)
-    logger.info("Simulation %s, %s to %s", scope, starts, ends)
+    log.info("Simulation %s, %s to %s", scope, starts, ends)
     resume(dsn, scope, settings, client, clock)
     return scope
 
@@ -477,11 +477,11 @@ def resume(dsn: str, simulation_id: int, settings: Settings, client, clock=Clock
             run_id = run_day(dsn, at, simulation_id, settings, client, found["agents"], clock)
             with psycopg.connect(dsn, row_factory=dict_row) as conn:
                 run = conn.execute("SELECT status, note, session_id, list_cost FROM day_run WHERE id = %s", (run_id,)).fetchone()
-                logger.info("Simulation %s, %s: %s, session %s, $%s", simulation_id, on, run["status"],
+                log.info("Simulation %s, %s: %s, session %s, $%s", simulation_id, on, run["status"],
                             run["session_id"], run["list_cost"])
                 if run["status"] != "finished":
                     set_aside(conn, run_id, clock.now())
-                    logger.warning("The day %s was removed with what it wrote (%s). Go on with simulate --resume %s.",
+                    log.warning("The day %s was removed with what it wrote (%s). Go on with simulate --resume %s.",
                                    on, run["note"] or run["status"], simulation_id)
                     return False
         on += timedelta(days=1)
@@ -577,7 +577,7 @@ def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, ag
             title=f"labrador reread of thread {thread_id} as run {run_id}",
             metadata={"reread_of_run": str(run_id), "thread": str(thread_id)},
         )
-        logger.info("Reread of thread %s as run %s: session %s", thread_id, run_id, session.id)
+        log.info("Reread of thread %s as run %s: session %s", thread_id, run_id, session.id)
         driver = Driver(client, run, session.id, clock, probe=True)
         status, note = driver.go(f"The run's time T is {when(run.at)}. Thread {thread_id}, \"{thread['title']}\". Its items: "
                                  f"{', '.join(str(m) for m in members)}. The question: {question}")
