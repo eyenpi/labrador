@@ -140,120 +140,145 @@ def run(
             return False
         on = [name for name in settings.connectors_on if name in CONNECTORS]
         if "press" in on:
-            # The press has one channel, of an org of its own kind. Turning the press on makes them.
-            conn.execute("INSERT INTO org (name, kind) VALUES (%s, 'press') ON CONFLICT (name) DO NOTHING", (PRESS_ORG,))
-            conn.execute(
-                "INSERT INTO channel (org_id, connector, address) SELECT id, 'press', 'gdelt' FROM org WHERE name = %s"
-                " ON CONFLICT (connector, address) DO NOTHING", (PRESS_ORG,))
+            _make_the_press_channel(conn)
         # A poll for a case and a lookup are readings of the past by hand.
         by_hand = case is not None or posts is not None or between is not None
-        # What the run polls: each channel's number with what it reads of it. None polls each
-        # channel that is due, the regular way.
-        asks = None
-        if case is not None:
-            window, chosen = _case(conn, case, on, settings.day_zones)
-            asks = [(number, {"window": window, "case": case, "until": window.end}) for number in chosen]
-        elif posts is not None:
-            asks = [(number, {"ids": ids}) for number, ids in _lookups(conn, posts, on, settings.x_page_size).items()]
-        elif only is not None:
-            # Said before the run starts, so that a channel that can't be polled leaves no run.
-            asked_for = {
-                row["id"]: row
-                for row in conn.execute(
-                    "SELECT id, connector, via, address, paused FROM channel WHERE id = ANY(%s)", (list(only),)
-                )
-            }
-            chosen, only = only, []
-            for number in chosen:
-                channel = asked_for.get(number)
-                if channel is None:
-                    raise CantPoll(f"There is no channel {number}.")
-                connector = channel["connector"]
-                if channel["paused"]:
-                    raise CantPoll(f"Channel {number} is paused. Resume it first.")
-                if connector not in on:
-                    raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
-                only.append(number)
-            if between:
-                window = Window(between[0], between[1], zones=tuple(settings.day_zones))
-                asks = [(number, {"window": window, "until": between[1]}) for number in only]
-            else:
-                asks = [(number, {}) for number in only]
-        elif settings.run_polls == "cases":
-            asks = [
-                (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until,
-                                      "for_period": pair.period is not None})
-                for pair in pairs(conn, settings) + period_pairs(conn, settings)
-                if pair.state == WAITING and (every or _pair_due(pair, clock.now(), settings))
-            ]
+        asks = _asks(conn, settings, clock, on, every=every, only=only, case=case, posts=posts, between=between)
         now = clock.now()
         this_run = conn.execute(
             "INSERT INTO run (started_at, started_by, commit) VALUES (%s, %s, %s) RETURNING id",
             (now, started_by, commit),
         ).fetchone()["id"]
-        paused = {
-            row["connector"]
-            for row in conn.execute(
-                "SELECT connector FROM problem WHERE kind = %s AND cleared_at IS NULL",
-                (problems.KEY_REFUSED,),
-            )
-        }
-        numbers = None if asks is None else [number for number, _ in asks]
-        on_now = {
-            channel["id"]: channel
-            for channel in conn.execute(
-                "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
-                " AND (%s::int[] IS NULL OR id = ANY(%s)) ORDER BY id",
-                (on, numbers, numbers),
-            )
-        }
-        if asks is None:
-            asks = [(number, {}) for number, channel in on_now.items() if every or due(channel, now, settings)]
-        jobs = []
-        for number, how in asks:
-            channel = on_now.get(number)
-            if channel is None:
-                continue
-            # A connector whose key was refused stays paused. One channel tries the key.
-            if channel["connector"] in paused and any(c["connector"] == channel["connector"] for c, _ in jobs):
-                continue
-            jobs.append((channel, how))
-        fetcher = Fetcher(settings, clock, transport)
-        x_is_on = "x" in settings.connectors_on and "x" in CONNECTORS
+        jobs = _jobs(conn, settings, on, asks, every, now)
         x_purses = {}
         if any(c["connector"] == "x" for c, _ in jobs):
             # Held until the run ends, with the connection.
             conn.execute("SELECT pg_advisory_lock(%s)", (X_MONEY,))
             x_purses = x_money(conn, settings, now)
-        # The connectors whose key was refused in this run, and a lock so one poll says so.
-        refused, saying_so = set(), threading.Lock()
-        def poll(channel, how):
-            _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, **how)
-
-        with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
-            polls = [pool.submit(poll, channel, how) for channel, how in jobs if not how.get("for_period")]
-            # The polls for the periods share one purse, so they run in their pairs' order: the busiest account last.
-            in_order = [job for job in jobs if job[1].get("for_period")]
-            polls.append(pool.submit(lambda: [poll(channel, how) for channel, how in in_order]))
-            for each in polls:
-                each.result()
+        _poll_all(dsn, settings, clock, Fetcher(settings, clock, transport), jobs, x_purses)
         conn.execute("SET TIME ZONE 'UTC'")
         # A poll for a case and a lookup by hand open and close no problem. A run of the cases does,
         # as the regular runs do: it is the timer's own work.
         if not by_hand:
-            problems.quiet_sites(conn, settings, clock.now())
-            # A money problem is open while a channel waits for that money. A channel that waits
-            # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
-            # A run of chosen channels asks no other channel, so it can't know whether one waits.
-            for first, kind in X_PROBLEMS.items() if x_is_on and only is None else ():
-                if first in x_purses and x_purses[first].ran_out:
-                    _write_out_of_money(conn, first, x_purses[first], now)
-                else:
-                    problems.cleared(conn, kind, now, connector="x")
-            problems.nobody_left(conn, settings, clock.now())
-            problems.deletions_away(conn, settings, clock.now())
+            _settle_problems(conn, settings, clock, x_purses, now, chosen=only is not None)
         conn.execute("UPDATE run SET ended_at = %s WHERE id = %s", (clock.now(), this_run))
     return True
+
+
+def _make_the_press_channel(conn):
+    """The press has one channel, of an org of its own kind. Turning the press on makes them."""
+    conn.execute("INSERT INTO org (name, kind) VALUES (%s, 'press') ON CONFLICT (name) DO NOTHING", (PRESS_ORG,))
+    conn.execute(
+        "INSERT INTO channel (org_id, connector, address) SELECT id, 'press', 'gdelt' FROM org WHERE name = %s"
+        " ON CONFLICT (connector, address) DO NOTHING", (PRESS_ORG,))
+
+
+def _asks(conn, settings, clock, on, *, every, only, case, posts, between) -> list[tuple[int, dict]] | None:
+    """What the run polls: each channel's number with what it reads of it. None polls each channel that is
+    due, the regular way."""
+    if case is not None:
+        window, chosen = _case(conn, case, on, settings.day_zones)
+        return [(number, {"window": window, "case": case, "until": window.end}) for number in chosen]
+    if posts is not None:
+        return [(number, {"ids": ids}) for number, ids in _lookups(conn, posts, on, settings.x_page_size).items()]
+    if only is not None:
+        chosen = _chosen(conn, only, on)
+        if between:
+            window = Window(between[0], between[1], zones=tuple(settings.day_zones))
+            return [(number, {"window": window, "until": between[1]}) for number in chosen]
+        return [(number, {}) for number in chosen]
+    if settings.run_polls == "cases":
+        return [
+            (pair.channel["id"], {"window": pair.window, "case": pair.case, "until": pair.until,
+                                  "for_period": pair.period is not None})
+            for pair in pairs(conn, settings) + period_pairs(conn, settings)
+            if pair.state == WAITING and (every or _pair_due(pair, clock.now(), settings))
+        ]
+    return None
+
+
+def _chosen(conn, only, on) -> list[int]:
+    """The channels a person chose, each checked before the run starts, so that a channel that can't be polled
+    leaves no run."""
+    asked_for = {
+        row["id"]: row
+        for row in conn.execute("SELECT id, connector, via, address, paused FROM channel WHERE id = ANY(%s)", (list(only),))
+    }
+    for number in only:
+        channel = asked_for.get(number)
+        if channel is None:
+            raise CantPoll(f"There is no channel {number}.")
+        connector = channel["connector"]
+        if channel["paused"]:
+            raise CantPoll(f"Channel {number} is paused. Resume it first.")
+        if connector not in on:
+            raise CantPoll(f"Channel {number} reads {connector}, which is switched off in the settings.")
+    return list(only)
+
+
+def _jobs(conn, settings, on, asks, every, now) -> list[tuple[dict, dict]]:
+    """Each channel to poll, as its row, with what the poll reads of it. With no asks, each channel that is due."""
+    paused = {
+        row["connector"]
+        for row in conn.execute(
+            "SELECT connector FROM problem WHERE kind = %s AND cleared_at IS NULL",
+            (problems.KEY_REFUSED,),
+        )
+    }
+    numbers = None if asks is None else [number for number, _ in asks]
+    on_now = {
+        channel["id"]: channel
+        for channel in conn.execute(
+            "SELECT * FROM channel WHERE NOT paused AND connector = ANY(%s)"
+            " AND (%s::int[] IS NULL OR id = ANY(%s)) ORDER BY id",
+            (on, numbers, numbers),
+        )
+    }
+    if asks is None:
+        asks = [(number, {}) for number, channel in on_now.items() if every or due(channel, now, settings)]
+    jobs = []
+    for number, how in asks:
+        channel = on_now.get(number)
+        if channel is None:
+            continue
+        # A connector whose key was refused stays paused. One channel tries the key.
+        if channel["connector"] in paused and any(c["connector"] == channel["connector"] for c, _ in jobs):
+            continue
+        jobs.append((channel, how))
+    return jobs
+
+
+def _poll_all(dsn, settings, clock, fetcher, jobs, x_purses):
+    """Each poll, settings.polls_at_once at a time."""
+    # The connectors whose key was refused in this run, and a lock so one poll says so.
+    refused, saying_so = set(), threading.Lock()
+
+    def poll(channel, how):
+        _poll(dsn, channel, settings, clock, fetcher, refused, saying_so, x_purses, **how)
+
+    with ThreadPoolExecutor(max_workers=settings.polls_at_once) as pool:
+        polls = [pool.submit(poll, channel, how) for channel, how in jobs if not how.get("for_period")]
+        # The polls for the periods share one purse, so they run in their pairs' order: the busiest account last.
+        in_order = [job for job in jobs if job[1].get("for_period")]
+        polls.append(pool.submit(lambda: [poll(channel, how) for channel, how in in_order]))
+        for each in polls:
+            each.result()
+
+
+def _settle_problems(conn, settings, clock, x_purses, now, *, chosen: bool):
+    """Open and close the problems a regular run sees: quiet sites, X's money, and those nothing would close."""
+    problems.quiet_sites(conn, settings, clock.now())
+    # A money problem is open while a channel waits for that money. A channel that waits
+    # stays due, so each run sees it. When none does, the cause is gone and the problem closes.
+    # A run of chosen channels asks no other channel, so it can't know whether one waits.
+    x_is_on = "x" in settings.connectors_on and "x" in CONNECTORS
+    for first, kind in X_PROBLEMS.items() if x_is_on and not chosen else ():
+        if first in x_purses and x_purses[first].ran_out:
+            _write_out_of_money(conn, first, x_purses[first], now)
+        else:
+            problems.cleared(conn, kind, now, connector="x")
+    problems.nobody_left(conn, settings, clock.now())
+    problems.deletions_away(conn, settings, clock.now())
 
 
 def x_money(conn, settings, now) -> dict[bool, Purse]:

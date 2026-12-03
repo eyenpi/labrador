@@ -1,16 +1,82 @@
-"""The status page: the same list as the status command, served behind a password, and the cases.
+"""The server of the status page and the app, behind a password.
 
-It answers /, /cases and /cases/<number>, step 3's /day, /threads, /readings, /items and /sources, and the
-same under /api/ as JSON, with one method, and only to a request that carries the password.
+It answers the reader's pages (/, /day/<run>, /days, /readings/<n>), the simulations (/sims, /sim/<n>), the
+records (/status, /cases, /register, /contributors, step 3's /day, /threads, /readings, /items and /sources) and
+the same data under /api/ as JSON, with one method, and only to a request that carries the password. The only
+writes are a reader's mark and a simulation asked for, each from a form of the site's own.
 """
 
 import base64
 import hmac
 import re
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from labrador.web import app, board, cases, insights, simulations, story
 from labrador.web.status import status_page
+
+HTML = "text/html; charset=utf-8"
+TEXT = "text/plain; charset=utf-8"
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    body: str
+    kind: str = TEXT
+    headers: dict = field(default_factory=dict)
+
+
+def _html(body: str) -> Answer:
+    return Answer(200, body, HTML)
+
+
+def _after_form(status: int, said: str, done: str, kind: str = TEXT) -> Answer:
+    """A form that worked sends the reader back where said names. One that was refused says why."""
+    return Answer(303, done, headers={"Location": said}) if status == 303 else Answer(status, said, kind)
+
+
+def answer(dsn, settings, *, commit: str, password: str, now, path: str, headers) -> Answer | None:
+    """The answer to a request for path that carries the password, or None when nothing is there."""
+    if path.startswith("/marks?"):
+        # A reader's mark on an alert, from the alert's own form.
+        status, said = app.mark(dsn, password, path.partition("?")[2].encode()[: settings.mark_body_bytes], headers)
+        return _after_form(status, said, "Marked.")
+    if path.startswith("/sims/new?"):
+        # A simulation asked from the form. The worker runs it; the page only stores it.
+        status, said = simulations.start(dsn, settings, password, path.partition("?")[2][:2000], headers, now())
+        return _after_form(status, said, "Asked.", HTML)
+    if acted := re.fullmatch(r"/sim/(\d{1,9})/(stop|again)\?(.{0,500})", path):
+        status, said = simulations.act(dsn, password, int(acted[1]), acted[2], acted[3], headers, now())
+        return _after_form(status, said, "Done.")
+    if path == "/sims":
+        return _html(simulations.listing_page(simulations.listing(dsn), password, settings))
+    if (one := re.fullmatch(r"/sim/(\d{1,9})", path)) and (found := simulations.one(dsn, int(one[1]))):
+        return _html(simulations.one_page(found, password, settings.alert_probability))
+    if path == "/":
+        newest = board.newest_live(dsn)
+        return _html(board.board_page(board.data(dsn, newest, settings)) if newest else board.empty_page())
+    if (shown := re.fullmatch(r"/day/(\d{1,9})", path)) and (found := board.data(dsn, int(shown[1]), settings)):
+        return _html(board.board_page(found))
+    if path == "/days":
+        return _html(board.days_page(board.days(dsn), settings.alert_probability))
+    if (shown := re.fullmatch(r"/(ai/)?readings/(\d{1,9})", path)) and (
+            found := (story.ai if shown[1] else story.investment)(dsn, int(shown[2]), password)):
+        return _html(found)
+    if path == "/status":
+        return _html(status_page(dsn, settings, commit, now()))
+    if found := app.answer(dsn, path, password):
+        kind, body = found
+        return Answer(200, body, kind)
+    if path == "/cases":
+        return _html(cases.listing(dsn, settings))
+    # A case's number is short. A longer one is no case, and int() would refuse it.
+    if (shown := re.fullmatch(r"/cases/(\d{1,9})", path)) and (body := cases.one(dsn, settings, int(shown[1]))):
+        return _html(body.replace("</body>", app.case_section(dsn, settings, int(shown[1])) + "</body>", 1))
+    if found := insights.answer(dsn, path):
+        kind, body = found
+        return Answer(200, body, kind)
+    return None
 
 
 def make_server(dsn, settings, *, commit: str, password: str, port: int, now) -> ThreadingHTTPServer:
@@ -31,62 +97,10 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
 
         def do_GET(self):
             if not self._has_the_password():
-                self._answer(401, "The status page needs its password.", {"WWW-Authenticate": 'Basic realm="labrador"'})
-            elif self.path.startswith("/marks?"):
-                # A reader's mark on an alert, from the alert's own form.
-                status, said = app.mark(dsn, password, self.path.partition("?")[2].encode()[: settings.mark_body_bytes],
-                                             self.headers)
-                if status == 303:
-                    self._answer(303, "Marked.", {"Location": said})
-                else:
-                    self._answer(status, said)
-            elif self.path.startswith("/sims/new?"):
-                # A simulation asked from the form. The worker runs it; the page only stores it.
-                status, said = simulations.start(dsn, settings, password, self.path.partition("?")[2][:2000], self.headers, now())
-                self._answer(303, "Asked.", {"Location": said}) if status == 303 else self._answer(
-                    status, said, kind="text/html; charset=utf-8")
-            elif (acted := re.fullmatch(r"/sim/(\d{1,9})/(stop|again)\?(.{0,500})", self.path)):
-                status, said = simulations.act(dsn, password, int(acted[1]), acted[2], acted[3], self.headers, now())
-                self._answer(303, "Done.", {"Location": said}) if status == 303 else self._answer(status, said)
-            elif self.path == "/sims":
-                self._answer(200, simulations.listing_page(simulations.listing(dsn), password, settings),
-                             kind="text/html; charset=utf-8")
-            elif (one := re.fullmatch(r"/sim/(\d{1,9})", self.path)) and (found := simulations.one(dsn, int(one[1]))):
-                self._answer(200, simulations.one_page(found, password, settings.alert_probability), kind="text/html; charset=utf-8")
-            elif self.path == "/":
-                newest = board.newest_live(dsn)
-                self._answer(200, board.board_page(board.data(dsn, newest, settings)) if newest
-                             else board.empty_page(), kind="text/html; charset=utf-8")
-            elif (shown := re.fullmatch(r"/day/(\d{1,9})", self.path)) and (found := board.data(dsn, int(shown[1]), settings)):
-                self._answer(200, board.board_page(found), kind="text/html; charset=utf-8")
-            elif self.path == "/days":
-                self._answer(200, board.days_page(board.days(dsn), settings.alert_probability),
-                             kind="text/html; charset=utf-8")
-            elif (shown := re.fullmatch(r"/(ai/)?readings/(\d{1,9})", self.path)) and (
-                    found := (story.ai if shown[1] else story.investment)(dsn, int(shown[2]), password)):
-                self._answer(200, found, kind="text/html; charset=utf-8")
-            elif self.path == "/status":
-                self._answer(200, status_page(dsn, settings, commit, now()), kind="text/html; charset=utf-8")
-            elif found := app.answer(dsn, self.path, password):
-                kind, body = found
-                self._answer(200, body, kind=kind)
-            elif self.path == "/cases":
-                self._answer(200, cases.listing(dsn, settings), kind="text/html; charset=utf-8")
-            elif (
-                (number := self.path.removeprefix("/cases/")).isdecimal()
-                and self.path.startswith("/cases/")
-                # A case's number is short. A longer one is no case, and int() would refuse it.
-                and len(number) <= 9
-            ) and (
-                body := cases.one(dsn, settings, int(number))
-            ):
-                body = body.replace("</body>", app.case_section(dsn, settings, int(number)) + "</body>", 1)
-                self._answer(200, body, kind="text/html; charset=utf-8")
-            elif found := insights.answer(dsn, self.path):
-                kind, body = found
-                self._answer(200, body, kind=kind)
-            else:
-                self._answer(404, "Nothing here.")
+                self._send(Answer(401, "The status page needs its password.", headers={"WWW-Authenticate": 'Basic realm="labrador"'}))
+                return
+            found = answer(dsn, settings, commit=commit, password=password, now=now, path=self.path, headers=self.headers)
+            self._send(found or Answer(404, "Nothing here."))
 
         def _has_the_password(self) -> bool:
             kind, _, packed = self.headers.get("Authorization", "").partition(" ")
@@ -97,16 +111,16 @@ def make_server(dsn, settings, *, commit: str, password: str, port: int, now) ->
             # Compared in a way that takes the same time whatever was given.
             return kind == "Basic" and hmac.compare_digest(given.encode(), password.encode())
 
-        def _answer(self, status: int, body: str, headers=None, kind="text/plain; charset=utf-8"):
-            data = body.encode()
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
+        def _send(self, answered: Answer):
+            data = answered.body.encode()
+            self.send_response(answered.status)
+            self.send_header("Content-Type", answered.kind)
             self.send_header("Content-Length", str(len(data)))
             # The page is for one reader at a time, and is never kept by anything in between.
             self.send_header("Cache-Control", "no-store")
             # A link out to a source does not tell the source which page of ours it came from.
             self.send_header("Referrer-Policy", "no-referrer")
-            for name, value in (headers or {}).items():
+            for name, value in answered.headers.items():
                 self.send_header(name, value)
             self.end_headers()
             # A HEAD asks for the headers alone.
