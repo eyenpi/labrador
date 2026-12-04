@@ -105,13 +105,13 @@ def _insights(commands):
     simulating.add_argument("--serve", action="store_true",
                             help="run the simulations asked from the page, one day at a time, until stopped")
     simulating.add_argument("--lock", type=Path, default=day.LOCK_FILE,
-                            help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
+                            help="the lock of the agents to run, as ant apply --lock-file wrote it. Without it, main's")
     rereading = commands.add_parser(
         "reread", help="the analyst reads a thread again as a past run had it, at its T, and prints what it wrote. It stores nothing")
     rereading.add_argument("run", type=int, help="the run's number")
     rereading.add_argument("thread", type=int, help="the thread's number")
     rereading.add_argument("--lock", type=Path, default=day.LOCK_FILE,
-                           help="the lock of the agents to run, such as trials/claude-lock.json. Without it, main's")
+                           help="the lock of the agents to run, as ant apply --lock-file wrote it. Without it, main's")
     rereading.add_argument("--question", default=day.QUESTION, help="what the analyst is asked")
     asking = commands.add_parser("ask", help="answer one tool call as a past run of step 3 would have, at its T. It writes nothing")
     asking.add_argument("run", type=int, help="the run's number")

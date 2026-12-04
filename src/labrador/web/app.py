@@ -1,15 +1,13 @@
-"""The app: the reader's front page, the AI team's brief and readings, the register with the changes proposed to it,
-and the marks on alerts.
+"""The app: the reader's front page, the AI team's brief and readings, and the register with the changes proposed
+to it.
 
 The front page leads with each team's alerts, then its brief, then its open threads, for live or for one
-simulation. A reader marks an alert useful, not useful, late or a repeat. Each mark is a row. A mark, and a decision
-on a proposed change to the register, is a GET form behind the password, with a token made from the password for
-that alert or change, refused from any other origin. Text from a source is always escaped, and only an http or https address becomes a
-link. The same data is JSON under /api/."""
+simulation. A decision on a proposed change to the register is a GET form behind the password, with a token made
+from the password for that change, refused from any other origin. Text from a source is always escaped, and only an
+http or https address becomes a link. The same data is JSON under /api/."""
 
 import hmac
 import re
-from datetime import datetime, timezone
 from html import escape
 from urllib.parse import parse_qs
 
@@ -17,7 +15,8 @@ from labrador.core import db
 from labrador.core.text import when
 from labrador.fetch.evaluate import case_views
 from labrador.register import edit as register_edit
-from labrador.web.insights import TITLE, answer as investment_page, as_json, thread as investment_thread, thread_page
+from labrador.web.insights import (TITLE, answer as investment_page, as_json, claims_html, thread as investment_thread,
+                                   thread_page)
 from labrador.web.ui import a, from_this_site, page, signed, source_link, spent
 
 MARKS = ("useful", "not useful", "late", "repeat")
@@ -188,37 +187,8 @@ def person(dsn, person_id: int, recent: int = 20) -> dict | None:
         return found | {"ties": ties} | _owner(conn, "person_id", person_id, recent)
 
 
-# The marks.
-
-def token(password: str, reader: str, reading_id: int) -> str:
-    """The token a mark's form carries."""
-    return signed(password, f"mark {reader} {reading_id}")
-
-
-def mark(dsn, password: str, body: bytes, headers) -> tuple[int, str]:
-    """Store one mark from a form. Returns the status and, for 303, where to go back; else why it was refused."""
-    if not from_this_site(headers):
-        return 403, "A mark comes only from this site's own pages."
-    fields = {name: values[0] for name, values in parse_qs(body.decode(errors="replace")).items()}
-    reader, given, kind = fields.get("reader"), fields.get("reading", ""), fields.get("mark")
-    if reader not in READERS or not given.isdecimal() or len(given) > 9 or kind not in MARKS:
-        return 400, "A mark names a reader, a reading and one of: " + ", ".join(MARKS) + "."
-    reading_id = int(given)
-    if not hmac.compare_digest(fields.get("token", ""), token(password, reader, reading_id)):
-        return 403, "The mark's token does not match."
-    table, column = READERS[reader][1], "reading_id" if reader == "investment" else "ai_reading_id"
-    with db.connect(dsn) as conn:
-        if not conn.execute(f"SELECT 1 FROM {table} WHERE id = %s AND alert", (reading_id,)).fetchone():
-            return 404, "There is no such alert."
-        conn.execute(f"INSERT INTO mark ({column}, mark, marked_at) VALUES (%s, %s, %s)",
-                     (reading_id, kind, datetime.now(timezone.utc)))
-    back = fields.get("back", "/")
-    # Only a path of this site, so the form can't send a reader elsewhere.
-    return 303, back if re.fullmatch(r"/(?!/)[A-Za-z0-9/_-]*", back) else "/"
-
-
-# Accepting or refusing a change the register agent proposed: a GET form like a mark's, with a token made from the
-# password for that change and that decision.
+# Accepting or refusing a change the register agent proposed: a GET form with a token made from the password for
+# that change and that decision.
 
 DECISIONS = ("accept", "refuse")
 
@@ -242,16 +212,6 @@ def decide(dsn, password: str, change_id: int, what: str, query: str, headers, n
 # The pages.
 
 
-def _form(password: str, reader: str, reading_id: int, back: str, marks: list[str]) -> str:
-    now = f" Marked {escape(marks[-1])}." if marks else ""
-    hidden = (f'<input type="hidden" name="reader" value="{reader}"><input type="hidden" name="reading" value="{reading_id}">'
-              f'<input type="hidden" name="token" value="{token(password, reader, reading_id)}">'
-              f'<input type="hidden" name="back" value="{escape(back)}">')
-    buttons = "".join(f'<button name="mark" value="{m}">{m}</button>' for m in MARKS)
-    # A GET form, which CloudFront passes as it is. The token and the check of the origin guard it as they would a POST.
-    return f'<p>Mark this alert: <form method="get" action="/marks">{hidden}{buttons}</form>{now}</p>'
-
-
 def _precision_line(p: dict) -> str:
     if not p["marked"]:
         return "No alert marked yet."
@@ -259,7 +219,7 @@ def _precision_line(p: dict) -> str:
             f" {p['not useful']} not useful, {p['late']} late, {p['repeat']} a repeat.")
 
 
-def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
+def _team_html(reader: str, team: dict) -> list[str]:
     name, _, readings = READERS[reader]
     body = [f"<h2>For {name}</h2>", f"<p>{escape(_precision_line(team['precision']))}</p>"]
     newest = team["newest"]
@@ -277,8 +237,7 @@ def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
                 f'<div class="alert"><p><strong>{escape(alert["line"])}</strong></p>'
                 f"<p>{a(readings + str(alert['reading']), alert['title'] or f'Reading {alert['reading']}')}"
                 f", confidence {alert['confidence']:g}. {escape(what)}</p>"
-                f"<p>Why it was flagged: {escape(alert['alert_why'])}</p>"
-                + _form(password, reader, alert["reading"], back, alert["marks"]) + "</div>")
+                f"<p>Why it was flagged: {escape(alert['alert_why'])}</p></div>")
         def lines(heading, entries):
             body.append(f"<h3>{heading}</h3>")
             body.append("<ul>" + "".join(
@@ -298,20 +257,19 @@ def _team_html(reader: str, team: dict, password: str, back: str) -> list[str]:
     return body
 
 
-def front_page(data, password: str) -> str:
+def front_page(data) -> str:
     scope = data["simulation"]
-    back = f"/sim/{scope}" if scope else "/"
     choose = [a("/", "live")] + [a(f"/sim/{s['simulation']}", f"simulation {s['simulation']}, {s['starts_on']} to {s['ends_on']}")
                                   for s in data["simulations"]]
     body = [f"<p>Showing {'simulation ' + str(scope) if scope else 'live'}. Choose: {' · '.join(choose)}.</p>"]
     if not scope and not data["investment"]["briefs"] and not data["ai"]["briefs"]:
         body.append("<p>No live run yet.</p>")
-    body += _team_html("investment", data["investment"], password, back)
-    body += _team_html("ai", data["ai"], password, back)
+    body += _team_html("investment", data["investment"])
+    body += _team_html("ai", data["ai"])
     return page("Labrador: what the labs did, and what it means", body)
 
 
-def ai_brief_page(data, password: str) -> str:
+def ai_brief_page(data) -> str:
     session = data["session"]
     state = f"{session['status']}, {spent(session['cost'])}" if session else "no AI session"
     body = [f"<p>{'simulation ' + str(data['simulation']) if data['simulation'] else 'live'}, {escape(state)}."
@@ -326,8 +284,7 @@ def ai_brief_page(data, password: str) -> str:
         for alert in brief["alerts"]:
             body.append(f'<div class="alert"><p><strong>{escape(alert["line"])}</strong></p>'
                         f"<p>{a(f'/ai/readings/{alert['reading']}', alert['title'] or f'Reading {alert['reading']}')}."
-                        f" Why it was flagged: {escape(alert['alert_why'])}</p>"
-                        + _form(password, "ai", alert["reading"], f"/ai/{data['run']}", alert["marks"]) + "</div>")
+                        f" Why it was flagged: {escape(alert['alert_why'])}</p></div>")
         for heading, key in (("Threads that moved", "moved"), ("Threads closed", "closed")):
             body.append(f"<h2>{heading}</h2>")
             body.append("<ul>" + "".join(
@@ -344,6 +301,25 @@ def ai_brief_page(data, password: str) -> str:
         f" {escape(r['kind'])}, {escape(r['what_to_do'])}, confidence {r['confidence']:g}</li>"
         for r in data["readings"]) + "</ul>" if data["readings"] else "<p>No reading.</p>")
     return page(f"The AI team's brief, run {data['run']}, T {when(data['at'])}", body)
+
+
+def ai_reading_page(data) -> str:
+    """One reading of the AI team, as /readings/<n> shows one of the investment team's."""
+    body = [
+        f"<p>{a(f'/threads/{data['thread']}', data['title'] or f'Thread {data['thread']}')},"
+        f" {a(f'/day/{data['run']}', f'run {data['run']}')}, T {when(data['at'])}, by the {escape(data['agent'])}.</p>",
+        f"<p>A {escape(data['kind'])} by {escape(data['made_by'])}: {escape(data['what_it_is'])}.</p>",
+        "<h2>What changed</h2>", f"<p>{escape(data['what_changed'])} Shown by "
+        f"{a(f'/items/{data['shown_by']}', f'item {data['shown_by']}')}.</p>",
+        "<h2>How well it is shown</h2>", f"<p>{escape(data['evidence'])}</p>",
+        "<h2>For our platform</h2>", f"<p>{escape(data['platform_part'])}: {escape(data['for_platform'])}</p>",
+        "<h2>What to do</h2>", f"<p>{escape(data['what_to_do'])}. {escape(data['first_step'])}</p>",
+        *claims_html(data["claims"]),
+        "<h2>Strongest objection</h2>", f"<p>{escape(data['objection'])}</p>",
+        "<h2>Confidence</h2>", f"<p>{data['confidence']:g}</p>",
+        "<h2>Alert</h2>", f"<p>{'Yes' if data['alert'] else 'No'}. {escape(data['alert_why'] or '')}</p>",
+    ]
+    return page(f"Reading {data['reading']}", body, active="/day")
 
 
 def _change_html(c, password: str) -> str:
@@ -413,7 +389,7 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
     api, kind, number, named = found.groups()
     if kind is None and named is None:
         data = front(dsn, None)
-        return ("application/json", as_json(data)) if api else (html, front_page(data, password))
+        return ("application/json", as_json(data)) if api else (html, front_page(data))
     if named == "contributors":
         data = contributors_data(dsn)
         return ("application/json", as_json(data)) if api else (html, contributors_page(data))
@@ -423,14 +399,13 @@ def answer(dsn, path: str, password: str) -> tuple[str, str] | None:
     number = int(number)
     if kind == "sim":
         data = front(dsn, number)
-        return ("application/json", as_json(data)) if api else (html, front_page(data, password))
+        return ("application/json", as_json(data)) if api else (html, front_page(data))
     if kind == "ai":
         data = ai_brief(dsn, number)
-        return None if data is None else ("application/json", as_json(data)) if api else (html, ai_brief_page(data, password))
+        return None if data is None else ("application/json", as_json(data)) if api else (html, ai_brief_page(data))
     if kind == "ai/readings":
-        # The page is the reading's story; here only its JSON.
-        data = ai_reading(dsn, number) if api else None
-        return None if data is None else ("application/json", as_json(data))
+        data = ai_reading(dsn, number)
+        return None if data is None else ("application/json", as_json(data)) if api else (html, ai_reading_page(data))
     if kind == "day":
         # The investment team's run page is step 3's; it gains a link to the AI team's brief of the same run.
         if api:

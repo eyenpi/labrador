@@ -11,33 +11,48 @@ from labrador.insights.tools import TOOLS
 from tests.made_up import ROOT
 
 
-# The agents main runs, and a trial pair that one simulation can run instead.
-FOLDERS = ["agents", "trials/agents"]
-
-
-def tools_of(name, folder="agents"):
-    text = (ROOT / folder / f"{name}.md").read_text()
+def tools_of(name):
+    text = (ROOT / "agents" / f"{name}.md").read_text()
     return set(re.findall(r"^    name: (\w+)$", text, re.MULTILINE))
 
 
-@pytest.mark.parametrize("folder", FOLDERS)
-def test_each_agent_names_only_tools_the_program_answers(folder):
+def test_each_agent_names_only_tools_the_program_answers():
     analyst = {"query", "read_item", "screen", "search_filings", "read_filing", "write_reading"}
-    assert tools_of("analyst", folder) == analyst
-    assert tools_of("lead", folder) == analyst | {"thread", "write_brief"}
-    assert tools_of("lead", folder) <= set(TOOLS)
+    assert tools_of("analyst") == analyst
+    assert tools_of("lead") == analyst | {"thread", "write_brief"}
+    assert tools_of("lead") <= set(TOOLS)
 
 
-@pytest.mark.parametrize("folder", FOLDERS)
-def test_the_prompts_name_no_company_of_a_case(folder):
+def test_the_prompts_name_no_company_of_a_case():
     # The examples in the prompts are ours. The cases test whether the agents find these by themselves.
     names = ["MongoDB", "Meta", "Expedia", "Airbnb", "Booking", "Navan", "Synopsys", "Cadence", "OpenAI", "AMD",
              "Nvidia", "SpaceX", "Anthropic", "Amazon", "Google", "Alphabet", "Broadcom", "Oracle", "CoreWeave",
              "Microsoft", "Salesforce", "ServiceNow", "Snowflake", "DeepSeek", "Huawei", "TSMC", "Micron",
              "CrowdStrike", "Muse", "Desai", "Amodei", "travel", "chip design", "security", "legal", "power"]
     for name in ("lead", "analyst"):
-        text = (ROOT / folder / f"{name}.md").read_text()
+        text = (ROOT / "agents" / f"{name}.md").read_text()
         assert [n for n in names if re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE)] == [], name
+
+
+# The fields of a team's report the program requires, in _write_report of labrador.insights.tools.
+REPORT = "headline, stories, watching, instructions, could_not"
+
+
+def required_of(path, tool) -> list[str]:
+    """The fields a tool's input_schema requires at its top level, as the agent's file declares them."""
+    tools = re.split(r"^  - type: custom\n", path.read_text().split("\n---\n", 1)[0], flags=re.MULTILINE)
+    declared = next(t for t in tools if re.search(rf"^    name: {tool}$", t, re.MULTILINE))
+    return re.findall(r"^      required: \[(.*)\]$", declared, re.MULTILINE)
+
+
+def test_every_team_agent_in_the_repository_declares_the_report_the_program_requires():
+    # A trial lead kept the brief of before 3 December 2026, which the program refuses, so its run could not end.
+    writers = [p for p in sorted(ROOT.glob("agents/*.md")) + sorted(ROOT.glob("*/agents/*.md"))
+               if p.name in ("lead.md", "ai-team.md")]
+
+    assert ROOT / "agents/lead.md" in writers and ROOT / "agents/ai-team.md" in writers
+    for path in writers:
+        assert required_of(path, "write_brief") == [REPORT], path
 
 
 def test_the_ai_teams_agent_keeps_its_threads_and_writes_its_brief_with_tools_the_program_answers():
@@ -59,7 +74,7 @@ def test_the_register_agent_reads_and_proposes_with_tools_the_program_answers_fo
     assert tools_of("register") == set(REGISTER_READS) | set(REGISTER_TOOLS)
 
 
-@pytest.mark.parametrize("path", ["claude-lock.json", "trials/claude-lock.json", "ai-team-lock.json", "register-lock.json"])
+@pytest.mark.parametrize("path", ["claude-lock.json", "ai-team-lock.json", "register-lock.json"])
 def test_the_committed_lock_names_no_organization_or_workspace(path):
     # ant apply writes them in an "origin" block. They name Ali's account, and the repository can be made
     # public, so the block is taken out before the lock is committed. ant finds them from the key instead.
@@ -137,15 +152,14 @@ def test_the_ai_teams_session_runs_its_agent_at_its_locks_version_in_the_main_lo
     assert (agents["ai"], agents["environment"]) == ({"id": lock["id"], "version": int(lock["version"])}, main["id"])
 
 
-@pytest.mark.parametrize("folder", FOLDERS)
-def test_the_prompts_give_the_alert_bar_the_code_holds(folder):
+def test_the_prompts_give_the_alert_bar_the_code_holds():
     # The agents talked themselves out of every alert while the bar was "a sure lean". They are told the
     # number, and it is the setting's default, which code refuses an alert below.
     from labrador.core.settings import Settings
 
     bar = f"{Settings().alert_probability:g}"
     for name in ("lead", "analyst"):
-        text = (ROOT / folder / f"{name}.md").read_text()
+        text = (ROOT / "agents" / f"{name}.md").read_text()
         assert f"probability of {bar} or more" in text, name
 
 

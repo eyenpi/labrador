@@ -242,7 +242,7 @@ class Settings(_Strict):
     step3_tokens_out: int = 1000
 
     # Threads and insights, step 3. Its page is docs/steps/3-insights.md.
-    # Whether the timer starts the daily run. Prod's file keeps it off until Ali turns it on.
+    # Whether the timer starts the daily run.
     day_run_on: bool = True
     # The hour of the daily run, UTC. A simulated day's run is at this hour of its date.
     day_run_hour: int = Field(13, ge=0, le=23)
@@ -363,11 +363,8 @@ class Settings(_Strict):
     # How far back the press's first poll reads. The past comes by fetch --channel --between.
     press_first_poll: timedelta = timedelta(hours=1)
 
-    # The app. The most bytes of a mark's form that are read.
-    mark_body_bytes: int = Field(2000, ge=100)
-
     # The AI team, the second reader of step 3. Its design is docs/prompts/3-ai-team.md.
-    # Whether the timer runs the AI team's session after the day's live run. Prod's file keeps it off.
+    # Whether the timer runs the AI team's session after the day's live run.
     ai_run_on: bool = True
     # The most one AI team session may spend, in dollars. Anthropic stops the session there.
     ai_budget_usd: float = Field(5, gt=0)

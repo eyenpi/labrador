@@ -188,6 +188,17 @@ def thread_page(data) -> str:
     return _page(last.get("title") or f"Thread {data['thread']}", body)
 
 
+def claims_html(claims: list[dict]) -> list[str]:
+    """A reading's claims, each with its quote and the item or filing it quotes."""
+    body = ["<h2>Claims</h2><ol>"]
+    for claim in claims:
+        kind, number = next(iter(claim["source"].items()))
+        where = a(f"/items/{number}", f"item {number}") if kind == "item" else a(f"/sources/{number}", f"filing {number}")
+        body.append(f"<li><p>{escape(claim['sentence'])}</p><blockquote>{escape(claim['quote'])}</blockquote>"
+                    f"<p>From {where}.</p></li>")
+    return body + ["</ol>"]
+
+
 def reading_page(data) -> str:
     body = [
         f"<p>{a(f'/threads/{data['thread']}', data['title'] or f'Thread {data['thread']}')},"
@@ -199,14 +210,8 @@ def reading_page(data) -> str:
     body.append("<ul>" + "".join(
         f"<li>{escape(_company(c))}. {escape(c['how_it_earns'])} {escape(c['what_changes'])}</li>"
         for c in data["companies"]) + "</ul>" if data["companies"] else "<p>None.</p>")
-    body.append("<h2>Claims</h2><ol>")
-    for claim in data["claims"]:
-        kind, number = next(iter(claim["source"].items()))
-        where = a(f"/items/{number}", f"item {number}") if kind == "item" else a(f"/sources/{number}", f"filing {number}")
-        body.append(f"<li><p>{escape(claim['sentence'])}</p><blockquote>{escape(claim['quote'])}</blockquote>"
-                    f"<p>From {where}.</p></li>")
-    body.append("</ol>")
     body += [
+        *claims_html(data["claims"]),
         "<h2>Strongest objection</h2>", f"<p>{escape(data['objection'])}</p>",
         "<h2>Confidence</h2>", f"<p>{data['confidence']:g}</p>",
         "<h2>Not known yet</h2>", f"<p>{escape(data['not_known'])}</p>",

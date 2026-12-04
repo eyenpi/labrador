@@ -1,6 +1,7 @@
-"""The app: the reader's front page with each team's alerts first, the register, the marks on alerts, and a
-case's page, behind the status page's password."""
+"""The app: the reader's front page with each team's alerts first, the register, the AI team's brief and readings,
+and a case's page, behind the status page's password."""
 
+import re
 
 from tests.made_up.ai_readings import ai_alert
 from tests.made_up.day import HOUR, T, item
@@ -70,3 +71,31 @@ def test_the_ai_teams_brief_of_a_run_leads_with_its_alerts(db, dsn, page):
 
     assert ai_page.index("<h2>Alerts</h2>") < ai_page.index(f'href="/ai/readings/{ai_reading_id}"') < ai_page.index(
         "<h2>Threads that moved</h2>")
+
+
+def test_the_link_to_an_ai_reading_opens_its_page_as_the_brief_and_its_thread_give_it(db, dsn, page):
+    run_id, _, _, _, _ = day_with_an_alert(db, dsn)
+    thread_id, ai_reading_id, post = ai_alert(db, dsn, run_id)
+    link = f'href="/ai/readings/{ai_reading_id}"'
+    assert link in page(f"/ai/{run_id}").text and link in page(f"/threads/{thread_id}").text
+
+    shown = page(f"/ai/readings/{ai_reading_id}")
+
+    assert shown.status_code == 200 and shown.headers["content-type"].startswith("text/html")
+    for text in ("A way to grade agents&#x27; runs", "Grade last week&#x27;s readings with it.", "We  grade every run",
+                 "Its tasks are not ours.", f'<a href="/items/{post}">', f'<a href="/threads/{thread_id}">',
+                 f'<a href="/day/{run_id}">'):
+        assert text in shown.text, text
+    assert page("/ai/readings/99").status_code == 404
+    assert page(f"/api/ai/readings/{ai_reading_id}").json()["first_step"] == "Grade last week's readings with it."
+
+
+def test_each_form_on_the_ai_teams_brief_sends_to_a_path_the_server_answers(db, dsn, page):
+    # Its alerts had a form to /marks, which the server stopped answering on 3 December 2026. Ali, 4 December: the form goes.
+    run_id, _, _, _, _ = day_with_an_alert(db, dsn)
+    ai_alert(db, dsn, run_id)
+    shown = page(f"/ai/{run_id}").text
+
+    assert "<h2>Alerts</h2>" in shown
+    for action in re.findall(r'<form[^>]* action="([^"]+)"', shown):
+        assert page(action).status_code != 404, action
