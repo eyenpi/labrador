@@ -139,12 +139,14 @@ def _host(address: str) -> str:
     return urlsplit(address).hostname or address
 
 
-def _source(s: dict) -> str:
+def _source(s: dict, year: int) -> str:
+    """A source as a reader sees it. Its date has its year when the day's year is another, so last year's filing on a
+    day reads as before it."""
     who = " ".join(w for w in (s["who"] or _host(s["address"]), KINDS.get(s["connector"], "")) if w)
     what = " ".join((s["what"] or "").split()) or who
     link = (f'<a href="{escape(s["address"])}">{escape(what)}</a>' if s["address"].startswith(("https://", "http://"))
             else escape(what))
-    when = f", {escape(short_day(s['at']))}" if s["at"] else ""
+    when = f", {escape(short_day(s['at']) if s['at'].year == year else day_name(s['at']))}" if s["at"] else ""
     return f'<li>{link} <span class="muted">· {escape(who)}{when}</span></li>'
 
 
@@ -156,7 +158,7 @@ def _call(c: dict) -> str:
             f' <span class="muted">· {pct(c["probability"])} sure, {escape(impact)} impact</span></li>')
 
 
-def _story(team: str, s: dict) -> str:
+def _story(team: str, s: dict, year: int) -> str:
     r = s["r"]
     if team == "pm":
         called = calls(r["companies"])
@@ -165,7 +167,7 @@ def _story(team: str, s: dict) -> str:
         doing = (f'<p class="todo">{tag(r["what_to_do"])} <span class="muted">{pct(r["confidence"])} sure</span></p>'
                  f'<p class="step">First step: {escape(r["first_step"])}</p>' if r["what_to_do"] in ("adopt", "try")
                  else f'<p class="todo">{tag(r["what_to_do"])}</p>')
-    sources = f'<ul class="sources">{"".join(_source(x) for x in s["sources"])}</ul>' if s["sources"] else ""
+    sources = f'<ul class="sources">{"".join(_source(x, year) for x in s["sources"])}</ul>' if s["sources"] else ""
     flag = '<p class="flag">Highlight</p>' if s["highlight"] else ""
     return (f'<section class="story{" highlight" if s["highlight"] else ""}">{flag}<h3>{escape(s["title"])}</h3>'
             f'<p>{escape(s["text"])}</p>{doing}{sources}</section>')
@@ -176,13 +178,13 @@ NO_REPORT = {"running": "No report yet. The run is running.", "waiting": "No rep
              "none": "No dev report for this day."}
 
 
-def _report(team: str, rep: dict | None, status: str | None) -> str:
+def _report(team: str, rep: dict | None, status: str | None, year: int) -> str:
     if rep is None:
         said = NO_REPORT.get(status or "running", f"No report for this day. The run ended: {status}.")
         body = f'<p class="empty">{escape(said)}</p>'
     else:
         headline = f'<p class="headline">{escape(rep["headline"])}</p>' if rep["headline"] else ""
-        stories = "".join(_story(team, s) for s in rep["stories"]) or '<p class="empty">Nothing to tell this day.</p>'
+        stories = "".join(_story(team, s, year) for s in rep["stories"]) or '<p class="empty">Nothing to tell this day.</p>'
         watching = ('<h4>Watching</h4><ul class="watching">' + "".join(
             f'<li>{f"<b>{escape(w["title"])}</b>: " if w["title"] else ""}{escape(w["line"])}</li>' for w in rep["watching"])
             + "</ul>") if rep["watching"] else ""
@@ -199,8 +201,8 @@ def day_page(d: dict) -> str:
     head = f'<div class="dayhead">{before}<h1>{escape(day_name(run["at"]))}</h1>{after}</div>'
     # The dev run follows the PM run, and never starts when that one did not finish.
     dev_status = run["ai_status"] or {"running": "waiting", "finished": "none"}.get(run["status"], run["status"])
-    reports = ('<div class="reports">' + _report("pm", d["reports"]["pm"], run["status"])
-               + _report("dev", d["reports"]["dev"], dev_status) + "</div>")
+    reports = ('<div class="reports">' + _report("pm", d["reports"]["pm"], run["status"], run["at"].year)
+               + _report("dev", d["reports"]["dev"], dev_status, run["at"].year) + "</div>")
     return page(day_name(run["at"]), [crumbs, head, reports], active="/sims" if sim else "/", heading=False)
 
 

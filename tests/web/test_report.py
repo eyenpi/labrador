@@ -155,6 +155,17 @@ def test_a_days_page_is_the_pm_report_then_the_dev_report_each_highlight_first_w
     assert re.findall(r">([^<]+)</a>", nav) == ["Today", "Past days", "Simulations"]
 
 
+def test_a_source_from_another_year_than_the_day_shows_its_year(db, dsn, page):
+    # Without the year, last November's filing on a September day reads as a source from after the day.
+    run_id, _, _ = pm_and_dev_day(db, dsn, lambda: sim_run(dsn))
+    db.execute("UPDATE source SET public_at = %s", (datetime(2025, 11, 3, 21, 0, tzinfo=timezone.utc),))
+
+    shown = page(f"/day/{run_id}").text
+
+    assert "· SEC filing, Mon 3 Nov 2025</span>" in shown
+    assert re.search(r'href="https://lab.example/platform">[^<]*</a> <span class="muted">· [^<]*, Mon 28 Sep</span>', shown)
+
+
 def test_a_brief_from_before_the_reports_is_told_from_its_readings(db, dsn, page):
     post = setup(db)
     with sim_run(dsn) as run:
