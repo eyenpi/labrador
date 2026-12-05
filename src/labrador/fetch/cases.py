@@ -45,7 +45,13 @@ def not_stored_yet(found) -> dict:
 
 
 def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
-    """An item's time for a window, and where it comes from. None when it has no time.
+    """An item's time for a window, and where it comes from. None when it has no time. See dated."""
+    timed = dated(item, given, zones)
+    return timed and timed[:2]
+
+
+def dated(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str, bool] | None:
+    """An item's time for a window, where it comes from, and whether it is a date with no time. None when it has none.
 
     It is the first of these that the item has:
     1. The time the case itself gives for the event, as (time, whether it is a date alone).
@@ -62,23 +68,24 @@ def item_time(item, given=None, zones=DAY_ZONES) -> tuple[datetime, str] | None:
     first_seen_at, and seen_live.
     """
     if given:
-        return end_of_day(*given), "given by the case"
+        return end_of_day(*given), "given by the case", given[1]
     if item["published_at"]:
         # An item stored before today's rules on dates is read by them, from its feed's own words.
         published = as_read(item["published_at"], item["published_date_only"], item.get("feed_published"), zones)
-        return end_of_day(*published), "its published time"
+        return end_of_day(*published), "its published time", published[1]
     # A press article that states no time of its own has the time GDELT first saw it, exact to its quarter hour.
     if item.get("index_seen"):
-        return datetime.fromisoformat(item["index_seen"]), "the time GDELT first saw it"
+        return datetime.fromisoformat(item["index_seen"]), "the time GDELT first saw it", False
     listed = as_written(item["listing_date"] or "")
     if listed:
         try:
-            return end_of_day(*stated(listed, zones)), "the date its listing gave"
+            listed_at = stated(listed, zones)
+            return end_of_day(*listed_at), "the date its listing gave", listed_at[1]
         except OverflowError:
             # A date no calendar holds is no date.
             pass
     if item["seen_live"]:
-        return item["first_seen_at"], "the time we first saw it"
+        return item["first_seen_at"], "the time we first saw it", False
     return None
 
 

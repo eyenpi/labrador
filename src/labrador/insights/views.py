@@ -18,14 +18,15 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
 from labrador.core.keys import forms, item_key
-from labrador.fetch.cases import TIMED, given_by, item_time
+from labrador.fetch.cases import TIMED, dated, given_by
 
 ROLE = "labrador_agent"
 PREFIX = "run_"
 
 
 def write_item_times(conn, zones) -> int:
-    """Write each item's time for a simulation, in place of what item_time held. Returns how many have one.
+    """Write each item's time, and whether it is a date with no time, in place of what item_time held. Returns how
+    many have one.
 
     A case gives the time of an event that fetch could not date. The agent sees the time and not the case.
     """
@@ -39,12 +40,12 @@ def write_item_times(conn, zones) -> int:
                 named.setdefault(key, given)
     times = []
     for item in conn.execute(TIMED).fetchall():
-        timed = item_time(item, named.get(item["key"]), tuple(zones))
+        timed = dated(item, named.get(item["key"]), tuple(zones))
         if timed:
             times.append((item["id"], *timed))
     with conn.transaction():
         conn.execute("DELETE FROM item_time")
-        with conn.cursor().copy("COPY item_time (item_id, at, from_what) FROM STDIN") as copy:
+        with conn.cursor().copy("COPY item_time (item_id, at, from_what, date_only) FROM STDIN") as copy:
             for row in times:
                 copy.write_row(row)
     return len(times)
@@ -64,9 +65,12 @@ def day_start(conn, at: datetime, simulation_id: int | None) -> datetime:
 
 # Which items are the day's. A simulated day takes what was published since the day before, as if it had been seen
 # then. A live run takes what was first seen since, except what a channel's first poll found: that is old news we
-# only just read. Nor what a channel shows only now but was published long before: it is not news either.
+# only just read. Nor what a channel shows only now but was published long before: it is not news either. An item
+# dated with no time counts by when the regular poll first saw it, if that was at most late_date_days after its date: a
+# page can carry the day it was written and go up days later.
 NEW_IN_A_SIMULATION = "v.time > {since}"
-NEW_LIVE = ("i.first_seen_at > {since} AND v.time > {fresh} AND EXISTS (SELECT 1 FROM public.sighting s"
+NEW_LIVE = ("i.first_seen_at > {since} AND (v.time > {fresh} OR t.date_only AND i.first_seen_at - v.time <= {late})"
+            " AND EXISTS (SELECT 1 FROM public.sighting s"
             " WHERE s.item_id = i.id AND s.seen_at = i.first_seen_at AND NOT s.first_poll)")
 
 # The views, by name. {t} is the run's time, {scope} its simulation or NULL for live, {seen} the rule for an item
@@ -112,6 +116,7 @@ VIEWS = {
     "day_item": """
         SELECT v.id, v.time, v.owner, v.connector, v.title, f.result AS filter, f.reason AS filter_reason
         FROM {schema}.item v JOIN public.item i ON i.id = v.id
+        LEFT JOIN public.item_time t ON t.item_id = v.id
         LEFT JOIN {schema}.filter_result f ON f.item_id = v.id
         WHERE {new}""",
     "holding": """
@@ -196,18 +201,18 @@ def drop_all(conn) -> None:
 
 
 def open_views(dsn: str, run_id: int, at: datetime, simulation_id: int | None, hide_readings_of: int | None = None,
-               reader: str = "investment", *, fresh_days: float) -> str:
+               reader: str = "investment", *, fresh_days: float, late_date_days: float) -> str:
     """Make the run's views and let the agent's role log in. Returns the address the agent's SQL connects to.
 
     A thread read again as a past run had it hides the readings that run wrote, as they were not there yet. The
     reader is whose run it is: the investment team's, the AI team's, or the register agent's. A live day's item was
-    published at most fresh_days before T."""
+    published at most fresh_days before T, or dated with no time and first seen at most late_date_days after its date."""
     schema = schema_of(run_id)
     seen = "t.at <= {t}" if simulation_id is not None else "i.first_seen_at <= {t}"
     new = NEW_IN_A_SIMULATION if simulation_id is not None else NEW_LIVE
     values = {"t": sql.Literal(at), "scope": sql.Literal(simulation_id), "hidden": sql.Literal(hide_readings_of),
               "reader": sql.Literal(reader), "schema": sql.Identifier(schema),
-              "fresh": sql.Literal(at - timedelta(days=fresh_days))}
+              "fresh": sql.Literal(at - timedelta(days=fresh_days)), "late": sql.Literal(timedelta(days=late_date_days))}
     views = _views_of(reader)
     password = secrets.token_urlsafe(32)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:

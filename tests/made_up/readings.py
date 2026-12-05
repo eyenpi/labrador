@@ -17,8 +17,10 @@ def reading(thread_id, shown_by, *claims, **changed):
         "shown_by": shown_by,
         "chain_link": "A rival of the lab's suppliers",
         "companies": [
-            {"name": "Data Store Inc", "ticker": "DATA", "direction": "down",
-             "how_it_earns": "Subscriptions to its database.", "what_changes": "It loses its chief executive."},
+            # An alert leans on a company sure enough of a large effect.
+            {"name": "Data Store Inc", "ticker": "DATA", "direction": "down", "probability": 0.8, "tie": "named",
+             "size": "large", "how_it_earns": "Subscriptions to its database.",
+             "what_changes": "It loses its chief executive."},
             {"name": "Chip Maker Inc", "ticker": "CHIP", "direction": "unclear",
              "how_it_earns": "Selling chips to labs.", "what_changes": "Nothing yet."},
         ],

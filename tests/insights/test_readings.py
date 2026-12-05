@@ -49,19 +49,26 @@ def test_a_company_is_kept_with_its_lean_its_probability_its_tie_and_its_size(db
     assert json.loads(stored[0][0]) == [LEANING | {"holding": False}]
 
 
-@pytest.mark.parametrize("company, sizes, named", [
-    (LEANING | {"probability": 0.6}, ["some", "large"], "some or large"),
-    (LEANING | {"size": "small"}, ["some", "large"], "some or large"),
-    (LEANING | {"size": "some"}, ["large"], "large"),
+# A company named with no lean, as readings written before probabilities came may name one.
+UNCLEAR = {name: LEANING[name] for name in ("name", "ticker", "how_it_earns", "what_changes")} | {"direction": "unclear"}
+
+
+@pytest.mark.parametrize("companies, sizes, named", [
+    ([LEANING | {"probability": 0.6}], ["some", "large"], "some or large"),
+    ([LEANING | {"size": "small"}], ["some", "large"], "some or large"),
+    ([LEANING | {"size": "some"}], ["large"], "large"),
+    # A reading that leans on no company has nothing to alert on.
+    ([], ["some", "large"], "some or large"),
+    ([UNCLEAR], ["some", "large"], "some or large"),
 ])
-def test_an_alert_needs_a_company_whose_lean_is_sure_and_touches_enough_of_what_it_earns(db, dsn, company, sizes, named):
+def test_an_alert_needs_a_company_whose_lean_is_sure_and_touches_enough_of_what_it_earns(db, dsn, companies, sizes, named):
     # A reader asked to look at every possible effect stops looking, so an alert has a bar code holds.
     post = setup(db)
     good = claim({"item": post}, "who joins us from Data Store Inc")
     with sim_run(dsn, settings=Settings(alert_probability=0.65, alert_sizes=sizes)) as run:
         thread_id = open_thread(run, post)
-        refused = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company]))
-        quiet = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company], alert=False))
+        refused = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=companies))
+        quiet = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=companies, alert=False))
 
     assert refused.is_error and "alert" in refused.text and "0.65" in refused.text and f"size is {named}." in refused.text
     assert not quiet.is_error, quiet.text

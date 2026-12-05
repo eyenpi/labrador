@@ -184,3 +184,10 @@ def test_the_prompts_give_the_report_and_thread_rules_with_the_numbers_code_hold
         assert f"for {s.thread_days:g} days after its last news" in text, name
         assert f"published in the last {s.report_fresh_days:g} days" in text, name
     assert f"a call {s.report_call_probability:g} sure or more" in (ROOT / "agents" / "lead.md").read_text()
+
+
+def test_the_leads_prompt_says_every_alert_is_a_highlight_as_code_makes_it():
+    # Ali, 5 December 2026: reading 258 was an alert the lead kept from the email, as it rested on one source.
+    text = (ROOT / "agents/lead.md").read_text()
+    assert "A story whose reading is an alert is a highlight" in text
+    assert "is not a highlight" not in text

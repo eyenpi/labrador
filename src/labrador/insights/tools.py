@@ -368,7 +368,7 @@ def _write_reading(run, agent, given) -> Answer:
     companies, claims = _companies(given), _claims(given)
     bar, sizes = run.settings.alert_probability, run.settings.alert_sizes
     leaning = [c for c in companies if "probability" in c]
-    if given["alert"] and leaning and not any(c["probability"] >= bar and c["size"] in sizes for c in leaning):
+    if given["alert"] and not any(c["probability"] >= bar and c["size"] in sizes for c in leaning):
         raise Refused(f"An alert needs a company whose direction has a probability of at least {bar:g} and whose"
                       f" size is {' or '.join(sizes)}. Set alert to false, or say why a company's lean is that sure.")
     refusals = run.quote_refusals.get(thread_id, 0)
@@ -452,9 +452,12 @@ def _write_report(run, given, briefs: str, readings: str) -> Answer:
     with psycopg.connect(run.dsn, row_factory=dict_row) as conn:
         doing = "companies" if readings == "reading" else "what_to_do"
         mine = {r["id"]: r for r in conn.execute(
-            f"SELECT id, alert, shown_by, {doing} AS doing FROM {readings} WHERE run_id = %s", (run.id,))}
-        shown = {r["id"]: r["time"] for r in conn.execute(
-            sql.SQL("SELECT id, time FROM {} WHERE id = ANY(%s)").format(_view(run, "item")),
+            f"SELECT id, thread_id, alert, shown_by, {doing} AS doing FROM {readings} WHERE run_id = %s ORDER BY id",
+            (run.id,))}
+        # An item of the day is new news, as is one published at most report_fresh_days before T.
+        shown = {r["id"]: r for r in conn.execute(
+            sql.SQL("SELECT id, time, id IN (SELECT id FROM {}) AS today FROM {} WHERE id = ANY(%s)").format(
+                _view(run, "day_item"), _view(run, "item")),
             ([r["shown_by"] for r in mine.values()],))}
         for story in stories:
             _fits(run, story, mine.get(story["reading"]), shown, readings)
@@ -462,7 +465,19 @@ def _write_report(run, given, briefs: str, readings: str) -> Answer:
             _seen_thread(conn, run, entry["thread"])
         for entry in instructions:
             _seen_item(conn, run, entry["item"])
+        untold, titles = [], {}
+        if readings == "reading":
+            # Ali, 5 December 2026: every alert reaches the PMs' email. A story on an alert is a highlight, and an
+            # alert that no story tells is one under its thread's title.
+            for story in stories:
+                story["highlight"] = story["highlight"] or mine[story["reading"]]["alert"]
+            told = {s["reading"] for s in stories}
+            untold = [r for r in mine.values() if r["alert"] and r["id"] not in told]
+            titles = {t["id"]: t["title"] for t in conn.execute(
+                sql.SQL("SELECT id, title FROM {} WHERE id = ANY(%s)").format(_view(run, "thread")),
+                ([r["thread_id"] for r in untold],))}
         highlights = [{"reading": s["reading"], "line": s["title"]} for s in stories if s["highlight"]]
+        highlights += [{"reading": r["id"], "line": titles[r["thread_id"]]} for r in untold]
         try:
             conn.execute(
                 f"INSERT INTO {briefs} (run_id, headline, stories, watching, alerts, moved, closed, instructions, could_not,"
@@ -483,8 +498,9 @@ def _fits(run, story: dict, reading: dict | None, shown: dict, readings: str) ->
         raise Refused(f"There is no reading {n} of this run.")
     if story["highlight"] and not reading["alert"]:
         raise Refused(f"Reading {n} is not an alert. A highlight is a story whose reading was written with alert true.")
-    time = shown.get(reading["shown_by"])
-    if time is None or run.at - time > timedelta(days=settings.report_fresh_days):
+    item = shown.get(reading["shown_by"])
+    time = item and item["time"]
+    if time is None or not item["today"] and run.at - time > timedelta(days=settings.report_fresh_days):
         raise Refused(f"Reading {n} is on news from {time:%Y-%m-%d}, more than {settings.report_fresh_days:g} days"
                       " before T. A report tells the new news: leave it out." if time else
                       f"Reading {n} is shown by an item this run can't date. Leave it out.")

@@ -2,7 +2,7 @@
 threads, and each fund's positions in its newest document public by T. And the view day_item, where every agent
 reads the day's items by the same rule."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from labrador.core.settings import Settings
 from labrador.insights import ai, day
@@ -136,11 +136,20 @@ def test_a_live_runs_agents_read_the_days_items_from_the_view_day_item_by_the_ru
     item(db, "https://lab.example/old", seen=T - HOUR, first_poll=True)
     item(db, "https://lab.example/stale", published=T - 30 * DAY, seen=T - HOUR, first_poll=False)
     item(db, "https://lab.example/later", seen=T + HOUR, first_poll=False)
+    # Ali, 5 December 2026: a page dated with no time can go up days after its date, as Dario Amodei's essay dated
+    # 30 November went up on 3 December. A regular poll that first saw it today says it is new. A page dated long
+    # before, a first poll's find, or an item with a time of its own was only listed late.
+    on_the_25th = datetime(2026, 9, 25, tzinfo=timezone.utc)
+    dated = item(db, "https://lab.example/dated", published=on_the_25th, seen=T - HOUR, first_poll=False)
+    item(db, "https://lab.example/dated-first-poll", published=on_the_25th, seen=T - HOUR, first_poll=True)
+    item(db, "https://lab.example/listed-late", published=on_the_25th - 30 * DAY, seen=T - HOUR, first_poll=False)
+    item(db, "https://lab.example/timed", published=T - 3 * DAY, seen=T - HOUR, first_poll=False)
+    db.execute("UPDATE item SET published_date_only = true WHERE key LIKE '%dated%' OR key LIKE '%listed-late'")
 
     with day.begin(dsn, T, None, Settings(), AGENTS) as run:
         listed = rows(answer(run, "lead", "query", {"sql": "SELECT id FROM day_item ORDER BY id"}))
 
-    assert listed == [[fresh]]
+    assert listed == [[fresh], [dated]]
 
 
 def test_a_simulated_days_items_are_in_day_item_with_the_filters_hint_for_each_team_and_the_register_agent(db, dsn):

@@ -27,11 +27,13 @@ POST_FIELDS = (
     "reply_settings,scopes,text,withheld"
 )
 
-# X is on, and a first poll reaches back a week from NOON, to 2026-11-22 12:00 UTC. No tries inside a run.
+# X is on, and a first poll reaches back a week from NOON, to 2026-11-22 12:00 UTC. No tries inside a run. X is
+# read at noon, the hour these tests' days start.
 X_ON = Settings(
     connectors_on=["web", "page", "openalex", "github", "huggingface", "x"],
     first_poll_days=7,
     retry_waits_seconds=[],
+    x_read_hour=12,
 )
 
 
@@ -214,6 +216,31 @@ def test_a_second_poll_asks_only_for_what_is_newer_and_adds_nothing_twice(db, ds
     costs = [p["cost"] for p in db.execute('SELECT cost FROM "fetch" ORDER BY id')]
     assert costs == [Decimal("0.015"), Decimal("0.01"), Decimal("0")]
     assert one(db, "SELECT memory FROM channel WHERE id = %s", channel)["memory"]["last_post_id"] == "1862000000000000900"
+
+
+def test_x_is_read_once_a_day_by_the_timers_first_run_at_or_after_its_hour(db, dsn):
+    # Ali, 5 December 2026: X is read just before the day's run at 13:00 UTC. Read at 00:00, its posts of the
+    # morning waited a day and a half for a run.
+    add_channel(db, "x", "LabOne")
+    net, clock = Net(), Clock(datetime(2026, 11, 29, 0, 5, tzinfo=UTC))
+    lookup(net, "LabOne", LAB)
+    held = post("1862000000000000400", "2026-11-28T10:00:00.000Z", "Model Seven is out.", LAB["id"])
+    timeline(net, LAB, [[held]], start_time="2026-11-22T00:05:00Z")
+    timeline(net, LAB, [[]], since_id="1862000000000000400")
+    read_at_one = X_ON.model_copy(update={"x_read_hour": 13})
+
+    read = []
+    for time in ("2026-11-29 00:05", "2026-11-29 12:05", "2026-11-29 13:05", "2026-11-29 14:05",
+                 "2026-11-30 00:05", "2026-11-30 12:05", "2026-11-30 13:05", "2026-11-30 14:05"):
+        clock.time = datetime.fromisoformat(time + "+00:00")
+        asked = len(net.requests)
+        run(dsn, read_at_one, transport=net.transport, clock=clock)
+        if len(net.requests) > asked:
+            read.append(time)
+
+    # Its first poll is due at once. Then it is read at 13:00 each day, and not a day after its last read.
+    assert read == ["2026-11-29 00:05", "2026-11-29 13:05", "2026-11-30 13:05"]
+    assert [status for status, _ in polls(db)] == ["ok"] * 3
 
 
 def test_a_refused_key_pauses_the_whole_connector_and_a_missing_key_asks_nothing(db, dsn, monkeypatch):

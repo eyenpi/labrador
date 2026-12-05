@@ -251,3 +251,18 @@ def test_a_day_whose_dev_run_never_came_says_so(db, dsn, page):
     db.execute("UPDATE day_run SET status = 'finished'")
 
     assert "No dev report for this day." in page(f"/day/{run.id}").text
+
+
+def test_a_live_story_on_a_page_dated_days_before_t_that_a_regular_poll_first_saw_today_is_new_news(db, dsn):
+    # Ali, 5 December 2026: Dario Amodei's essay, dated 30 November with no time, went up on 3 December. The day's
+    # items take such a page as new news, and so does its story.
+    dated = item(db, "https://lab.example/dated", text=POST, published=datetime(2026, 11, 28, tzinfo=timezone.utc),
+                 seen=LIVE - HOUR, first_poll=False)
+    db.execute("UPDATE item SET published_date_only = true WHERE id = %s", (dated,))
+    with live_run(dsn, at=LIVE) as run:
+        alert = json.loads(answer(run, "analyst", "write_reading", reading(
+            open_thread(run, dated), dated, claim({"item": dated}, "who joins us from Data Store Inc"),
+            companies=[LEANING])).text)["reading"]
+        told = answer(run, "lead", "write_brief", report([story(alert)]))
+
+    assert not told.is_error, told.text

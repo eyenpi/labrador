@@ -42,6 +42,10 @@ class Settings(_Strict):
     # each costs money. Older posts that a case needs come by a poll for the case.
     x_first_poll_days: float = 7
     read_every_days: ReadEvery = ReadEvery()
+    # X is read once a day, by the timer's first run at or after this hour, UTC, in place of read_every_days.x. The
+    # timer polls before it starts the day's run at day_run_hour, so that run reads X's posts up to its own hour.
+    # None reads X every read_every_days.x.
+    x_read_hour: int | None = Field(13, ge=0, le=23)
     # How often the timer starts a run.
     run_every_hours: float = 1
     # What a run polls. regular: each channel when it is due. cases: only what the loaded cases still
@@ -278,6 +282,11 @@ class Settings(_Strict):
     # A story is new news: the item that shows what changed is at most this many days older than T. A live run's
     # first message lists no item older either. Ali, 3 December 2026: nothing from two months ago.
     report_fresh_days: float = Field(2, gt=0)
+    # An item dated with no time counts by when a regular poll first saw it, if that was at most this many days after
+    # its date: a page can carry the day it was written and go up days later. Ali, 5 December 2026: Dario Amodei's
+    # essay dated 30 November went up on 3 December, and was left out as old. On dev, 2 of 29 such web pages were first
+    # seen later than this, 7 and 46 days after their dates: pages a site listed late.
+    report_late_date_days: float = Field(4, gt=0)
     # A story of the PM report moves a listed company: one of its calls is at least this sure.
     report_call_probability: float = Field(0.65, ge=0.5, le=1)
     # A thread takes new items, and is reopened, only while its last news is at most this many days before T. New

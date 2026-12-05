@@ -5,7 +5,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import timedelta, timezone
 from urllib.parse import urlsplit
 
 import psycopg
@@ -329,7 +329,8 @@ def _write_out_of_money(conn, first, purse, now):
 
 
 def due(channel, now, settings) -> bool:
-    """A channel is due when its connector's interval has passed.
+    """A channel is due when its connector's interval has passed. X is due when it has not been read since
+    its hour last came.
 
     A channel that failed is tried again at the next run, and each further
     failure in a row doubles the wait, up to the longest wait.
@@ -339,6 +340,9 @@ def due(channel, now, settings) -> bool:
         return True
     if channel["failures"]:
         wait = _retry_wait(channel["failures"], settings)
+    elif channel["connector"] == "x" and settings.x_read_hour is not None:
+        hour = now.astimezone(timezone.utc).replace(hour=settings.x_read_hour, minute=0, second=0, microsecond=0)
+        return last < (hour if hour <= now else hour - timedelta(days=1))
     else:
         wait = timedelta(days=getattr(settings.read_every_days, channel["connector"]))
     return waited(last, now, wait, settings.run_every_hours)

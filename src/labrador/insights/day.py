@@ -201,7 +201,8 @@ def begin(dsn: str, at: datetime, simulation_id: int | None, settings: Settings,
                 raise RunExists(f"A run of {at:%Y-%m-%d %H:%M} UTC in {scope} is there already.") from None
             conn.commit()
             views.write_item_times(conn, settings.day_zones)
-        agent_dsn = views.open_views(dsn, run_id, at, simulation_id, fresh_days=settings.report_fresh_days)
+        agent_dsn = views.open_views(dsn, run_id, at, simulation_id, fresh_days=settings.report_fresh_days,
+                                     late_date_days=settings.report_late_date_days)
     except BaseException:
         lock.close()
         raise
@@ -219,7 +220,8 @@ def reopen(dsn: str, run_id: int, settings: Settings, reader: str) -> Run:
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
         agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], reader=reader,
-                                     fresh_days=settings.report_fresh_days)
+                                     fresh_days=settings.report_fresh_days,
+                                     late_date_days=settings.report_late_date_days)
     except BaseException:
         lock.close()
         raise
@@ -550,7 +552,8 @@ def ask(dsn: str, run_id: int, tool: str, given: dict, settings: Settings) -> to
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
         agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"],
-                                     fresh_days=settings.report_fresh_days)
+                                     fresh_days=settings.report_fresh_days,
+                                     late_date_days=settings.report_late_date_days)
     except BaseException:
         lock.close()
         raise
@@ -578,7 +581,8 @@ def reread(dsn: str, run_id: int, thread_id: int, settings: Settings, client, ag
                 raise ValueError(f"There is no run {run_id}.")
             views.write_item_times(conn, settings.day_zones)
         agent_dsn = views.open_views(dsn, run_id, found["at"], found["simulation_id"], hide_readings_of=run_id,
-                                     fresh_days=settings.report_fresh_days)
+                                     fresh_days=settings.report_fresh_days,
+                                     late_date_days=settings.report_late_date_days)
     except BaseException:
         lock.close()
         raise

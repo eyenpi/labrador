@@ -47,6 +47,34 @@ def mail(capsys, *args):
     return capsys.readouterr().out
 
 
+def test_every_alert_code_accepted_is_mailed_whether_the_lead_marked_it_a_highlight_or_told_it_at_all(db, dsn, capsys, monkeypatch):
+    # Ali, 5 December 2026: reading 258 was an alert code accepted. The lead told it with highlight false, as it rested
+    # on one source, and no email went out. Its story's text says what it rests on.
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
+    post = setup(db)
+    good = claim({"item": post}, "who joins us from Data Store Inc")
+    with sim_run(dsn) as run:
+        told = json.loads(answer(run, "analyst", "write_reading", reading(
+            open_thread(run, post), post, good, companies=[LEANING])).text)["reading"]
+        second = json.loads(answer(run, "lead", "thread", {
+            "action": "open", "title": "A second hire", "summary": "s", "items": [{"item": post, "why": "w"}],
+            "reason": "r"}).text)["id"]
+        untold = json.loads(answer(run, "analyst", "write_reading", reading(
+            second, post, good, companies=[LEANING])).text)["reading"]
+        brief = answer(run, "lead", "write_brief", {
+            "headline": "A lab hires a listed company's chief executive.",
+            "stories": [{"reading": told, "title": LINE, "text": STORY, "highlight": False}],
+            "watching": [], "instructions": [], "could_not": "Nothing."})
+        assert not brief.is_error, brief.text
+
+    stored = db.execute("SELECT stories, alerts FROM brief").fetchone()
+    assert [s["highlight"] for s in stored["stories"]] == [True]
+    assert stored["alerts"] == [{"reading": told, "line": LINE}, {"reading": untold, "line": "A second hire"}]
+    out = mail(capsys, "--run", str(run.id))
+    assert LINE in out and STORY in out and "A second hire" in out
+
+
 def test_a_live_days_highlight_is_mailed_with_its_story_its_calls_and_the_link_to_the_days_reports(db, dsn, capsys, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("LABRADOR_SETTINGS", "settings/dev.toml")
