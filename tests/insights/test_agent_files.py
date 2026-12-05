@@ -157,10 +157,11 @@ def test_the_prompts_give_the_alert_bar_the_code_holds():
     # number, and it is the setting's default, which code refuses an alert below.
     from labrador.core.settings import Settings
 
-    bar = f"{Settings().alert_probability:g}"
+    s = Settings()
+    bar = f"probability of {s.alert_probability:g} or more and a size of {' or '.join(s.alert_sizes)}"
     for name in ("lead", "analyst"):
         text = (ROOT / "agents" / f"{name}.md").read_text()
-        assert f"probability of {bar} or more" in text, name
+        assert text.count(bar) == 2, name
 
 
 def test_the_ai_teams_prompt_gives_its_alert_bar_and_asks_for_an_alert_whenever_a_reading_meets_it():

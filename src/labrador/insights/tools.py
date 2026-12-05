@@ -366,11 +366,11 @@ def _write_reading(run, agent, given) -> Answer:
     if not isinstance(given.get("alert"), bool):
         raise Refused("alert is true or false.")
     companies, claims = _companies(given), _claims(given)
-    bar = run.settings.alert_probability
+    bar, sizes = run.settings.alert_probability, run.settings.alert_sizes
     leaning = [c for c in companies if "probability" in c]
-    if given["alert"] and leaning and not any(c["probability"] >= bar and c["size"] == "large" for c in leaning):
+    if given["alert"] and leaning and not any(c["probability"] >= bar and c["size"] in sizes for c in leaning):
         raise Refused(f"An alert needs a company whose direction has a probability of at least {bar:g} and whose"
-                      " size is large. Set alert to false, or say why a company's lean is that sure.")
+                      f" size is {' or '.join(sizes)}. Set alert to false, or say why a company's lean is that sure.")
     refusals = run.quote_refusals.get(thread_id, 0)
     if refusals >= run.settings.quote_refusals:
         raise Refused(f"Thread {thread_id} gets no reading today: {refusals} readings were refused for their quotes."

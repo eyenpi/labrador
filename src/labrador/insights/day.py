@@ -31,8 +31,8 @@ log = logging.getLogger(__name__)
 # The settings that decide what a run does, kept with the run.
 RUN_SETTINGS = (
     "day_run_hour", "day_budget_usd", "day_tool_calls", "query_rows", "query_seconds", "query_value_chars",
-    "page_chars", "screen_items", "quote_refusals", "alert_probability", "sec_per_second", "sec_retry_seconds", "sec_hits",
-    "find_passages", "find_chars", "day_zones",
+    "page_chars", "screen_items", "quote_refusals", "alert_probability", "alert_sizes", "sec_per_second",
+    "sec_retry_seconds", "sec_hits", "find_passages", "find_chars", "day_zones",
 )
 
 

@@ -49,18 +49,35 @@ def test_a_company_is_kept_with_its_lean_its_probability_its_tie_and_its_size(db
     assert json.loads(stored[0][0]) == [LEANING | {"holding": False}]
 
 
-@pytest.mark.parametrize("company", [LEANING | {"probability": 0.6}, LEANING | {"size": "some"}])
-def test_an_alert_needs_a_company_whose_lean_is_sure_and_touches_much_of_what_it_earns(db, dsn, company):
-    # Alerts are rare: a reader asked to look at every possible effect stops looking.
+@pytest.mark.parametrize("company, sizes, named", [
+    (LEANING | {"probability": 0.6}, ["some", "large"], "some or large"),
+    (LEANING | {"size": "small"}, ["some", "large"], "some or large"),
+    (LEANING | {"size": "some"}, ["large"], "large"),
+])
+def test_an_alert_needs_a_company_whose_lean_is_sure_and_touches_enough_of_what_it_earns(db, dsn, company, sizes, named):
+    # A reader asked to look at every possible effect stops looking, so an alert has a bar code holds.
     post = setup(db)
     good = claim({"item": post}, "who joins us from Data Store Inc")
-    with sim_run(dsn, settings=Settings(alert_probability=0.7)) as run:
+    with sim_run(dsn, settings=Settings(alert_probability=0.65, alert_sizes=sizes)) as run:
         thread_id = open_thread(run, post)
         refused = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company]))
         quiet = answer(run, "analyst", "write_reading", reading(thread_id, post, good, companies=[company], alert=False))
 
-    assert refused.is_error and "alert" in refused.text and "0.7" in refused.text
+    assert refused.is_error and "alert" in refused.text and "0.65" in refused.text and f"size is {named}." in refused.text
     assert not quiet.is_error, quiet.text
+
+
+def test_an_alert_is_written_for_a_company_at_the_bar_whose_size_is_some(db, dsn):
+    # Ali, 5 December 2026: alerts fire at 0.65 with a size of some or large. In 113 readings on record, 2 met 0.7
+    # and large.
+    post = setup(db)
+    good = claim({"item": post}, "who joins us from Data Store Inc")
+    with sim_run(dsn) as run:
+        thread_id = open_thread(run, post)
+        written = answer(run, "analyst", "write_reading", reading(
+            thread_id, post, good, companies=[LEANING | {"probability": 0.65, "size": "some"}]))
+
+    assert not written.is_error, written.text
 
 
 def test_a_quote_with_other_spacing_and_quote_marks_still_matches(db, dsn):

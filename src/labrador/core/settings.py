@@ -269,8 +269,10 @@ class Settings(_Strict):
     screen_items: int = Field(100, ge=1)
     # Quote refusals before a thread gets no reading that day.
     quote_refusals: int = Field(3, ge=1)
-    # An alert needs a company whose lean is at least this likely and touches a large part of what it earns.
-    alert_probability: float = Field(0.7, ge=0.5, le=1)
+    # An alert needs a company whose lean is at least this likely, with one of these sizes: how much of the company's
+    # value the news bears on. Ali, 5 December 2026: lowered from 0.7 and large, which 2 of 113 readings on record met.
+    alert_probability: float = Field(0.65, ge=0.5, le=1)
+    alert_sizes: list[Literal["small", "some", "large"]] = Field(["some", "large"], min_length=1)
     # The most stories one team's report of the day tells.
     report_stories: int = Field(6, ge=1)
     # A story is new news: the item that shows what changed is at most this many days older than T. A live run's

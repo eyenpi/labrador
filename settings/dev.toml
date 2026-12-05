@@ -5,9 +5,6 @@ first_poll_days = 7
 # Ali, 3 December 2026: dev goes live every day, as prod does. Every channel is polled the regular way,
 # and the day's run and the AI team's session run by the defaults.
 
-# 5 December 2026: today's run waits for the new alert bar, and goes back to 13:00 with it.
-day_run_hour = 23
-
 # X is on, within the budgets Ali gave: $5 for all first polls (raised from $3 on 1 December 2026,
 # for the cases' company channels), and $1 for each UTC day after them. The press is off, as on prod:
 # its keep rule missed its bar.
