@@ -170,6 +170,8 @@ def test_dev_goes_live_every_day_and_reads_x_within_the_budgets_ali_gave():
     assert dev["run_polls"] == "regular" and dev["day_run_on"] and dev["ai_run_on"]
     assert changed == {
         "first_poll_days": 7,
+        # 5 December 2026, for one day: the live run waits for the new alert bar.
+        "day_run_hour": 23,
         # As on prod, without the press, whose keep rule missed its bar.
         "connectors_on": ["web", "page", "openalex", "github", "huggingface", "x"],
         # Ali raised it from $3 on 1 December 2026, for the X polls of the cases' company channels.
