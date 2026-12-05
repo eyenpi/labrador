@@ -191,3 +191,12 @@ def test_the_leads_prompt_says_every_alert_is_a_highlight_as_code_makes_it():
     text = (ROOT / "agents/lead.md").read_text()
     assert "A story whose reading is an alert is a highlight" in text
     assert "is not a highlight" not in text
+
+
+def test_the_platform_page_names_only_the_models_the_agents_run_on():
+    # The AI team's agent reads the page and reasons from it. It said Opus after every agent had moved to Sonnet, and
+    # the AI team's reading 120 of 5 December repeated it.
+    running = set(re.findall(r"^model: \{id: claude-(\w+)-(\d+)-(\d+)", "".join(
+        path.read_text() for path in (ROOT / "agents").glob("*.md")), re.MULTILINE))
+    named = set(re.findall(r"\b(Fable|Opus|Sonnet|Haiku) (\d+)\.(\d+)\b", PLATFORM.read_text()))
+    assert {(name.lower(), major, minor) for name, major, minor in named} <= running
